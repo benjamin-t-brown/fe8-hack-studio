@@ -461,6 +461,8 @@ def build(base_rom, project, out):
     for chapter_id in campaign["chapters"]:
         data = read_json(project / "chapters" / f"{chapter_id}.json")
         require(data["id"] == chapter_id, f"{chapter_id}.json: id mismatch")
+        if isinstance(data.get("map"), str):  # Studio projects keep maps separately
+            data["map"] = read_json(project / "maps" / f"{data['map']}.json")
         chapter = Chapter(rom, data, units, items, dialogue)
         require(chapter.slot not in slots, f"{chapter_id}: rom_chapter used twice")
         slots.add(chapter.slot)

@@ -237,10 +237,87 @@
         "rationale": "Python stdlib HTTP server, FE8 GBA ROM graphics extractor, multi-project overlay API, and Project Select UI."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-24T20:30:15Z",
+          "finished_at": "2026-12-24T20:48:34Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-01/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 803.55,
+            "status": "DONE",
+            "summary": "STUDIO-01 is implemented. Both required commands pass.\n\nBackend (standard library only):\n- `server/app.py` is a ThreadingHTTPServer on 127.0.0.1:8765 serving all the spec'd routes, plus `GET /api/projects/{slug}`. It rejects non-local Host headers and non-JSON writes.\n- `server/projects.py` covers project CRUD under `projects/<slug>/`, workspace state, virtual folders, chapters and maps, and the catalog overlay.\n- `server/rom_assets.py` extracts tilesets with terrain, standing map sprites in three faction palettes, 80x72 portraits and class cards, 32x32 mini-mugs, and item and affinity icons. Output is cached in memory only.\n\nFrontend:\n- Project Select now uses the live API, with real ROM art in its catalog panel. The old mockup is removed.\n- The active project is kept in localStorage and the active tab in per-project server state.\n- Vite proxies `/api` to the Python server. Run `python server/app.py` alongside `npm run dev`.\n\nChoices worth checking:\n- The starter template stores maps in `maps/<id>.json` and chapters refer to them by id. I added a small change to `tools/build_rom.py`, outside the listed files, so these projects still build.\n- Sprite ids are FE8 map-sprite (SMS) ids; catalog classes give the `spriteId`. Affinity ids run 1 to 7.\n- The app bar's Save, Test in Browser and Test Native buttons and the other editor tabs are still mockups.\n\nA headless Edge run covered create, duplicate, open, delete and reload with no uncaught exceptions. The tileset colours match the existing mGBA screenshots of the same map. I did not modify `.omcl/queue.json` or commit anything.",
+            "files_changed": [
+              "server/app.py",
+              "server/projects.py",
+              "server/rom_assets.py",
+              "server/test_server.py",
+              "studio/vite.config.ts",
+              "studio/src/api.ts",
+              "studio/src/main.ts",
+              "studio/src/views/ProjectSelectView.ts",
+              "studio/src/mockups.ts",
+              "tools/build_rom.py"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "8 tests OK in about 15 s against the local FE8 US ROM."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Run as npm.cmd run build inside studio/; tsc and vite build succeeded with no errors and no React dependencies."
+              },
+              {
+                "command": "headless Edge run against server/app.py and the Vite dev server (temporary projects directory)",
+                "passed": true,
+                "notes": "Create, duplicate, open, delete and reload persistence worked; confirm buttons read OKAY then CANCEL; all 16 catalog images loaded; no uncaught exceptions. No server or browser processes left running."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 295.57,
+            "verdict": "APPROVE",
+            "summary": "STUDIO-01 meets all specification requirements and acceptance criteria. The stdlib-only Python backend (`server/app.py`, `server/projects.py`, `server/rom_assets.py`) implements the full multi-project overlay API, virtual folder trees with cycle/schema validation, atomic state/document persistence, local-host/CSRF protections, and in-memory on-demand FE8 US ROM PNG extraction for tilesets, faction map sprites, portraits/mini-mugs, and item/affinity icons. The zero-React Vite + TypeScript frontend (`studio/src/api.ts`, `studio/src/main.ts`, `studio/src/views/ProjectSelectView.ts`, `studio/vite.config.ts`) preserves all FE-UI modal/styling rules and cleanly wires live project CRUD, real ROM catalog previews, and cross-reload workspace persistence. Both verification commands and an independent live headless Edge E2E sweep passed with zero issues.",
+            "acceptance_checks": [
+              {
+                "criterion": "python server/test_server.py passes, verifying multi-project CRUD, virtual folder persistence, workspace state persistence, and real PNG extraction (valid PNG headers + non-empty images) for tilesets, standing map sprites, portraits, and item/affinity icons from the local FE8 US ROM.",
+                "evidence": "Ran `python server/test_server.py` directly: all 8 tests passed (`Ran 8 tests in 15.630s — OK`), covering `test_project_crud`, `test_bad_requests`, `test_state_and_folders_persist`, `test_chapters_maps_catalog`, `test_starter_project_builds`, `test_tilesets` (24 tilesets, 512x512 + 1024 terrain entries), `test_map_sprites` (107 sprites across player/enemy/npc palettes), and `test_portraits_and_icons` (172 portraits including class cards and 32x32 mini-mugs, item icons, and affinities 1..7). Also visually inspected extracted PNGs for tileset 1, Eirika portrait/mini-mug, player map sprite, Rapier icon, and Fire affinity icon to confirm authentic FE8 pixel art.",
+                "passed": true
+              },
+              {
+                "criterion": "npm.cmd --prefix studio run build succeeds cleanly with zero TypeScript errors and zero React dependencies.",
+                "evidence": "Ran `npm.cmd --prefix studio run build` (`tsc --noEmit && vite build`): exited with code 0, transformed 24 modules, and built `dist/` cleanly in 298ms with zero TypeScript errors. Verified `studio/package.json` contains only `typescript` and `vite` in `devDependencies` (zero React or runtime dependencies).",
+                "passed": true
+              },
+              {
+                "criterion": "Project Select UI loads/creates/duplicates/deletes projects via the live API and persists active project + active tab across page reloads.",
+                "evidence": "Ran an independent live end-to-end test in headless Microsoft Edge against `python server/app.py` (using a temporary projects directory) and Vite dev server proxying `/api` to `http://127.0.0.1:8765`: verified empty Project Select load, create modal (`OKAY` then `CANCEL`, solid `#587094` frame, ignores backdrop clicks), creating a starter project with 16 real ROM catalog images loading cleanly, duplicating the project, switching to Map Editor and persisting `activeApp: \"map\"` to server `state.json`, clearing `fe-studio-view` and performing a full `Page.reload` which restored both active project badge (`REVIEW TEST`) and active tab (`Map Editor`) from server state, opening and deleting the duplicate project via confirm modal (resetting badge to `NO PROJECT`), with zero uncaught page errors.",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1099.35
     },
     {
       "id": "STUDIO-02",

@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""FE8 Hack Studio local API server (standard library only)."""
+import argparse
+import json
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import projects  # noqa: E402
+import rom_assets  # noqa: E402
+
+HOST, PORT = "127.0.0.1", 8765
+MAX_BODY = 4 * 1024 * 1024
+LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+
+SLUG = r"(?P<slug>[^/]+)"
+KEY = r"(?P<key>[^/]+)"
+NUM = r"(?P<num>\d{1,5})"
+
+
+def image(data):
+    return 200, "image/png", data
+
+
+def reply(data, status=200):
+    return status, "application/json", json.dumps(data).encode("utf-8")
+
+
+def fields(body):
+    return projects.require_object(body)
+
+
+ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in [
+    ("GET", r"/api/projects", lambda s, m, q, b: reply(s.list())),
+    ("POST", r"/api/projects", lambda s, m, q, b: reply(
+        s.create(fields(b).get("name"), b.get("template", "vanilla")), 201)),
+    ("POST", rf"/api/projects/{SLUG}/duplicate", lambda s, m, q, b: reply(
+        s.duplicate(m["slug"], fields(b).get("name")), 201)),
+    ("GET", rf"/api/projects/{SLUG}", lambda s, m, q, b: reply(s.summary(m["slug"]))),
+    ("DELETE", rf"/api/projects/{SLUG}", lambda s, m, q, b: reply(
+        s.delete(m["slug"]) or {"deleted": m["slug"]})),
+    ("GET", rf"/api/projects/{SLUG}/state", lambda s, m, q, b: reply(s.get_state(m["slug"]))),
+    ("PUT", rf"/api/projects/{SLUG}/state", lambda s, m, q, b: reply(s.put_state(m["slug"], b))),
+    ("GET", rf"/api/projects/{SLUG}/folders", lambda s, m, q, b: reply(s.get_folders(m["slug"]))),
+    ("PUT", rf"/api/projects/{SLUG}/folders", lambda s, m, q, b: reply(s.put_folders(m["slug"], b))),
+    ("GET", rf"/api/projects/{SLUG}/(?P<group>chapters|maps)/{KEY}", lambda s, m, q, b: reply(
+        s.get_document(m["slug"], m["group"], m["key"]))),
+    ("PUT", rf"/api/projects/{SLUG}/(?P<group>chapters|maps)/{KEY}", lambda s, m, q, b: reply(
+        s.put_document(m["slug"], m["group"], m["key"], b))),
+    ("GET", rf"/api/projects/{SLUG}/catalog", lambda s, m, q, b: reply(
+        s.catalog(m["slug"], rom_assets.catalog()))),
+    ("GET", r"/api/tilesets", lambda s, m, q, b: reply(rom_assets.tilesets())),
+    ("GET", rf"/api/tilesets/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.tileset_png(int(m["num"])))),
+    ("GET", rf"/api/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.map_sprite_png(int(m["num"]), q.get("faction", "player")))),
+    ("GET", rf"/api/portraits/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.portrait_png(int(m["num"]), q.get("mini") == "1"))),
+    ("GET", rf"/api/icons/item/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.item_icon_png(int(m["num"])))),
+    ("GET", rf"/api/icons/affinity/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.affinity_icon_png(int(m["num"])))),
+]]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "FEHackStudio"
+
+    def dispatch(self):
+        try:
+            status, content_type, data = self.route()
+        except projects.ProjectError as error:
+            status, content_type, data = reply({"error": str(error)}, error.status)
+        except rom_assets.AssetNotFound as error:
+            status, content_type, data = reply({"error": str(error)}, 404)
+        except rom_assets.AssetError as error:
+            status, content_type, data = reply({"error": str(error)}, 503)
+        except Exception as error:  # keep the server answering; report the cause
+            self.log_error("%r", error)
+            status, content_type, data = reply({"error": f"server error: {error}"}, 500)
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=3600" if content_type == "image/png" else "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def route(self):
+        # Local tool: refuse DNS-rebound hosts, and require a JSON content type on
+        # writes so other web origins cannot send them without a CORS preflight.
+        if urlsplit("//" + self.headers.get("Host", "")).hostname not in LOCAL_HOSTS:
+            return reply({"error": "forbidden host"}, 403)
+        url = urlsplit(self.path)
+        query = {key: values[-1] for key, values in parse_qs(url.query).items()}
+        body = None
+        if self.command in ("POST", "PUT"):
+            if self.headers.get_content_type() != "application/json":
+                return reply({"error": "Content-Type must be application/json"}, 415)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 <= length <= MAX_BODY:
+                    return reply({"error": "request body too large"}, 413)
+                body = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return reply({"error": "invalid JSON body"}, 400)
+        for method, pattern, handler in ROUTES:
+            match = pattern.fullmatch(url.path)
+            if match and method == self.command:
+                return handler(self.server.store, match, query, body)
+        return reply({"error": f"no route for {self.command} {url.path}"}, 404)
+
+    do_GET = do_POST = do_PUT = do_DELETE = dispatch
+
+    def log_request(self, code="-", size="-"):
+        pass
+
+
+def make_server(port=PORT, projects_dir=None):
+    server = ThreadingHTTPServer((HOST, port), Handler)
+    server.store = projects.ProjectStore(projects_dir)
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--projects", help="projects directory (default: <repo>/projects)")
+    args = parser.parse_args()
+    server = make_server(args.port, args.projects)
+    print(f"FE8 Hack Studio API on http://{HOST}:{server.server_address[1]}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

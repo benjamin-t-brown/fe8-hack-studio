@@ -1,10 +1,13 @@
 import "./ui/fe-ui.css";
+import { api, ApiError, WorkspaceState } from "./api";
 import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showModal, showToast } from "./ui/components";
-import { renderCutsceneEditor, renderItemEditor, renderMapEditor, renderProjectSelect } from "./mockups";
+import { renderCutsceneEditor, renderItemEditor, renderMapEditor } from "./mockups";
+import { renderProjectSelect } from "./views/ProjectSelectView";
 
 const root = document.getElementById("app")!;
 
 // --- 1. Top App Bar ---
+const projectBadge = feBadge("NO PROJECT", "flag");
 const appBar = el(
   "header",
   { class: "fe-appbar" },
@@ -15,14 +18,14 @@ const appBar = el(
     el(
       "div",
       {},
-      el("div", { class: "fe-appbar__title" }, "FE8 HACK STUDIO — UI KIT"),
+      el("div", { class: "fe-appbar__title" }, "FE8 HACK STUDIO"),
       el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Zero-React • Vite + TS • Fire Emblem-ified NES.css"),
     ),
   ),
   el(
     "div",
     { class: "fe-appbar__actions" },
-    feBadge("CH01: THE QUIET ROAD", "flag"),
+    projectBadge,
     feButton("Save", { variant: "gold", onClick: () => showToast("Saved project/chapters/ch01.json", "success") }),
     feButton("▶ Test in Browser", {
       variant: "primary",
@@ -463,29 +466,97 @@ const uiKitView = el(
   parchmentSection,
 );
 
+// --- Workspace: active project (this browser) + per-project state (server) ---
+const PROJECT_KEY = "fe-studio-project";
+const VIEW_KEY = "fe-studio-view";
+
+let activeSlug = window.localStorage.getItem(PROJECT_KEY);
+let workspace: WorkspaceState | null = null;
+let activeView = window.localStorage.getItem(VIEW_KEY) || "projects";
+let saving: Promise<unknown> = Promise.resolve();
+let opening = 0;
+
+const reportError = (error: unknown) => showToast(error instanceof Error ? error.message : String(error), "danger");
+
+/** Saves are chained so an older state can never overwrite a newer one. */
+function saveState(): void {
+  if (!activeSlug || !workspace) return;
+  const slug = activeSlug;
+  const state = { ...workspace };
+  saving = saving.then(() => api.putState(slug, state)).catch(reportError);
+}
+
+function clearProject(): void {
+  opening++;
+  activeSlug = null;
+  workspace = null;
+  window.localStorage.removeItem(PROJECT_KEY);
+  projectBadge.textContent = "NO PROJECT";
+}
+
+/** Load a project's saved workspace. `restore` also reopens its last active tab. */
+async function openProject(slug: string, restore: boolean): Promise<void> {
+  const mine = ++opening;
+  activeSlug = slug;
+  workspace = null;
+  window.localStorage.setItem(PROJECT_KEY, slug);
+  try {
+    await saving;
+    const [project, state] = await Promise.all([api.getProject(slug), api.getState(slug)]);
+    if (mine !== opening) return;
+    projectBadge.textContent = project.name.toUpperCase();
+    workspace = state;
+    if (restore) {
+      activeView = state.activeApp;
+    } else {
+      state.activeApp = activeView;
+      saveState();
+    }
+  } catch (error) {
+    if (mine !== opening) return;
+    if (error instanceof ApiError && error.status === 404) clearProject();
+    else reportError(error);
+  }
+}
+
 const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
-  { id: "projects", label: "Project Select", render: renderProjectSelect },
+  {
+    id: "projects",
+    label: "Project Select",
+    render: () =>
+      renderProjectSelect({
+        activeSlug,
+        onOpen: (project) => void openProject(project.slug, false),
+        onDeleted: (slug) => {
+          if (slug === activeSlug) clearProject();
+        },
+      }),
+  },
   { id: "map", label: "Map Editor", render: renderMapEditor },
   { id: "cutscene", label: "Cutscene Editor", render: renderCutsceneEditor },
   { id: "items", label: "Item Editor", render: renderItemEditor },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },
 ];
 
-let activeView = window.localStorage.getItem("fe-studio-mockup-view") || "projects";
 const navBar = el("nav", { class: "mockup-nav-bar" });
 const viewport = el("div", {});
 
 const renderView = () => {
-  window.localStorage.setItem("fe-studio-mockup-view", activeView);
+  const current = views.find((v) => v.id === activeView) ?? views[0];
+  window.localStorage.setItem(VIEW_KEY, current.id);
   navBar.replaceChildren(
     ...views.map((v) =>
       el(
         "button",
         {
           type: "button",
-          class: v.id === activeView ? "fe-tab is-active" : "fe-tab",
+          class: v.id === current.id ? "fe-tab is-active" : "fe-tab",
           onClick: () => {
             activeView = v.id;
+            if (workspace) {
+              workspace.activeApp = v.id;
+              saveState();
+            }
             renderView();
           },
         },
@@ -493,9 +564,9 @@ const renderView = () => {
       ),
     ),
   );
-  const current = views.find((v) => v.id === activeView) ?? views[0];
   viewport.replaceChildren(current.render());
 };
 
-renderView();
 root.append(appBar, navBar, viewport);
+// Restore before the first render so the saved tab is what appears.
+void (activeSlug ? openProject(activeSlug, true) : Promise.resolve()).then(renderView);

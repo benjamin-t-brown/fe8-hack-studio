@@ -1,0 +1,388 @@
+"""On-demand FE8 US base-ROM asset extractor.
+
+Everything is decoded from the user's own ROM at request time and cached in
+memory only; no ROM data is ever written into the repository. Table addresses
+are the FE8 US symbols (super-sacred-stones port/data/rom_symbols_us.txt).
+"""
+import hashlib
+import os
+import struct
+import sys
+import threading
+import zlib
+from functools import lru_cache
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import build_rom  # noqa: E402
+
+# File offsets.
+CHAPTER_TABLE = build_rom.CHAPTER_TABLE
+CHAPTER_SIZE = build_rom.CHAPTER_SIZE
+CHAPTER_COUNT = build_rom.CHAPTER_COUNT
+ASSET_TABLE = build_rom.ASSET_TABLE
+CHARACTER_TABLE, CHARACTER_SIZE = 0x803D64, 0x34
+CLASS_TABLE, CLASS_SIZE = 0x807164, 0x54
+ITEM_TABLE, ITEM_SIZE = 0x809B10, 0x24
+ITEM_ICONS, ITEM_ICON_PALETTES = 0x5926F4, 0x5996F4
+PORTRAIT_TABLE, PORTRAIT_SIZE = 0x8ACBE0, 0x1C
+MAP_SPRITE_TABLE = 0x8AF880
+MAP_SPRITE_PALETTES = {"player": 0x59EE20, "enemy": 0x59EE40, "npc": 0x59EE60}
+AFFINITIES = ("fire", "thunder", "wind", "ice", "dark", "light", "anima")
+AFFINITY_ICON_BASE = 0x79
+FRAME_SIZES = ((16, 16), (16, 32), (32, 32))  # UNIT_ICON_SIZE_*
+
+# (x, y, width, height, first tile) pieces of the 80x72 face in a 32-tile-wide sheet
+# (gSprite_Face80x72 in src/face.c).
+FACE_PIECES = (
+    (8, 0, 64, 32, 0x00), (8, 32, 64, 32, 0x08),
+    (8, 64, 32, 8, 0x10), (40, 64, 32, 8, 0x50),
+    (0, 48, 8, 16, 0x15), (72, 48, 8, 16, 0x16),
+    (0, 64, 8, 8, 0x55), (72, 64, 8, 8, 0x56),
+)
+
+
+class AssetError(Exception):
+    """The base ROM is missing or wrong."""
+
+
+class AssetNotFound(AssetError):
+    pass
+
+
+def png(width, height, rgba):
+    """Encode raw RGBA bytes as a PNG."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    stride = width * 4
+    rows = b"".join(b"\0" + bytes(rgba[y * stride:(y + 1) * stride]) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
+class Canvas:
+    def __init__(self, width, height):
+        self.width, self.height = width, height
+        self.rgba = bytearray(width * height * 4)
+
+    def tile(self, gfx, index, x, y, palette, hflip=False, vflip=False, opaque=False):
+        """Draw 8x8 4bpp tile `index`; colour 0 is transparent unless opaque."""
+        data = gfx[index * 32:index * 32 + 32]
+        if len(data) < 32:
+            return
+        for row in range(8):
+            for col in range(8):
+                colour = data[row * 4 + col // 2] >> (4 * (col & 1)) & 15
+                if colour or opaque:
+                    px = x + (7 - col if hflip else col)
+                    py = y + (7 - row if vflip else row)
+                    at = (py * self.width + px) * 4
+                    self.rgba[at:at + 4] = palette[colour]
+
+    def png(self):
+        return png(self.width, self.height, self.rgba)
+
+
+class Rom:
+    def __init__(self, data):
+        self.data = data
+
+    def u16(self, offset):
+        return struct.unpack_from("<H", self.data, offset)[0]
+
+    def u32(self, offset):
+        return struct.unpack_from("<I", self.data, offset)[0]
+
+    def pointer(self, offset):
+        """File offset of the GBA ROM pointer stored at offset, or None."""
+        value = self.u32(offset)
+        if build_rom.GBA <= value < build_rom.GBA + len(self.data):
+            return value - build_rom.GBA
+        return None
+
+    def graphics(self, offset):
+        """Decompress a header-prefixed blob (LZ77 0x10, or raw type 0)."""
+        kind, size = self.data[offset], self.u32(offset) >> 8
+        if kind == 0x10:
+            return build_rom.lz77_decompress(self.data, offset)
+        if kind == 0:
+            return bytes(self.data[offset + 4:offset + size])
+        raise AssetNotFound(f"unsupported compression {kind:#x}")
+
+    def palette(self, offset, count=16):
+        """BGR555 -> list of RGBA byte strings."""
+        colours = []
+        for i in range(count):
+            value = self.u16(offset + 2 * i)
+            channels = [(value >> shift & 31) for shift in (0, 5, 10)]
+            colours.append(bytes([c << 3 | c >> 2 for c in channels] + [255]))
+        return colours
+
+
+_lock = threading.Lock()
+
+
+def base_rom_path():
+    return os.environ.get("FE8_US_ROM") or build_rom.DEFAULT_BASE_ROM
+
+
+@lru_cache(maxsize=1)
+def _load(path):
+    try:
+        data = Path(path).read_bytes()
+    except OSError as error:
+        raise AssetError(f"cannot read base ROM: {error} (set FE8_US_ROM)")
+    if hashlib.sha1(data).hexdigest() != build_rom.BASE_SHA1:
+        raise AssetError(f"{path} is not the clean FE8 US ROM")
+    return Rom(data)
+
+
+def load():
+    with _lock:
+        return _load(base_rom_path())
+
+
+# ---------- Text ----------
+
+def message(rom, msg_id):
+    """Decode a game message to plain text (control codes dropped)."""
+    pointer = rom.pointer(build_rom.MSG_TABLE + 4 * msg_id)
+    if pointer is None or not msg_id:
+        return ""
+    root = rom.u32(build_rom.HUFFMAN_ROOT_PTR) - build_rom.GBA
+    out, node, position = bytearray(), root, 0
+    while len(out) < 256:
+        bit = rom.data[pointer + position // 8] >> (position % 8) & 1
+        position += 1
+        value = rom.u32(node)
+        node = build_rom.HUFFMAN_NODES + 4 * ((value >> 16) if bit else (value & 0xFFFF))
+        value = rom.u32(node)
+        if value & 0x80000000:
+            low, high = value & 0xFF, value >> 8 & 0xFF
+            if not low:
+                break
+            out.append(low)
+            if not high:
+                break
+            out.append(high)
+            node = root
+    return "".join(chr(c) for c in out if 0x20 <= c <= 0x7E)
+
+
+# ---------- Tables ----------
+
+@lru_cache(maxsize=1)
+def tilesets():
+    """Unique (obj1, obj2, palette, config) combinations used by the chapter table."""
+    rom = load()
+    found = {}
+    for chapter in range(CHAPTER_COUNT):
+        record = CHAPTER_TABLE + chapter * CHAPTER_SIZE
+        ids = tuple(rom.data[record + 4:record + 8])
+        obj1, obj2, palette, config = ids
+        if any(rom.pointer(ASSET_TABLE + 4 * i) is None for i in (obj1, palette, config)):
+            continue
+        found.setdefault(ids, []).append(chapter)
+    result = []
+    for number, (ids, chapters) in enumerate(found.items(), start=1):
+        blob = rom.graphics(rom.pointer(ASSET_TABLE + 4 * ids[3]))
+        result.append({"id": number, "obj1": ids[0], "obj2": ids[1], "palette": ids[2],
+                       "config": ids[3], "chapters": chapters, "columns": 32, "rows": 32,
+                       "terrain": list(blob[0x2000:0x2400])})
+    return result
+
+
+def _numbered(table, size, number_offset):
+    """Ids of a 1-based record table whose records store their own id."""
+    rom = load()
+    ids = []
+    for i in range(1, 256):
+        if rom.data[table + (i - 1) * size + number_offset] != i:
+            break
+        ids.append(i)
+    return ids
+
+
+@lru_cache(maxsize=1)
+def items():
+    rom = load()
+    result = []
+    for i in range(1, 256):
+        record = ITEM_TABLE + i * ITEM_SIZE
+        if rom.data[record + 6] != i:
+            break
+        result.append({"id": i, "name": message(rom, rom.u16(record)),
+                       "weaponType": rom.data[record + 7], "iconId": rom.data[record + 0x1D]})
+    return result
+
+
+@lru_cache(maxsize=1)
+def characters():
+    rom = load()
+    result = []
+    for i in _numbered(CHARACTER_TABLE, CHARACTER_SIZE, 4):
+        record = CHARACTER_TABLE + (i - 1) * CHARACTER_SIZE
+        result.append({"id": i, "name": message(rom, rom.u16(record)),
+                       "portraitId": rom.u16(record + 6), "affinity": rom.data[record + 9]})
+    return result
+
+
+@lru_cache(maxsize=1)
+def classes():
+    rom = load()
+    result = []
+    for i in _numbered(CLASS_TABLE, CLASS_SIZE, 4):
+        record = CLASS_TABLE + (i - 1) * CLASS_SIZE
+        result.append({"id": i, "name": message(rom, rom.u16(record)),
+                       "spriteId": rom.data[record + 6]})
+    return result
+
+
+@lru_cache(maxsize=1)
+def sprite_ids():
+    rom = load()
+    ids = []
+    for i in range(128):
+        entry = MAP_SPRITE_TABLE + 8 * i
+        sheet = rom.pointer(entry + 4)
+        if rom.u16(entry + 2) >= len(FRAME_SIZES) or sheet is None or rom.data[sheet] != 0x10:
+            break
+        ids.append(i)
+    return ids
+
+
+@lru_cache(maxsize=1)
+def portrait_ids():
+    """Portrait (face) ids with a mug tileset or a class card; 1-based like the game's fid."""
+    rom = load()
+    ids = []
+    for i in range(1, 256):
+        entry = PORTRAIT_TABLE + (i - 1) * PORTRAIT_SIZE
+        tileset, palette = rom.pointer(entry), rom.pointer(entry + 8)
+        if palette is None:
+            break
+        card = rom.pointer(entry + 16)
+        if any(p is not None and rom.data[p] in (0, 0x10) for p in (tileset, card)):
+            ids.append(i)
+    return ids
+
+
+# ---------- Images ----------
+
+@lru_cache(maxsize=64)
+def tileset_png(tileset_id):
+    """512x512 sheet of 32x32 metatiles; map tile value v is metatile v // 4."""
+    entry = next((t for t in tilesets() if t["id"] == tileset_id), None)
+    if entry is None:
+        raise AssetNotFound(f"no tileset {tileset_id}")
+    rom = load()
+
+    def asset(index):
+        return rom.pointer(ASSET_TABLE + 4 * index)
+
+    gfx = bytearray(rom.graphics(asset(entry["obj1"])))
+    if entry["obj2"] and asset(entry["obj2"]) is not None:
+        gfx = gfx.ljust(0x4000, b"\0")[:0x4000] + rom.graphics(asset(entry["obj2"]))
+    colours = rom.palette(asset(entry["palette"]), 160)
+    config = rom.graphics(asset(entry["config"]))
+    canvas = Canvas(512, 512)
+    for metatile in range(1024):
+        for corner in range(4):
+            cell = struct.unpack_from("<H", config, metatile * 8 + corner * 2)[0]
+            bank = (cell >> 12) % 10
+            canvas.tile(gfx, cell & 0x3FF,
+                        metatile % 32 * 16 + corner % 2 * 8, metatile // 32 * 16 + corner // 2 * 8,
+                        colours[bank * 16:bank * 16 + 16],
+                        hflip=bool(cell & 0x400), vflip=bool(cell & 0x800), opaque=True)
+    return canvas.png()
+
+
+@lru_cache(maxsize=512)
+def map_sprite_png(sprite_id, faction="player"):
+    """First standing frame of a map sprite in the faction's palette."""
+    if faction not in MAP_SPRITE_PALETTES:
+        raise AssetNotFound(f"unknown faction {faction!r}")
+    if sprite_id not in sprite_ids():
+        raise AssetNotFound(f"no map sprite {sprite_id}")
+    rom = load()
+    entry = MAP_SPRITE_TABLE + 8 * sprite_id
+    width, height = FRAME_SIZES[rom.u16(entry + 2)]
+    gfx = rom.graphics(rom.pointer(entry + 4))
+    colours = rom.palette(MAP_SPRITE_PALETTES[faction])
+    canvas = Canvas(width, height)
+    for index in range(width * height // 64):
+        canvas.tile(gfx, index, index % (width // 8) * 8, index // (width // 8) * 8, colours)
+    return canvas.png()
+
+
+@lru_cache(maxsize=256)
+def portrait_png(portrait_id, mini=False):
+    """80x72 mug, or the 32x32 mini-mug."""
+    if portrait_id not in portrait_ids():
+        raise AssetNotFound(f"no portrait {portrait_id}")
+    rom = load()
+    entry = PORTRAIT_TABLE + (portrait_id - 1) * PORTRAIT_SIZE
+    colours = rom.palette(rom.pointer(entry + 8))
+    if mini:
+        chibi = rom.pointer(entry + 4)
+        if chibi is None:
+            raise AssetNotFound(f"portrait {portrait_id} has no mini-mug")
+        gfx = rom.graphics(chibi)
+        canvas = Canvas(32, 32)
+        for index in range(16):
+            canvas.tile(gfx, index, index % 4 * 8, index // 4 * 8, colours)
+        return canvas.png()
+    canvas = Canvas(80, 72)
+    if rom.pointer(entry) is None:  # generic/monster class card: plain 10x9 tiles
+        gfx = rom.graphics(rom.pointer(entry + 16))
+        for index in range(90):
+            canvas.tile(gfx, index, index % 10 * 8, index // 10 * 8, colours)
+        return canvas.png()
+    gfx = rom.graphics(rom.pointer(entry))
+    for x, y, width, height, first in FACE_PIECES:
+        for row in range(height // 8):
+            for col in range(width // 8):
+                canvas.tile(gfx, first + row * 32 + col, x + col * 8, y + row * 8, colours)
+    return canvas.png()
+
+
+def _icon(icon_id, palette_bank):
+    rom = load()
+    gfx = rom.data[ITEM_ICONS + icon_id * 0x80:ITEM_ICONS + (icon_id + 1) * 0x80]
+    colours = rom.palette(ITEM_ICON_PALETTES + 32 * palette_bank)
+    canvas = Canvas(16, 16)
+    for index in range(4):
+        canvas.tile(gfx, index, index % 2 * 8, index // 2 * 8, colours)
+    return canvas.png()
+
+
+@lru_cache(maxsize=256)
+def item_icon_png(item_id):
+    item = next((i for i in items() if i["id"] == item_id), None)
+    if item is None:
+        raise AssetNotFound(f"no item {item_id}")
+    return _icon(item["iconId"], 0)
+
+
+@lru_cache(maxsize=8)
+def affinity_icon_png(affinity_id):
+    """Affinity ids are 1..7 as in CharacterData.affinity."""
+    if not 1 <= affinity_id <= len(AFFINITIES):
+        raise AssetNotFound(f"no affinity {affinity_id}")
+    return _icon(AFFINITY_ICON_BASE + affinity_id, 1)
+
+
+@lru_cache(maxsize=1)
+def catalog():
+    """Read-only vanilla catalog; callers must copy before modifying."""
+    return {
+        "items": items(),
+        "characters": characters(),
+        "classes": classes(),
+        "portraits": [{"id": i} for i in portrait_ids()],
+        "sprites": [{"id": i} for i in sprite_ids()],
+        "affinities": [{"id": i, "name": n} for i, n in enumerate(AFFINITIES, start=1)],
+        "tilesets": [{k: v for k, v in t.items() if k != "terrain"} for t in tilesets()],
+    }
