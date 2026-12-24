@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "items": {
+    "rapier":       { "id": 9 },
+    "iron_lance":   { "id": 20 },
+    "silver_lance": { "id": 23 },
+    "iron_axe":     { "id": 31 },
+    "vulnerary":    { "id": 108 }
+  }
+}

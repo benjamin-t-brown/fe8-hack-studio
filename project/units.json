@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "units": {
+    "eirika":  { "character": 1, "class": 2, "level": 1, "portrait": 2, "items": ["rapier", "vulnerary"] },
+    "seth":    { "character": 2, "class": 7, "level": 1, "portrait": 4, "items": ["silver_lance", "vulnerary"] },
+    "raider":  { "character": 128, "class": 63, "level": 1, "items": ["iron_axe"], "ai": [0, 0, 0, 0] },
+    "lancer":  { "character": 131, "class": 78, "level": 1, "items": ["iron_lance"], "ai": [0, 0, 0, 0] }
+  }
+}

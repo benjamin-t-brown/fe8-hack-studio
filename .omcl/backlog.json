@@ -1,5 +1,47 @@
 {
   "schema_version": "1.0",
   "project": "fe-hack-studio",
-  "tasks": []
+  "notes": "Mechanics design backlog to refine and finalize before starting HACK-02.",
+  "tasks": [
+    {
+      "id": "MECH-OVERWORLD-FLOORS",
+      "title": "Overworld + Live Simultaneous Town/Interior Multi-Floor Maps",
+      "description": "True floor-swapping architecture where Floor 0 is an active outer-world map (moving town to town) and Floors 1..N are live town/interior tactical maps in the same turn loop. Players can enter a town, split their army, leave a squad fighting inside the town, and march another group out onto the overworld while the town battle stays active. Uses per-unit floorId table (SRAM suspend-save safe), independent per-floor tilesets/tilemaps, Enter/Leave portal commands, Switch Floor view command, and floor-by-floor Enemy Phase AI (within FE8's 62P/50E/20N shared unit pool)."
+    },
+    {
+      "id": "MECH-EXPRESSIVE-CUTSCENES",
+      "title": "Expressive FF4-Style Cutscenes (Multi-Character Poses & Emotes)",
+      "description": "Control multiple characters in cutscenes with subtle sprite pose changes (kneel, shock, hop, head-turn, weapon raise) and overlaid 16x16 emote bubbles (!, ?, sweat, etc.) via MU sprite overrides and Cutscene Editor timeline actions."
+    },
+    {
+      "id": "MECH-CONVEYOR-BELTS",
+      "title": "Conveyor Belt Tiles",
+      "description": "Directional terrain/tile zones that slide any unit ending their turn on them (chaining across consecutive conveyor tiles until hitting a wall, unit, or non-conveyor tile). Pairs with pushable blocks and pressure plates."
+    },
+    {
+      "id": "MECH-AOE-WEAPONS",
+      "title": "Multi-Target / AoE Weapons (Line, Cleave/Sides) with Multi-Enemy Battle Scene",
+      "description": "Weapons that attack multiple enemies at once in geometric patterns (line, adjacent sides/cleave, etc.) showing all targeted enemies in the battle scene (TBD: capped 2-3 simultaneous enemy sprites in full 2D battle scene vs. simultaneous map-battle animation)."
+    },
+    {
+      "id": "MECH-DEFEND-STANCE",
+      "title": "Class-Based Defend Mode (Directional / Pattern Guard Zones)",
+      "description": "End-turn Defend command that projects a class-specific guard zone onto nearby tiles. When an ally in a defended tile is attacked, the defending unit triggers a battle effect (negating first hit, reducing damage by type, boosting evasion, etc.)."
+    },
+    {
+      "id": "MECH-SAPHRYN-SYSTEM",
+      "title": "Saphryn Fragments & Saphryn Gems (Charged Ability Implements)",
+      "description": "Special items (Saphryn Fragments) granting active/passive abilities — Jump, Teleport, Flight while charged, Speed boost while charged, Artillery Gun, and more — charged/powered by Saphryn Gems carried in inventory."
+    },
+    {
+      "id": "MECH-POW-AND-SAPHRYN-STAT",
+      "title": "Unified POW Stat + New Saphryn Usage/Efficiency Stat",
+      "description": "Keep FE8's unified POW (STR+MAG) stat and add a new Saphryn efficiency/usage stat on units, displayed on the Stat Screen / R-menu with full touch/mouse HelpBox support."
+    },
+    {
+      "id": "MECH-SPLIT-DAMAGE-AFFINITY",
+      "title": "Dark Souls-Style Split Damage Types vs. Elemental Defense (Repurposed Affinity)",
+      "description": "Weapons deal split damage percentages across types (e.g. 50% Physical / 50% Fire), calculated against the target's defense profile by repurposing FE8's built-in Affinity system and elemental icons."
+    }
+  ]
 }

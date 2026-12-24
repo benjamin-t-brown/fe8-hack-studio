@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "id": "ch01",
+  "rom_chapter": 0,
+  "metadata": {
+    "title": "ch01_title",
+    "objective": "ch01_objective",
+    "goal": "ch01_goal"
+  },
+  "map": {
+    "width": 15,
+    "height": 12,
+    "tileset": { "obj1": 1, "obj2": 0, "palette": 2, "config": 3 },
+    "legend": {
+      ".": 396,
+      "R": 2896,
+      "F": 2880,
+      "M": 2608,
+      "P": 1716,
+      "W": 2552,
+      "H": 3216
+    },
+    "rows": [
+      "PPPMMMMMPPPPPPP",
+      "PPMMFF..MMMMPPP",
+      "PMFF......FFMMP",
+      "MFF.........FFM",
+      "FF......FF....F",
+      "F..H....F......",
+      "...............",
+      "..FF.......FF..",
+      "RRRRRRRRRRRRRRR",
+      "..........F....",
+      ".FF..WW.....FF.",
+      "FFFFWWWWFFFFFFF"
+    ]
+  },
+  "flags": { "ambush": 8 },
+  "units": {
+    "player": [
+      { "unit": "eirika", "x": 2, "y": 8 },
+      { "unit": "seth", "x": 1, "y": 8 }
+    ]
+  },
+  "waves": {
+    "ambush": [
+      { "unit": "raider", "x": 11, "y": 8 },
+      { "unit": "lancer", "x": 11, "y": 5 },
+      { "unit": "raider", "x": 9, "y": 2 }
+    ]
+  },
+  "triggers": [
+    { "type": "area", "rect": [7, 5, 7, 9], "flag": "ambush", "script": "ambush" },
+    { "type": "switch", "x": 3, "y": 5, "flag": "ambush", "script": "ambush" }
+  ],
+  "victory": { "type": "defeat_all", "requires_flag": "ambush", "script": "victory" },
+  "scripts": {
+    "opening": [
+      { "load": "player" },
+      { "say": "ch01_opening" }
+    ],
+    "ambush": [
+      { "load": "ambush" },
+      { "camera": [11, 6] },
+      { "sleep": 30 },
+      { "say": "ch01_ambush" }
+    ],
+    "victory": [
+      { "say": "ch01_victory" },
+      { "return_to_title": true }
+    ]
+  }
+}

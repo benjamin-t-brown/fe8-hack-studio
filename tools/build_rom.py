@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""Compile project/ into build/MyHack.gba, build/MyHack.bps and build/hooks.json.
+
+Everything is written into unused (0xFF) space of the clean FE8 US ROM and
+reached by repointing tables the game (and super-sacred-stones) reads from ROM.
+No game code is patched. The output depends only on the base ROM and project/.
+"""
+import argparse
+import hashlib
+import json
+import os
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_BASE_ROM = ("C:/progs/msys2/tmp/opencode/rom/"
+                    "Fire Emblem - The Sacred Stones (USA, Australia).gba")
+BASE_SHA1 = "c25b145e37456171ada4b0d440bf88a19f4d509f"
+GBA = 0x08000000
+
+# FE8 US addresses (file offsets).
+FREE_START, FREE_END = 0xB2A610, 0xC00000
+CHAPTER_TABLE, CHAPTER_SIZE, CHAPTER_COUNT = 0x8B0890, 0x94, 79
+ASSET_TABLE = 0x8B363C
+MSG_TABLE = 0x15D48C
+HUFFMAN_NODES, HUFFMAN_ROOT_PTR = 0x15A72C, 0x15D488
+EVENT_SCRIPT_GAME_OVER = 0x08592104
+
+# Event opcodes (include/eventscript.h).
+EV_END, EV_EVSET, EV_EVCHECK, EV_LABEL, EV_BRANCH, EV_STALL = 0x01, 0x02, 0x03, 0x08, 0x0C, 0x0E
+EV_CHECKVARIOUS, EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x19, 0x1A, 0x1B, 0x1D
+EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_ENUN = 0x26, 0x2A, 0x2C, 0x30
+# Event list entry kinds.
+LIST_END, LIST_FLAG, LIST_LOCA, LIST_AREA = 0, 1, 5, 11
+TILE_COMMAND_VISIT = 0x10
+VISITABLE_TERRAIN = (0x03, 0x05)  # village, house
+EVFLAG_DEFEAT_ALL, EVFLAG_GAMEOVER = 6, 101
+
+
+class BuildError(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise BuildError(message)
+
+
+def read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise BuildError(f"{path}: {error}")
+    require(data.get("format") == 1, f"{path}: unsupported or missing \"format\"")
+    return data
+
+
+class Rom:
+    def __init__(self, base):
+        self.base = base
+        self.data = bytearray(base)
+        self.cursor = FREE_START
+        self.repointed = []
+
+    def u32(self, offset):
+        return struct.unpack_from("<I", self.data, offset)[0]
+
+    def u16(self, offset):
+        return struct.unpack_from("<H", self.data, offset)[0]
+
+    def alloc(self, blob):
+        """Place blob in free space, 4-byte aligned, and return its GBA address."""
+        start = (self.cursor + 3) & ~3
+        end = start + len(blob)
+        require(end <= FREE_END, "out of ROM free space")
+        require(self.base[start:end] == b"\xff" * len(blob), f"free space at {start:#x} is in use")
+        self.data[start:end] = blob
+        self.cursor = end
+        return GBA + start
+
+    def words(self, values):
+        return self.alloc(struct.pack(f"<{len(values)}I", *values))
+
+    def repoint(self, table, table_offset, index, address):
+        entry = table_offset + 4 * index
+        self.repointed.append({"table": table, "index": index, "entry": GBA + entry,
+                               "old": self.u32(entry), "new": address})
+        struct.pack_into("<I", self.data, entry, address)
+
+
+def lz77(data):
+    """GBA BIOS LZ77 (type 0x10). Displacement is >= 2 so it is VRAM-safe."""
+    out = bytearray(struct.pack("<I", 0x10 | len(data) << 8))
+    pos = 0
+    while pos < len(data):
+        flag_at = len(out)
+        out.append(0)
+        for bit in range(8):
+            if pos >= len(data):
+                break
+            best, distance = 0, 0
+            for back in range(2, min(pos, 0x1000) + 1):
+                length = 0
+                while (length < 18 and pos + length < len(data)
+                       and data[pos - back + length] == data[pos + length]):
+                    length += 1
+                if length > best:
+                    best, distance = length, back
+                    if length == 18:
+                        break
+            if best >= 3:
+                out[flag_at] |= 0x80 >> bit
+                out += struct.pack(">H", (best - 3) << 12 | (distance - 1))
+                pos += best
+            else:
+                out.append(data[pos])
+                pos += 1
+    out += bytes(-len(out) % 4)
+    return bytes(out)
+
+
+def lz77_decompress(data, offset):
+    size = struct.unpack_from("<I", data, offset)[0] >> 8
+    offset += 4
+    out = bytearray()
+    while len(out) < size:
+        flags = data[offset]
+        offset += 1
+        for bit in range(8):
+            if len(out) >= size:
+                break
+            if flags & 0x80 >> bit:
+                token = data[offset] << 8 | data[offset + 1]
+                offset += 2
+                for _ in range((token >> 12) + 3):
+                    out.append(out[-(token & 0xFFF) - 1])
+            else:
+                out.append(data[offset])
+                offset += 1
+    return bytes(out)
+
+
+def huffman_codes(rom):
+    """Map each symbol of the game's text tree to its bit string."""
+    codes = {}
+    stack = [(rom.u32(HUFFMAN_ROOT_PTR) - GBA, [])]
+    while stack:
+        node, bits = stack.pop()
+        value = rom.u32(node)
+        if value & 0x80000000:
+            codes.setdefault(value & 0xFFFF, bits)
+        else:
+            stack.append((HUFFMAN_NODES + 4 * (value & 0xFFFF), bits + [0]))
+            stack.append((HUFFMAN_NODES + 4 * (value >> 16), bits + [1]))
+    return codes
+
+
+def huffman_encode(codes, raw):
+    """Encode a NUL-terminated message in the fewest bits.
+
+    Symbols are one byte or a byte pair. Most letters only exist in pairs, so a
+    printable character may also pair with 0x1F, the text engine's no-op.
+    """
+    best = [None] * (len(raw) + 1)  # best[i]: (bit count, symbol, next i) for raw[i:]
+    best[len(raw)] = (0, None, None)
+    for pos in range(len(raw) - 1, -1, -1):
+        options = [(raw[pos], 1)]
+        if pos + 1 < len(raw) and raw[pos + 1]:
+            options.append((raw[pos] | raw[pos + 1] << 8, 2))
+        if 0x20 <= raw[pos] <= 0x7E:
+            options.append((raw[pos] | 0x1F << 8, 1))
+        for symbol, size in options:
+            if symbol in codes and best[pos + size] is not None:
+                cost = len(codes[symbol]) + best[pos + size][0]
+                if best[pos] is None or cost < best[pos][0]:
+                    best[pos] = (cost, symbol, pos + size)
+    require(best[0] is not None, f"message cannot be encoded with the game's text tree: {raw!r}")
+    bits = []
+    pos = 0
+    while pos < len(raw):
+        _, symbol, pos = best[pos]
+        bits += codes[symbol]
+    out = bytearray((len(bits) + 7) // 8)
+    for i, bit in enumerate(bits):
+        out[i // 8] |= bit << (i % 8)
+    return bytes(out)
+
+
+def text_bytes(text):
+    require(all(c == "\n" or " " <= c <= "~" for c in text), f"text is not printable ASCII: {text!r}")
+    return text.replace("\n", "\x01").encode("ascii")
+
+
+def command(cmd, sub=0, arg=0, words=()):
+    """One event instruction: header word plus extra words."""
+    length = 2 + 2 * len(words)
+    return [(cmd << 8 | length << 4 | sub) | (arg & 0xFFFF) << 16, *words]
+
+
+class Chapter:
+    def __init__(self, rom, chapter, units, items, messages):
+        self.rom, self.data = rom, chapter
+        self.units, self.items, self.messages = units, items, messages
+        self.name = chapter["id"]
+        self.slot = chapter["rom_chapter"]
+        require(0 <= self.slot < CHAPTER_COUNT, f"{self.name}: bad rom_chapter")
+        self.record = CHAPTER_TABLE + self.slot * CHAPTER_SIZE
+        self.flags = chapter.get("flags", {})
+        require(all(7 < f < 40 for f in self.flags.values()), f"{self.name}: flags must be 8..39")
+        self.groups = {}
+
+    def flag(self, name):
+        require(name in self.flags, f"{self.name}: unknown flag {name!r}")
+        return self.flags[name]
+
+    def check_tile(self, x, y):
+        width, height = self.data["map"]["width"], self.data["map"]["height"]
+        require(0 <= x < width and 0 <= y < height, f"{self.name}: ({x},{y}) is off the map")
+
+    def terrain(self, x, y):
+        config_id = self.rom.data[self.record + 7]
+        config = lz77_decompress(self.rom.data, self.rom.u32(ASSET_TABLE + 4 * config_id) - GBA)
+        spec = self.data["map"]
+        return config[0x2000 + (spec["legend"][spec["rows"][y][x]] >> 2)]
+
+    def build_map(self):
+        spec = self.data["map"]
+        width, height = spec["width"], spec["height"]
+        require(15 <= width <= 64 and 10 <= height <= 64, f"{self.name}: map must be 15x10..64x64")
+        # The native engine compiles in the chapter table, so the tileset must be the slot's own.
+        ids = self.rom.data[self.record + 4:self.record + 8]
+        own = dict(zip(("obj1", "obj2", "palette", "config"), ids))
+        require(spec["tileset"] == own, f"{self.name}: tileset must be {own} for rom_chapter {self.slot}")
+        rows, legend = spec["rows"], spec["legend"]
+        require(len(rows) == height and all(len(r) == width for r in rows),
+                f"{self.name}: map rows do not match {width}x{height}")
+        require(all(c in legend for r in rows for c in r), f"{self.name}: tile missing from legend")
+        tiles = [legend[c] for row in rows for c in row]
+        require(all(0 <= t < 4096 and t % 4 == 0 for t in tiles), f"{self.name}: bad tile value")
+        return struct.pack(f"<BB{len(tiles)}H", width, height, *tiles)
+
+    def unit_group(self, name):
+        if name in self.groups:
+            return self.groups[name]["address"]
+        if name == "player":
+            placements, allegiance = self.data["units"]["player"], 0
+        else:
+            require(name in self.data["waves"], f"{self.name}: unknown unit group {name!r}")
+            placements, allegiance = self.data["waves"][name], 2
+        require(placements, f"{self.name}: unit group {name!r} is empty")
+        blob = bytearray()
+        for place in placements:
+            require(place["unit"] in self.units, f"{self.name}: unknown unit {place['unit']!r}")
+            unit = self.units[place["unit"]]
+            self.check_tile(place["x"], place["y"])
+            items = [self.items[i]["id"] for i in unit.get("items", [])]
+            ai = unit.get("ai", [0, 0, 0, 0])
+            require(len(items) <= 4 and len(ai) == 4, f"{self.name}: bad items or ai")
+            flags = allegiance << 1 | unit["level"] << 3
+            blob += struct.pack("<BBBBHBBI4B4B", unit["character"], unit["class"], 0, flags,
+                                place["x"] | place["y"] << 6, 0, 0, 0,
+                                *(items + [0] * (4 - len(items))), *ai)
+        blob += bytes(20)
+        address = self.rom.alloc(bytes(blob))
+        self.groups[name] = {"address": address, "count": len(placements)}
+        return address
+
+    def compile_script(self, name, guard_flag=None):
+        require(name in self.data["scripts"], f"{self.name}: unknown script {name!r}")
+        code = []
+        if guard_flag is not None:
+            # The victory guard. The engine queues every matching event before running
+            # any, so "all enemies defeated" can be queued behind the ambush that is about
+            # to load them: check the flag AND the live enemy count when the script runs.
+            # Both checks write slot C; slot 0 is always 0; label 0 is the exit.
+            code += command(EV_EVCHECK, 1, guard_flag)
+            code += command(EV_BRANCH, 0, 0, [0x0C])      # BEQ: flag not set
+            code += command(EV_CHECKVARIOUS, 4)
+            code += command(EV_BRANCH, 1, 0, [0x0C])      # BNE: enemies alive
+        for step in self.data["scripts"][name]:
+            require(len(step) == 1, f"{self.name}: script step needs exactly one command: {step}")
+            (op, value), = step.items()
+            if op == "load":
+                code += command(EV_LOADUNIT, 0, 1, [self.unit_group(value)])
+                code += command(EV_ENUN)
+            elif op == "say":
+                require(value in self.messages, f"{self.name}: unknown dialogue {value!r}")
+                code += command(EV_SETTEXTTYPE)
+                code += command(EV_DISPLAYTEXT, 0, self.messages[value])
+                code += command(EV_ENDTEXT)
+                code += command(EV_DISPLAYTEXT, 2)
+            elif op == "camera":
+                self.check_tile(*value)
+                code += command(EV_CAMERA, 0, value[0] | value[1] << 8)
+            elif op == "sleep":
+                code += command(EV_STALL, 0, value)
+            elif op == "set_flag":
+                code += command(EV_EVSET, 9, self.flag(value))
+            elif op == "return_to_title":
+                code += command(EV_CHANGECHAPTER, 0, 0)
+            else:
+                raise BuildError(f"{self.name}: unknown script command {op!r}")
+        if guard_flag is not None:
+            code += command(EV_LABEL, 0, 0)
+        code += command(EV_END)
+        return self.rom.words(code)
+
+    def build(self):
+        rom = self.rom
+        map_address = rom.alloc(lz77(self.build_map()))
+        scripts = {}
+
+        def script(name, guard=None):
+            if name not in scripts:
+                scripts[name] = self.compile_script(name, guard)
+            return scripts[name]
+
+        opening = script("opening")
+        location, misc, triggers = [], [], []
+        for trigger in self.data.get("triggers", []):
+            head = self.flag(trigger["flag"]) << 16
+            address = script(trigger["script"])
+            if trigger["type"] == "area":
+                x1, y1, x2, y2 = trigger["rect"]
+                self.check_tile(x1, y1)
+                self.check_tile(x2, y2)
+                misc += [LIST_AREA | head, address, x1 | y1 << 8 | x2 << 16 | y2 << 24]
+            elif trigger["type"] == "switch":
+                self.check_tile(trigger["x"], trigger["y"])
+                # The unit menu only offers Visit on these terrains.
+                require(self.terrain(trigger["x"], trigger["y"]) in VISITABLE_TERRAIN,
+                        f"{self.name}: a switch must be on a house or village tile")
+                location += [LIST_LOCA | head, address,
+                             trigger["x"] | trigger["y"] << 8 | TILE_COMMAND_VISIT << 16]
+            else:
+                raise BuildError(f"{self.name}: unknown trigger type {trigger['type']!r}")
+            triggers.append(dict(trigger, event=address))
+
+        misc += [LIST_FLAG, EVENT_SCRIPT_GAME_OVER, EVFLAG_GAMEOVER]
+        victory = self.data["victory"]
+        require(victory["type"] == "defeat_all", f"{self.name}: unsupported victory type")
+        # "No enemies alive" is already true on an enemy-less map, so the victory script
+        # guards itself. The entry stays last: an entry with flag 0 shadows everything after it.
+        ending = script(victory["script"], self.flag(victory["requires_flag"]))
+        misc += [LIST_FLAG, ending, EVFLAG_DEFEAT_ALL]
+
+        empty = rom.words([LIST_END])
+        players = self.unit_group("player")
+        lists = {"turn": empty, "character": empty,
+                 "location": rom.words(location + [LIST_END]),
+                 "misc": rom.words(misc + [LIST_END])}
+        group = rom.words([
+            lists["turn"], lists["character"], lists["location"], lists["misc"],
+            empty, empty, empty,          # unit selected / destination / moved
+            rom.words([0]),               # tutorial
+            rom.words([0, 0]), rom.words([0, 0]),  # traps, hard-mode traps
+            players, players,
+            0, 0, 0, 0, 0, 0,             # skirmish groups
+            opening, ending])
+
+        layout_id = rom.data[self.record + 8]
+        changes_id = rom.data[self.record + 11]
+        events_id = rom.data[self.record + 0x74]
+        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, layout_id, map_address)
+        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, changes_id,
+                    rom.alloc(b"\xff" + bytes(11)))
+        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, events_id, group)
+        return {"rom_chapter": self.slot, "flags": self.flags, "map": map_address,
+                "events": group, "event_lists": lists, "unit_groups": self.groups,
+                "scripts": scripts, "triggers": triggers}
+
+
+def build_text(rom, text, units):
+    """Repoint message table entries. Returns ({string key: msg id}, {dialogue key: msg id})."""
+    codes = huffman_codes(rom)
+    used = {}
+
+    def put(key, msg, raw):
+        require(0 < msg < 0xD4B, f"text {key}: message id out of range")
+        require(msg not in used, f"text {key}: message id {msg} already used by {used.get(msg)}")
+        used[msg] = key
+        rom.repoint("gMsgTable", MSG_TABLE, msg, rom.alloc(huffman_encode(codes, raw + b"\0")))
+        return msg
+
+    strings = {k: put(k, v["msg"], text_bytes(v["text"])) for k, v in text["strings"].items()}
+    dialogue = {}
+    for key, entry in text["dialogue"].items():
+        require(entry["speaker"] in units and "portrait" in units[entry["speaker"]],
+                f"text {key}: speaker needs a portrait in units.json")
+        face = units[entry["speaker"]]["portrait"]
+        require(all(page.count("\n") < 2 and all(len(line) <= 34 for line in page.split("\n"))
+                    for page in entry["pages"]),
+                f"text {key}: a page is at most 2 lines of 34 characters")
+        # [OpenMidLeft][LoadFace id][OpenMidLeft] page [A][NL] page [A]
+        # The newline after [A] matters: without it the box is sized across both pages.
+        raw = bytes([0x09, 0x10, face, 0x01, 0x09])
+        raw += b"\x03\x01".join(text_bytes(page) for page in entry["pages"]) + b"\x03"
+        dialogue[key] = put(key, entry["msg"], raw)
+    return strings, dialogue
+
+
+def bps_number(value):
+    out = bytearray()
+    while True:
+        low = value & 0x7F
+        value >>= 7
+        if value == 0:
+            out.append(0x80 | low)
+            return bytes(out)
+        out.append(low)
+        value -= 1
+
+
+def make_bps(source, target):
+    require(len(source) == len(target), "source and target sizes differ")
+    ranges = []  # differing [start, end) runs, merged across gaps shorter than 8 bytes
+    for block in range(0, len(target), 4096):
+        if source[block:block + 4096] == target[block:block + 4096]:
+            continue
+        for i in range(block, min(block + 4096, len(target))):
+            if source[i] != target[i]:
+                if ranges and i - ranges[-1][1] < 8:
+                    ranges[-1][1] = i + 1
+                else:
+                    ranges.append([i, i + 1])
+    patch = bytearray(b"BPS1" + bps_number(len(source)) + bps_number(len(target)) + bps_number(0))
+    position = 0
+    for start, end in ranges:
+        if start > position:
+            patch += bps_number((start - position - 1) << 2)           # SourceRead
+        patch += bps_number((end - start - 1) << 2 | 1) + target[start:end]  # TargetRead
+        position = end
+    if position < len(target):
+        patch += bps_number((len(target) - position - 1) << 2)
+    patch += struct.pack("<II", zlib.crc32(source), zlib.crc32(target))
+    patch += struct.pack("<I", zlib.crc32(patch))
+    return bytes(patch)
+
+
+def build(base_rom, project, out):
+    try:
+        base = Path(base_rom).read_bytes()
+    except OSError as error:
+        raise BuildError(f"cannot read base ROM: {error} (use --base-rom or FE8_US_ROM)")
+    require(hashlib.sha1(base).hexdigest() == BASE_SHA1,
+            f"{base_rom} is not the clean FE8 US ROM (SHA-1 {BASE_SHA1})")
+    campaign = read_json(project / "campaign.json")
+    units = read_json(project / "units.json")["units"]
+    items = read_json(project / "items.json")["items"]
+    text = read_json(project / "text.json")
+    for key, unit in units.items():
+        for item in unit.get("items", []):
+            require(item in items, f"unit {key}: unknown item {item!r}")
+
+    rom = Rom(base)
+    strings, dialogue = build_text(rom, text, units)
+
+    chapters, slots = {}, set()
+    for chapter_id in campaign["chapters"]:
+        data = read_json(project / "chapters" / f"{chapter_id}.json")
+        require(data["id"] == chapter_id, f"{chapter_id}.json: id mismatch")
+        chapter = Chapter(rom, data, units, items, dialogue)
+        require(chapter.slot not in slots, f"{chapter_id}: rom_chapter used twice")
+        slots.add(chapter.slot)
+        # The slot's own title/objective messages are what both targets display.
+        for field, offset in (("title", 0x70), ("objective", 0x88), ("goal", 0x8A)):
+            key = data["metadata"][field]
+            require(strings.get(key) == rom.u16(chapter.record + offset),
+                    f"{chapter_id}: {field} string must use msg {rom.u16(chapter.record + offset)}")
+        chapters[chapter_id] = chapter.build()
+
+    target = bytes(rom.data)
+    patch = make_bps(base, target)
+    hooks = {
+        "format": 1,
+        "campaign": campaign["name"],
+        "base_sha1": BASE_SHA1,
+        "rom_sha1": hashlib.sha1(target).hexdigest(),
+        "free_space": {"start": GBA + FREE_START, "used": rom.cursor - FREE_START,
+                       "end": GBA + FREE_END},
+        "repointed": rom.repointed,
+        "custom_hooks": [],
+        "messages": {**strings, **dialogue},
+        "chapters": chapters,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "MyHack.gba").write_bytes(target)
+    (out / "MyHack.bps").write_bytes(patch)
+    (out / "hooks.json").write_text(json.dumps(hooks, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return hooks, len(patch)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--base-rom", default=os.environ.get("FE8_US_ROM") or DEFAULT_BASE_ROM)
+    parser.add_argument("--project", type=Path, default=ROOT / "project")
+    parser.add_argument("--out", type=Path, default=ROOT / "build")
+    args = parser.parse_args()
+    try:
+        hooks, patch_size = build(args.base_rom, args.project, args.out)
+    except BuildError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    except (KeyError, TypeError, ValueError, struct.error) as error:
+        print(f"error: invalid project data: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"built {args.out / 'MyHack.gba'}: {hooks['free_space']['used']} bytes of new data, "
+          f"{len(hooks['repointed'])} repointed entries, patch {patch_size} bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

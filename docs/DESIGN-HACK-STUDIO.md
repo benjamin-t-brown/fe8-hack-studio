@@ -48,6 +48,34 @@ All authored content lives as clean, diffable JSON + PNG assets in Git:
   6. **Rankless new weapon type** (dedicated weapon type ID + 16×16 icon skipping
      weapon-rank checks and WExp gain).
 
+#### Buildfile as implemented (HACK-01)
+
+`python tools/build_rom.py [--base-rom PATH]` (or `FE8_US_ROM`) writes new data into the
+unused ROM space at `0x08B2A610` and repoints `gChapterDataAssetTable` (map, map changes,
+events) and `gMsgTable`. No game code is patched yet, so `hooks.json` has an empty
+`custom_hooks` list. `python tools/test_rom.py` plays the result in libmgba and in the
+`super-sacred-stones` headless engine.
+
+Project format (`"format": 1`):
+- `chapters/chNN.json`: `rom_chapter` (FE8 chapter slot; `ch01` uses slot 0 so New Game
+  starts on it), `metadata` (text keys), `map` (`tileset` IDs, a `legend` of 16-bit tile
+  values and character `rows`), `flags` (8..39), `units.player`, `waves`, `triggers`
+  (`area` with `rect`, or `switch` with `x`,`y` on a house/village tile), `victory`
+  (`defeat_all` gated on a flag) and `scripts` (`load`, `say`, `camera`, `sleep`,
+  `set_flag`, `return_to_title`).
+- `units.json` / `items.json`: unit templates (character, class, level, items, AI,
+  portrait) and item keys to FE8 item IDs.
+- `text.json`: `strings` and `dialogue`, each with the FE8 message ID it replaces.
+
+Constraints found while building the slice:
+- `super-sacred-stones` compiles the US chapter table into the binary, so a chapter keeps
+  its slot's tileset and title/objective message IDs.
+- The engine accepts only the clean ROM; set `FE8_DEV_SKIP_ROM_CHECK=1` to run `MyHack.gba`.
+- The engine queues every matching event before running any, so the Defeat-All script
+  checks both the ambush flag and the live enemy count.
+- The chapter title card and save-menu label are images and still read
+  "Prologue: The Fall of Renais".
+
 ### 3. Web-Based FE8 Hack Studio (`studio/` + `server/`)
 - **Frontend (`studio/`, Vite + React + TypeScript):**
   - 2D Map Canvas rendering real FE8 tilesets extracted from the base ROM (brush, fill,

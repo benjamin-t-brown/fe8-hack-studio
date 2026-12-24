@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "strings": {
+    "ch01_title":     { "msg": 352, "text": "The Quiet Road" },
+    "ch01_objective": { "msg": 418, "text": "Rout the ambush" },
+    "ch01_goal":      { "msg": 413, "text": "Rout foe" }
+  },
+  "dialogue": {
+    "ch01_opening": {
+      "msg": 2307, "speaker": "seth",
+      "pages": ["The road is far too quiet.", "Watch the crossing ahead,\nand that old switch."]
+    },
+    "ch01_ambush": {
+      "msg": 2308, "speaker": "eirika",
+      "pages": ["An ambush!"]
+    },
+    "ch01_victory": {
+      "msg": 2309, "speaker": "seth",
+      "pages": ["The road is clear."]
+    }
+  }
+}

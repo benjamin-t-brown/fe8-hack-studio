@@ -39,10 +39,132 @@
         "rationale": "Deterministic FE8 US ROM patcher, event bytecode compiler, BPS generator, and vertical slice verification."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-24T05:03:21Z",
+          "finished_at": "2026-12-24T05:18:45Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-01/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 917.21,
+            "status": "DONE",
+            "summary": "Built the Chapter 1 vertical slice; both required commands pass, including a cold run with `build/` deleted (48 s).\n\n**What was built**\n- `project/`: JSON schema for a 15x12 map with two player units and no enemies. An AREA trigger and a switch spawn the same three-enemy wave once, gated on flag 8.\n- `tools/build_rom.py`: writes new map, events, unit groups and text into unused ROM space and repoints the asset and message tables. No game code is patched, so `custom_hooks` in `hooks.json` is empty. It runs in about 0.3 s.\n- `tools/test_rom.py` with `tools/mgba_probe.c` (a small libmgba driver): checks determinism, the BPS round trip and the header. In mGBA it boots New Game into the chapter, plays both trigger paths, and confirms victory only after the wave is removed (the test clears the enemy units in memory rather than fighting them). In a US headless build of `super-sacred-stones`, its scenario harness runs both triggers.\n\n**Bug found and fixed during testing:** on the AREA path, Defeat-All ran right after the ambush, because the engine queues all matching events before any of them run. The victory script now checks both the ambush flag and the live enemy count.\n\n**Limits to know about**\n- `ch01` uses FE8 chapter slot 0 so New Game starts on it. The title card and save-menu label are images and still read \"Prologue: The Fall of Renais\".\n- `super-sacred-stones` only accepts the clean ROM, so running `MyHack.gba` there needs `FE8_DEV_SKIP_ROM_CHECK=1`.\n- That engine has the US chapter table compiled in, so a chapter keeps its slot's tileset and title/objective message IDs.\n- The native switch test uses Eirika, because the harness stalls on Seth's Canto move; mGBA covers Seth.\n\nI also added `*.bps` to `.gitignore` and documented the project format in the design doc. No ROMs or build output are tracked, and nothing was committed. `.omcl/queue.json` and `run.lock` show as changed, but I did not touch them.",
+            "files_changed": [
+              "project/campaign.json",
+              "project/chapters/ch01.json",
+              "project/units.json",
+              "project/items.json",
+              "project/text.json",
+              "tools/build_rom.py",
+              "tools/test_rom.py",
+              "tools/mgba_probe.c",
+              "docs/DESIGN-HACK-STUDIO.md",
+              ".gitignore"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Generates build/MyHack.gba, MyHack.bps (733 bytes) and hooks.json in about 0.3 s with no errors."
+              },
+              {
+                "command": "python tools/test_rom.py",
+                "passed": true,
+                "notes": "All checks pass: determinism, BPS round trip, header, mGBA boot, both triggers and victory, and two super-sacred-stones headless scenarios. Also passed from a deleted build/ directory and from PowerShell."
+              },
+              {
+                "command": "git ls-files | grep -iE \"\\.(gba|bps)$|^build/\"",
+                "passed": true,
+                "notes": "No ROMs, patches or build artifacts are tracked."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 3.05,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "agy exited with code 1 and no valid JSON result (see C:/progs/fe-hack-studio/.omcl/runs/HACK-01/attempt_1/reviewer_stderr.log)."
+          },
+          "reviewer_retry_error": "agy exited with code 1 and no valid JSON result (see C:/progs/fe-hack-studio/.omcl/runs/HACK-01/attempt_1/reviewer_stderr.log)."
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-24T05:18:45Z",
+          "finished_at": "2026-12-24T05:21:47Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-01/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 175.61,
+            "status": "DONE",
+            "summary": "The Chapter 1 vertical slice from attempt 1 meets the acceptance criteria. That attempt's review never ran: the reviewer's model and effort flags conflicted. This attempt re-read the code, re-ran both commands from a deleted build/, and fixed one visual defect: the river tile (legend \"W\" in ch01.json, 2392 changed to 2552) rendered as detached triangles. Both commands were re-run cold after the fix and pass.\n\n- **Project data:** `project/` defines a 15x12 map with two player units and no enemies. An AREA rect and a LOCA switch each spawn the same three-enemy wave once, gated on flag 8.\n- **Build:** `tools/build_rom.py` writes the map, events, unit groups and text into unused ROM space and repoints the asset and message tables. No game code is patched, so `custom_hooks` in `hooks.json` is empty. It runs in about 0.3 s.\n- **Tests:** `tools/test_rom.py` uses the `tools/mgba_probe.c` libmgba driver and the `super-sacred-stones` headless scenario harness.\n\nLimits:\n- Victory is tested by clearing the enemy units in memory, not by fighting them.\n- `ch01` uses FE8 chapter slot 0, so the title card and save-menu label still read \"Prologue: The Fall of Renais\".\n- Running `MyHack.gba` in `super-sacred-stones` needs `FE8_DEV_SKIP_ROM_CHECK=1`.\n- The native switch test uses Eirika; mGBA covers the switch with Seth.\n\nNo ROMs, .bps files or build output appear in git status, and nothing was committed. I did not edit `.omcl/queue.json`, although it shows as modified.",
+            "files_changed": [
+              ".gitignore",
+              "docs/DESIGN-HACK-STUDIO.md",
+              "project/campaign.json",
+              "project/chapters/ch01.json",
+              "project/units.json",
+              "project/items.json",
+              "project/text.json",
+              "tools/build_rom.py",
+              "tools/test_rom.py",
+              "tools/mgba_probe.c"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Run after deleting build/. Writes MyHack.gba, MyHack.bps and hooks.json in under 0.5 s with no errors."
+              },
+              {
+                "command": "python tools/test_rom.py",
+                "passed": true,
+                "notes": "Exit 0, all tests passed: determinism, BPS round trip, header and checksum, mGBA playthrough of both triggers and victory, and both native headless scenarios."
+              },
+              {
+                "command": "git status --porcelain --untracked-files=all",
+                "passed": true,
+                "notes": "No ROM, .bps or build artifacts listed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-medium",
+            "tier": "smart",
+            "exit_code": 1,
+            "duration_sec": 3.12,
+            "verdict": "ERROR",
+            "summary": "",
+            "acceptance_checks": [],
+            "issues": [],
+            "blocked_reason": null,
+            "error": "agy exited with code 1 and no valid JSON result (see C:/progs/fe-hack-studio/.omcl/runs/HACK-01/attempt_2/reviewer_stderr.log)."
+          },
+          "reviewer_retry_error": "agy exited with code 1 and no valid JSON result (see C:/progs/fe-hack-studio/.omcl/runs/HACK-01/attempt_2/reviewer_stderr.log)."
+        }
+      ],
+      "total_duration_sec": 1106.04
     },
     {
       "id": "HACK-02",
