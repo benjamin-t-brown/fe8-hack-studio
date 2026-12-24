@@ -32,6 +32,29 @@ AFFINITIES = ("fire", "thunder", "wind", "ice", "dark", "light", "anima")
 AFFINITY_ICON_BASE = 0x79
 FRAME_SIZES = ((16, 16), (16, 32), (32, 32))  # UNIT_ICON_SIZE_*
 
+# include/constants/terrains.h, by terrain id.
+TERRAIN_NAMES = (
+    "--", "Plains", "Road", "Village", "Village (closed)", "House", "Armory", "Vendor", "Arena",
+    "C Room", "Fort", "Gate", "Forest", "Thicket", "Sand", "Desert", "River", "Mountain", "Peak",
+    "Bridge", "Drawbridge", "Sea", "Lake", "Floor", "Floor", "Fence", "Wall", "Wall (damaged)",
+    "Rubble", "Pillar", "Door", "Throne", "Chest (empty)", "Chest", "Roof", "Gate", "Church",
+    "Ruins", "Cliff", "Ballista", "Long Ballista", "Killer Ballista", "Ship (flat)", "Ship (wreck)",
+    "Tile", "Stairs", "Stairs", "Glacier", "Arena", "Valley", "Fence", "Snag", "Bridge (snag)",
+    "Sky", "Deeps", "Ruins (visitable)", "Inn", "Barrel", "Bone", "Dark", "Water", "Gunnel",
+    "Deck", "Brace", "Mast",
+)
+
+# Cardinal-bitmask terrain brushes: (id, name, terrain ids painted, terrain ids joined to).
+BRUSHES = (
+    ("plains", "Plains", (0x01,), (0x01,)),
+    ("road", "Road", (0x02,), (0x02, 0x0B, 0x13, 0x14)),
+    ("river", "River", (0x10,), (0x10, 0x13, 0x14, 0x15, 0x16)),
+    ("forest", "Forest", (0x0C,), (0x0C, 0x0D)),
+    ("mountain", "Mountain", (0x11,), (0x11, 0x12)),
+)
+NORTH, EAST, SOUTH, WEST = 1, 2, 4, 8
+NEIGHBOURS = ((NORTH, 0, -1), (EAST, 1, 0), (SOUTH, 0, 1), (WEST, -1, 0))
+
 # (x, y, width, height, first tile) pieces of the 80x72 face in a 32-tile-wide sheet
 # (gSprite_Face80x72 in src/face.c).
 FACE_PIECES = (
@@ -191,6 +214,66 @@ def tilesets():
         result.append({"id": number, "obj1": ids[0], "obj2": ids[1], "palette": ids[2],
                        "config": ids[3], "chapters": chapters, "columns": 32, "rows": 32,
                        "terrain": list(blob[0x2000:0x2400])})
+    return result
+
+
+@lru_cache(maxsize=32)
+def autotile_brushes(tileset_id):
+    """16 tiles per brush, indexed by the N/E/S/W bitmask of joined neighbours.
+
+    Learned from the vanilla maps drawn with the same graphics: for every mask the
+    most frequent map tile wins (off-map counts as joined). Masks the game never
+    uses borrow the closest mask that it does.
+    """
+    entry = next((t for t in tilesets() if t["id"] == tileset_id), None)
+    if entry is None:
+        raise AssetNotFound(f"no tileset {tileset_id}")
+    rom = load()
+    terrain = entry["terrain"]
+    chapters = [c for other in tilesets()
+                if (other["obj1"], other["config"]) == (entry["obj1"], entry["config"])
+                for c in other["chapters"]]
+    layouts = set()
+    for chapter in chapters:
+        layout = rom.pointer(ASSET_TABLE + 4 * rom.data[CHAPTER_TABLE + chapter * CHAPTER_SIZE + 8])
+        if layout is not None:
+            layouts.add(layout)
+    counts = {brush[0]: [dict() for _ in range(16)] for brush in BRUSHES}
+    for layout in sorted(layouts):
+        blob = rom.graphics(layout)
+        width, height = blob[0], blob[1]
+        tiles = struct.unpack_from(f"<{width * height}H", blob, 2)
+        kinds = [terrain[t >> 2] for t in tiles]
+        for brush, _, paints, joins in BRUSHES:
+            for at, kind in enumerate(kinds):
+                if kind not in paints:
+                    continue
+                x, y = at % width, at // width
+                mask = 0
+                for bit, dx, dy in NEIGHBOURS:
+                    nx, ny = x + dx, y + dy
+                    if not (0 <= nx < width and 0 <= ny < height) or kinds[ny * width + nx] in joins:
+                        mask |= bit
+                seen = counts[brush][mask]
+                seen[tiles[at]] = seen.get(tiles[at], 0) + 1
+    result = []
+    for brush, name, paints, joins in BRUSHES:
+        table = counts[brush]
+        sampled = [m for m in range(16) if table[m]]
+        if not sampled:
+            continue
+        if brush == "plains":  # open ground does not auto-tile; "plains" edge art is coastline
+            total = {}
+            for seen in table:
+                for tile, count in seen.items():
+                    total[tile] = total.get(tile, 0) + count
+            table, sampled = [total] * 16, list(range(16))
+        tiles = []
+        for mask in range(16):
+            near = min(sampled, key=lambda m: (bin(m ^ mask).count("1"), -sum(table[m].values()), m))
+            tiles.append(min(table[near], key=lambda t: (-table[near][t], t)))
+        result.append({"id": brush, "name": name, "paints": list(paints), "joins": list(joins),
+                       "tiles": tiles, "sampled": sampled})
     return result
 
 

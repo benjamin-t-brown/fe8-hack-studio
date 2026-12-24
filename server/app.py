@@ -52,6 +52,15 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_document(m["slug"], m["group"], m["key"], b))),
     ("GET", rf"/api/projects/{SLUG}/catalog", lambda s, m, q, b: reply(
         s.catalog(m["slug"], rom_assets.catalog()))),
+    ("GET", rf"/api/projects/{SLUG}/(?P<group>units|items)", lambda s, m, q, b: reply(
+        s.get_data(m["slug"], m["group"]))),
+    ("PUT", rf"/api/projects/{SLUG}/(?P<group>units|items)", lambda s, m, q, b: reply(
+        s.put_data(m["slug"], m["group"], b))),
+    ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(
+        s.build(m["slug"], rom_assets.base_rom_path()))),
+    ("GET", rf"/api/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
+        rom_assets.autotile_brushes(int(m["num"])))),
+    ("GET", r"/api/terrain", lambda s, m, q, b: reply(rom_assets.TERRAIN_NAMES)),
     ("GET", r"/api/tilesets", lambda s, m, q, b: reply(rom_assets.tilesets())),
     ("GET", rf"/api/tilesets/{NUM}\.png", lambda s, m, q, b: image(
         rom_assets.tileset_png(int(m["num"])))),

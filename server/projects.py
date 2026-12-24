@@ -3,12 +3,17 @@ import json
 import os
 import re
 import shutil
+import struct
+import sys
 import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import build_rom  # noqa: E402
+
 STARTER_DIR = ROOT / "project"
 
 TEMPLATES = ("vanilla", "starter")
@@ -61,6 +66,20 @@ def require_object(data):
     if not isinstance(data, dict):
         raise ProjectError("expected a JSON object")
     return data
+
+
+def check_grid(grid, label):
+    """A tile grid is `rows` of legend characters matching width x height."""
+    width, height = grid.get("width"), grid.get("height")
+    rows, legend = grid.get("rows"), grid.get("legend")
+    if not (isinstance(width, int) and isinstance(height, int) and 1 <= width <= 64 and 1 <= height <= 64):
+        raise ProjectError(f"{label}: width and height must be 1..64")
+    if not (isinstance(legend, dict) and all(
+            isinstance(t, int) and 0 <= t < 4096 and t % 4 == 0 for t in legend.values())):
+        raise ProjectError(f"{label}: legend must map characters to tile values")
+    if not (isinstance(rows, list) and len(rows) == height and all(
+            isinstance(r, str) and len(r) == width and all(c in legend for c in r) for r in rows)):
+        raise ProjectError(f"{label}: rows do not match {width}x{height} and the legend")
 
 
 def check_tree(kind, nodes):
@@ -231,6 +250,14 @@ class ProjectStore:
         if data.get("id", key) != key:
             raise ProjectError("body id does not match the URL")
         data = {"format": 1, **data, "id": key}
+        if group == "maps":
+            floors = data.get("floors", [])
+            if not (isinstance(floors, list) and all(isinstance(f, dict) for f in floors)):
+                raise ProjectError("floors must be a list of objects")
+            if "rows" in data:
+                check_grid(data, f"map {key}")
+            for number, floor in enumerate(floors, start=1):
+                check_grid(floor, f"map {key} floor {number}")
         with self.lock:
             directory = self.path(slug)
             write_json(directory / group / f"{key}.json", data)
@@ -241,6 +268,39 @@ class ProjectStore:
                     write_json(directory / "campaign.json", campaign)
             self._touch(directory)
             return data
+
+    # ---------- Unit templates & item keys ----------
+
+    def get_data(self, slug, group):
+        with self.lock:
+            return read_json(self.path(slug) / f"{group}.json", {"format": 1, group: {}})
+
+    def put_data(self, slug, group, data):
+        require_object(data)
+        entries = data.get(group)
+        if not (isinstance(entries, dict) and all(isinstance(e, dict) for e in entries.values())):
+            raise ProjectError(f"body needs an object named {group!r}")
+        with self.lock:
+            directory = self.path(slug)
+            data = {"format": 1, group: entries}
+            write_json(directory / f"{group}.json", data)
+            self._touch(directory)
+            return data
+
+    # ---------- Build ----------
+
+    def build(self, slug, base_rom):
+        """Compile the project into projects/<slug>/build/ with tools/build_rom.py."""
+        with self.lock:
+            directory = self.path(slug)
+            try:
+                hooks, patch_size = build_rom.build(base_rom, directory, directory / "build")
+            except build_rom.BuildError as error:
+                raise ProjectError(str(error))
+            except (KeyError, TypeError, ValueError, struct.error) as error:
+                raise ProjectError(f"invalid project data: {type(error).__name__}: {error}")
+            return {"chapters": sorted(hooks["chapters"]), "patchSize": patch_size,
+                    "romSha1": hooks["rom_sha1"]}
 
     # ---------- Catalog overlay ----------
 

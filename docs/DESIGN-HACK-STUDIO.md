@@ -67,6 +67,14 @@ Project format (`"format": 1`):
   portrait) and item keys to FE8 item IDs.
 - `text.json`: `strings` and `dialogue`, each with the FE8 message ID it replaces.
 
+Studio map documents (`projects/<slug>/maps/<id>.json`) hold floor 0 as `width`, `height`,
+`legend`, `rows`, plus `name`, `tileset`, `floorName`, extra `floors`, `teleporters`
+(`{a, b}` of `{floor, x, y}`) and `pushBlocks`; the build compiles floor 0 only until
+HACK-02. Units, waves, triggers, flags and scripts are saved in the chapter that uses the
+map (in the map document itself while no chapter does). The Map Editor's terrain brushes
+are 16-entry N/E/S/W tables learned from the vanilla maps that share the tileset
+(`GET /api/tilesets/{id}/brushes`), resolved by `studio/src/autotile.ts`.
+
 Constraints found while building the slice:
 - `super-sacred-stones` compiles the US chapter table into the binary, so a chapter keeps
   its slot's tileset and title/objective message IDs.

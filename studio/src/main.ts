@@ -1,7 +1,8 @@
 import "./ui/fe-ui.css";
 import { api, ApiError, WorkspaceState } from "./api";
 import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showModal, showToast } from "./ui/components";
-import { renderCutsceneEditor, renderItemEditor, renderMapEditor } from "./mockups";
+import { renderCutsceneEditor, renderItemEditor } from "./mockups";
+import { dropMapSession, renderMapEditor, saveActiveMap } from "./views/MapEditorView";
 import { renderProjectSelect } from "./views/ProjectSelectView";
 
 const root = document.getElementById("app")!;
@@ -26,7 +27,12 @@ const appBar = el(
     "div",
     { class: "fe-appbar__actions" },
     projectBadge,
-    feButton("Save", { variant: "gold", onClick: () => showToast("Saved project/chapters/ch01.json", "success") }),
+    feButton("Save", {
+      variant: "gold",
+      onClick: () => {
+        if (!saveActiveMap()) showToast("Open the Map Editor to save a map");
+      },
+    }),
     feButton("▶ Test in Browser", {
       variant: "primary",
       onClick: () =>
@@ -475,6 +481,7 @@ let workspace: WorkspaceState | null = null;
 let activeView = window.localStorage.getItem(VIEW_KEY) || "projects";
 let saving: Promise<unknown> = Promise.resolve();
 let opening = 0;
+let workspaceReady: Promise<void> = Promise.resolve();
 
 const reportError = (error: unknown) => showToast(error instanceof Error ? error.message : String(error), "danger");
 
@@ -526,13 +533,20 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
     render: () =>
       renderProjectSelect({
         activeSlug,
-        onOpen: (project) => void openProject(project.slug, false),
+        onOpen: (project) => {
+          workspaceReady = openProject(project.slug, false);
+        },
         onDeleted: (slug) => {
+          dropMapSession(slug);
           if (slug === activeSlug) clearProject();
         },
       }),
   },
-  { id: "map", label: "Map Editor", render: renderMapEditor },
+  {
+    id: "map",
+    label: "Map Editor",
+    render: () => renderMapEditor({ slug: activeSlug, ready: workspaceReady, workspace: () => workspace, saveState }),
+  },
   { id: "cutscene", label: "Cutscene Editor", render: renderCutsceneEditor },
   { id: "items", label: "Item Editor", render: renderItemEditor },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },
@@ -569,4 +583,5 @@ const renderView = () => {
 
 root.append(appBar, navBar, viewport);
 // Restore before the first render so the saved tab is what appears.
-void (activeSlug ? openProject(activeSlug, true) : Promise.resolve()).then(renderView);
+if (activeSlug) workspaceReady = openProject(activeSlug, true);
+void workspaceReady.then(renderView);

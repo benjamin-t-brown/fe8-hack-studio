@@ -1,3 +1,5 @@
+import type { Brush } from "./autotile";
+
 /** Typed client for the local Hack Studio API (server/app.py, proxied at /api by Vite). */
 
 export interface Project {
@@ -26,8 +28,49 @@ export interface Catalog {
   classes: Array<{ id: number; name: string; spriteId: number }>;
   portraits: Array<{ id: number }>;
   sprites: Array<{ id: number }>;
-  tilesets: Array<{ id: number }>;
+  tilesets: Array<TilesetInfo>;
   units: Array<{ key: string; class: number; portrait?: number }>;
+  maps: Array<{ id: string }>;
+  chapters: Array<{ id: string }>;
+}
+
+export interface TilesetIds {
+  obj1: number;
+  obj2: number;
+  palette: number;
+  config: number;
+}
+
+export interface TilesetInfo extends TilesetIds {
+  id: number;
+  /** Vanilla FE8 chapter slots that use this tileset. */
+  chapters: number[];
+}
+
+export interface FolderNode {
+  id: string;
+  name: string;
+  kind: "folder" | "asset";
+  parentId: string | null;
+}
+
+export interface UnitTemplate {
+  character: number;
+  class: number;
+  level: number;
+  items?: string[];
+  portrait?: number;
+  ai?: number[];
+}
+
+export interface UnitsFile {
+  format: 1;
+  units: Record<string, UnitTemplate>;
+}
+
+export interface ItemsFile {
+  format: 1;
+  items: Record<string, { id: number }>;
 }
 
 export class ApiError extends Error {
@@ -64,9 +107,25 @@ export const api = {
   getState: (slug: string) => request<WorkspaceState>("GET", `${project(slug)}/state`),
   putState: (slug: string, state: WorkspaceState) => request<WorkspaceState>("PUT", `${project(slug)}/state`, state),
   getCatalog: (slug: string) => request<Catalog>("GET", `${project(slug)}/catalog`),
+  getFolders: (slug: string) => request<Record<string, FolderNode[]>>("GET", `${project(slug)}/folders`),
+  putFolders: (slug: string, folders: Record<string, FolderNode[]>) =>
+    request<unknown>("PUT", `${project(slug)}/folders`, folders),
+  getDocument: <T>(slug: string, group: "maps" | "chapters", id: string) =>
+    request<T>("GET", `${project(slug)}/${group}/${encodeURIComponent(id)}`),
+  putDocument: (slug: string, group: "maps" | "chapters", id: string, data: object) =>
+    request<unknown>("PUT", `${project(slug)}/${group}/${encodeURIComponent(id)}`, data),
+  getUnits: (slug: string) => request<UnitsFile>("GET", `${project(slug)}/units`),
+  putUnits: (slug: string, data: UnitsFile) => request<UnitsFile>("PUT", `${project(slug)}/units`, data),
+  getItems: (slug: string) => request<ItemsFile>("GET", `${project(slug)}/items`),
+  putItems: (slug: string, data: ItemsFile) => request<ItemsFile>("PUT", `${project(slug)}/items`, data),
+  build: (slug: string) => request<{ chapters: string[] }>("POST", `${project(slug)}/build`, {}),
+  getTilesets: () => request<Array<TilesetInfo & { terrain: number[] }>>("GET", "/tilesets"),
+  getBrushes: (tileset: number) => request<Brush[]>("GET", `/tilesets/${tileset}/brushes`),
+  getTerrainNames: () => request<string[]>("GET", "/terrain"),
 };
 
 export const assetUrl = {
+  tileset: (id: number) => `/api/tilesets/${id}.png`,
   mapSprite: (id: number, faction: "player" | "enemy" | "npc") => `/api/sprites/map/${id}.png?faction=${faction}`,
   portrait: (id: number) => `/api/portraits/${id}.png`,
   itemIcon: (id: number) => `/api/icons/item/${id}.png`,

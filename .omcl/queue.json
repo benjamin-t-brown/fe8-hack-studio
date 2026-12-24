@@ -351,10 +351,119 @@
         "rationale": "Interactive HTML5 Canvas FE8 tileset & unit sprite renderer, auto-tile brush engine, and virtual folder map loader."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-24T20:52:20Z",
+          "finished_at": "2026-12-24T21:05:12Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-02/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 596.72,
+            "status": "DONE",
+            "summary": "The Map Editor mockup is replaced by a working editor. All three required commands pass, and two headless Edge sessions on temporary project directories ran the main flows with no console errors.\n\n**Built**\n- Canvas renders the ROM's tilesets and faction-coloured standing sprites, pixelated, at 1x–4x, with the full icon toolstrip, Grid/Triggers/Terrain overlays, and undo/redo.\n- Terrain brushes (`studio/src/autotile.ts`) resolve the painted cell and its 4 neighbours; Raw Tiles mode paints single tile IDs. The 16-tile tables are not hand-written: the server learns them from vanilla maps that share the tileset. Plains uses one tile and does not auto-tile.\n- `Load Map...` opens the folder tree in an OKAY/CANCEL modal, with New Map, folders and rename.\n- The inspector has Selection, Units (including new waves and unit templates), Triggers (AREA/LOCA) and Meta (name, resize with shrink confirmation, tileset, floors).\n- Save writes the map and its chapter, then rebuilds the project ROM. This needed new endpoints for units, items, build, brushes and terrain names, plus map validation.\n\n**Limits**\n- Extra floors, teleporters and push blocks are saved but not compiled into the ROM until HACK-02. Units and triggers can only be placed on floor 0.\n- On a map that no chapter uses, units and triggers are saved in the map file and are not built.\n- A brush only appears if vanilla maps use that terrain with the tileset; tileset 2, for example, has no River or Mountain.\n- Changing tileset keeps the tile numbers, so the map can look scrambled; the confirmation says so and Undo restores it.\n- The new auto-tile test needs Node 22.6 or later.\n\nNothing was committed, and I did not edit `.omcl/queue.json`. The existing untracked `projects/` folder was left as it was.",
+            "files_changed": [
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/components/MapCanvas.ts",
+              "studio/src/autotile.ts",
+              "studio/src/api.ts",
+              "studio/src/main.ts",
+              "studio/src/mockups.ts",
+              "studio/src/ui/components.ts",
+              "studio/src/ui/fe-ui.css",
+              "server/app.py",
+              "server/projects.py",
+              "server/rom_assets.py",
+              "server/test_server.py",
+              "docs/DESIGN-HACK-STUDIO.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "12 tests pass, including new ones for brush tables, the auto-tile resolver run through Node, an edit/save/build round trip and map validation."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build are clean."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Builds the starter project/. Building a Studio-saved project is covered by the round-trip test."
+              },
+              {
+                "command": "headless Edge UI drive (temporary script, removed afterwards)",
+                "passed": true,
+                "notes": "Painted, placed and moved units, added triggers, teleporters and blocks, resized, changed tileset, created and renamed maps, saved, and checked the files on disk. No console errors; the server, Vite and Edge ports were free afterwards."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 174.99,
+            "verdict": "APPROVE",
+            "summary": "Independent review of STUDIO-02 approves the Map Editor implementation. The mockup has been cleanly replaced with a zero-React TypeScript Map Editor (MapEditorView.ts, MapCanvas.ts, autotile.ts) backed by new FE8 ROM brush/terrain/build/unit/item API endpoints and grid validation. All acceptance criteria are met and verified directly: real FE8 tilesets and faction-colored standing unit sprites render pixelated at 1x-4x zoom; data-driven 16-entry cardinal-bitmask terrain brushes and Raw Tile mode work and are unit-tested via Node; Load Map... opens the OKAY/CANCEL feAssetTree modal; Selection/Units/Triggers/Meta inspectors support editing, resize with shrink confirmation, tileset selection, and multi-floor tabs; and saving round-trips cleanly through tools/build_rom.py. All 12 tests in python server/test_server.py, npm.cmd --prefix studio run build, and python tools/build_rom.py pass with exit code 0. Only three minor non-blocking edge-case polish items were noted.",
+            "acceptance_checks": [
+              {
+                "criterion": "Map Canvas renders real FE8 tileset tiles and real FE8 standing unit sprites with image-rendering: pixelated.",
+                "evidence": "Verified in studio/src/components/MapCanvas.ts (drawMetatile and unit sprite rendering using /api/tilesets/{id}.png and /api/sprites/map/{id}.png?faction=... with imageSmoothingEnabled=false at 1x-4x zoom), studio/src/views/MapEditorView.ts (real standing sprite <img> elements in Units inspector and New Unit modal, icon-only 11-button toolstrip + Grid/Triggers/Terrain overlays), studio/src/ui/fe-ui.css (.fe-mapcanvas, .fe-sprite { image-rendering: pixelated; }), and server/test_server.py (test_tilesets and test_map_sprites pass).",
+                "passed": true
+              },
+              {
+                "criterion": "Auto-Tile Terrain Brushes resolve cardinal neighbor bitmasks cleanly (tested via unit test or verification script) and Raw Tile mode paints individual tile IDs.",
+                "evidence": "Verified server/rom_assets.py autotile_brushes() learns 16-entry N/E/S/W bitmask tables per tileset from vanilla FE8 maps (GET /api/tilesets/{id}/brushes; tileset 1 yields plains, road, river, forest, mountain) and studio/src/autotile.ts resolves painted cells and orthogonal neighbors cleanly. server/test_server.py test_autotile_brushes and test_autotile_resolver (executing studio/src/autotile.ts directly under Node) both pass. Raw Tile mode in studio/src/views/MapEditorView.ts (rawPalette + paint) lets users select any metatile from the 512x512 sheet and paint exact tile IDs.",
+                "passed": true
+              },
+              {
+                "criterion": "Load Map... opens the virtual folder explorer modal; Map Metadata supports name, width/height resize, tileset, and floors; saving writes cleanly to disk and rebuilds with python tools/build_rom.py.",
+                "evidence": "Verified in studio/src/views/MapEditorView.ts: top Map Bar above Floor Tabs shows active map name and Load Map... button opening showConfirmModal (OKAY/CANCEL right-justified, no backdrop-click close) with feAssetTree (drag-and-drop, inline rename, + Folder, + New Map). Meta inspector supports map name, 15x10..64x64 resize with shrink confirmation and entity clipping, tileset/palette switching with confirmation, and multi-floor add/rename/delete. saveMap() persists via PUT /api/projects/{slug}/maps/{id} (and linked chapter) and calls POST /api/projects/{slug}/build invoking tools/build_rom.py. server/test_server.py test_edit_save_build_round_trip and test_map_validation pass, and python tools/build_rom.py builds MyHack.gba cleanly.",
+                "passed": true
+              },
+              {
+                "criterion": "python server/test_server.py and npm.cmd --prefix studio run build pass cleanly.",
+                "evidence": "Ran all three verification commands directly: python server/test_server.py passed all 12 tests in 18.323s (exit 0); npm.cmd --prefix studio run build (tsc --noEmit && vite build) succeeded with 27 modules in 382ms (exit 0); python tools/build_rom.py built build/MyHack.gba (644 bytes new data, 9 repointed entries, 733-byte patch, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "In paintTerrain(), a single-tile non-autotiling brush like plains (all 16 entries identical) still triggers neighbor re-resolution when adjacent terrain changes, which can overwrite hand-placed decorative plains tiles (e.g. flowers/shaded grass sharing terrain ID 1) next to painted roads or rivers.",
+                "file": "studio/src/autotile.ts",
+                "required_fix": "Skip re-resolving an orthogonal neighbor when its owning brush does not vary across bitmasks (e.g. owner.tiles.every((t) => t === owner.tiles[0])).",
+                "severity": "minor"
+              },
+              {
+                "description": "In rawPalette(), clicking the exact 512px right/bottom edge under fractional DPI scaling can produce offsetX or offsetY >= 512, wrapping to the next row or computing rawTile >= 4096 (which fails server grid validation on save).",
+                "file": "studio/src/views/MapEditorView.ts",
+                "required_fix": "Clamp col and row computed from e.offsetX / 16 and e.offsetY / 16 to [0, 31] before computing rawTile.",
+                "severity": "minor"
+              },
+              {
+                "description": "When onCreateAsset rejects (e.g. server error), MapEditorView.ts toasts and rethrows, but feAssetTree calls void createAsset(parentId).then(...) without a .catch() handler, leaving an unhandled promise rejection.",
+                "file": "studio/src/ui/components.ts",
+                "required_fix": "Attach a no-op .catch(() => {}) (or return null from onCreateAsset on handled failure) so errors already reported by the caller do not trigger an unhandled rejection.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 771.94
     },
     {
       "id": "STUDIO-03",

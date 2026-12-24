@@ -15,6 +15,7 @@ from pathlib import Path
 SERVER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SERVER))
 import app  # noqa: E402
+import build_rom  # noqa: E402
 import rom_assets  # noqa: E402
 
 
@@ -158,6 +159,132 @@ class ServerTest(unittest.TestCase):
              "--out", str(out)], capture_output=True, text=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr)
         shutil.rmtree(out)
+
+    def test_autotile_brushes(self):
+        brushes = {b["id"]: b for b in self.ok("GET", "/api/tilesets/1/brushes")}
+        self.assertEqual(set(brushes), {"plains", "road", "river", "forest", "mountain"})
+        terrain = self.ok("GET", "/api/tilesets")[0]["terrain"]
+        for brush in brushes.values():
+            self.assertEqual(len(brush["tiles"]), 16, brush["id"])
+            for tile in brush["tiles"]:
+                self.assertIn(terrain[tile >> 2], brush["paints"], brush["id"])
+        self.assertEqual(len(set(brushes["plains"]["tiles"])), 1)
+        # Horizontal, vertical and crossroad pieces are different tiles.
+        for name in ("road", "river"):
+            self.assertEqual(len({brushes[name]["tiles"][m] for m in (5, 10, 3)}), 3, name)
+        self.assertEqual(self.ok("GET", "/api/terrain")[2], "Road")
+        self.ok("GET", "/api/tilesets/999/brushes", status=404)
+
+    def test_autotile_resolver(self):
+        """Run studio/src/autotile.ts with Node against synthetic brush tables."""
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required for the auto-tile test")
+        source = (SERVER.parent / "studio" / "src" / "autotile.ts").as_uri()
+        script = """
+import assert from "node:assert/strict";
+const t = await import(%s);
+// Tile value = terrain * 100 + mask; plains is terrain 1, road 2, river 3.
+const brush = (id, terrain) => ({ id, name: id, paints: [terrain], joins: [terrain],
+  tiles: Array.from({ length: 16 }, (_, mask) => terrain * 100 + mask) });
+const brushes = [brush("plains", 1), brush("road", 2), brush("river", 3)];
+const [plains, road, river] = brushes;
+const terrainOf = (tile) => Math.floor(tile / 100);
+const grid = { width: 5, height: 5, tiles: Array(25).fill(115) };
+const at = (x, y) => grid.tiles[y * 5 + x];
+const paint = (b, ...cells) => t.paintTerrain(grid, cells, b, brushes, terrainOf);
+
+paint(road, [2, 2]);
+assert.equal(at(2, 2), 200);                       // isolated
+paint(road, [1, 2]);
+assert.equal(at(1, 2), 200 + t.EAST);
+assert.equal(at(2, 2), 200 + t.WEST);              // neighbour re-resolved
+paint(road, [3, 2]);
+paint(road, [2, 1]);
+paint(road, [2, 3]);
+assert.equal(at(2, 2), 200 + 15);                  // four-way junction
+assert.equal(at(2, 1), 200 + t.SOUTH);
+paint(river, [2, 1]);                              // overwrite breaks the junction
+assert.equal(at(2, 2), 200 + 15 - t.NORTH);
+assert.equal(at(2, 1), 300);
+paint(road, [0, 0]);
+assert.equal(at(0, 0), 200 + t.NORTH + t.WEST);    // map edge counts as joined
+
+// Unrelated hand-placed tiles next to a paint keep their value.
+grid.tiles[4 * 5 + 4] = 207;
+paint(plains, [4, 3]);
+assert.equal(at(4, 4), 207);
+
+// A rectangle resolves its interior, edges and corners.
+grid.tiles.fill(115);
+paint(road, [1, 1], [2, 1], [3, 1], [1, 2], [2, 2], [3, 2], [1, 3], [2, 3], [3, 3]);
+assert.equal(at(2, 2), 215);
+assert.equal(at(1, 1), 200 + t.EAST + t.SOUTH);
+assert.equal(t.floodRegion(grid, 2, 2, terrainOf).length, 9);
+assert.equal(t.floodRegion(grid, 0, 0, terrainOf).length, 16);
+
+// Legend round trip keeps existing characters and survives more than 62 tiles.
+const big = { width: 20, height: 10, tiles: Array.from({ length: 200 }, (_, i) => i * 4) };
+const encoded = t.encodeGrid(big, { R: 8 });
+assert.equal(encoded.legend.R, 8);
+assert.equal(Object.keys(encoded.legend).length, 200);
+assert.deepEqual(t.decodeGrid(encoded), big);
+const grown = t.resizeGrid(big, 21, 11, 4);
+assert.equal(grown.tiles.length, 231);
+assert.equal(grown.tiles[20], 4);
+assert.equal(grown.tiles[21], 80);
+""" % json.dumps(source)
+        path = self.dir / "autotile_test.mjs"
+        path.write_text(script, encoding="utf-8")
+        result = subprocess.run([node, "--experimental-strip-types", str(path)],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_edit_save_build_round_trip(self):
+        self.ok("POST", "/api/projects", {"name": "S", "template": "starter"}, 201)
+        base = "/api/projects/s"
+        game_map = self.ok("GET", f"{base}/maps/ch01")
+        game_map["name"] = "Edited Road"
+        game_map["legend"]["\u00c0"] = 2880
+        game_map["rows"] = [row + "." for row in game_map["rows"]]
+        game_map["rows"][0] = "\u00c0" + game_map["rows"][0][1:]
+        game_map["width"] += 1
+        game_map["floors"] = [{"name": "Crypt", "width": 15, "height": 10,
+                               "legend": {".": 396}, "rows": ["." * 15] * 10}]
+        game_map["teleporters"] = [{"a": {"floor": 0, "x": 1, "y": 1}, "b": {"floor": 1, "x": 2, "y": 2}}]
+        self.ok("PUT", f"{base}/maps/ch01", game_map)
+
+        units = self.ok("GET", f"{base}/units")
+        units["units"]["extra"] = {"character": 128, "class": 63, "level": 2, "items": []}
+        self.ok("PUT", f"{base}/units", units)
+        chapter = self.ok("GET", f"{base}/chapters/ch01")
+        chapter["waves"]["ambush"].append({"unit": "extra", "x": 15, "y": 8})
+        self.ok("PUT", f"{base}/chapters/ch01", chapter)
+
+        self.start()  # everything came from disk
+        stored = self.ok("GET", f"{base}/maps/ch01")
+        self.assertEqual(stored, game_map)
+        built = self.ok("POST", f"{base}/build", {})
+        self.assertEqual(built["chapters"], ["ch01"])
+        hooks = json.loads((self.dir / "s" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(hooks["chapters"]["ch01"]["unit_groups"]["ambush"]["count"], 4)
+        rom = (self.dir / "s" / "build" / "MyHack.gba").read_bytes()
+        layout = build_rom.lz77_decompress(rom, hooks["chapters"]["ch01"]["map"] - build_rom.GBA)
+        self.assertEqual((layout[0], layout[1]), (16, 12))
+        self.assertEqual(struct.unpack_from("<H", layout, 2)[0], 2880)
+
+        chapter["waves"]["ambush"][0]["unit"] = "nobody"
+        self.ok("PUT", f"{base}/chapters/ch01", chapter)
+        self.assertIn("nobody", self.ok("POST", f"{base}/build", {}, 400)["error"])
+
+    def test_map_validation(self):
+        self.ok("POST", "/api/projects", {"name": "P"}, 201)
+        good = {"width": 2, "height": 1, "legend": {".": 4}, "rows": [".."]}
+        self.ok("PUT", "/api/projects/p/maps/m", good)
+        for bad in ({"rows": ["."]}, {"rows": ["?."]}, {"legend": {".": 3}}, {"width": 65},
+                    {"floors": [{"width": 1}]}):
+            self.ok("PUT", "/api/projects/p/maps/m", {**good, **bad}, 400)
+        self.ok("PUT", "/api/projects/p/units", {"units": []}, 400)
+        self.assertEqual(self.ok("GET", "/api/projects/p/maps/m")["rows"], [".."])
 
     def test_tilesets(self):
         tilesets = self.ok("GET", "/api/tilesets")

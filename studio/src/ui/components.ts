@@ -155,7 +155,7 @@ export function showConfirmModal(
   title: string,
   body: Child[],
   opts: { onOkay?: () => void; onCancel?: () => void } = {},
-): void {
+): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") cancel();
   };
@@ -195,6 +195,7 @@ export function showConfirmModal(
     ),
   );
   document.body.append(backdrop);
+  return cleanup;
 }
 
 /* ---------- Reusable VS Code-Style Ephemeral Asset Folder Tree ---------- */
@@ -214,6 +215,9 @@ export function feAssetTree(opts: {
   onSelect: (node: AssetTreeNode | null) => void;
   onDoubleClickAsset?: (node: AssetTreeNode) => void;
   onChange?: (nodes: AssetTreeNode[]) => void;
+  /** "+ New" creates a real asset; without it the button is hidden. */
+  onCreateAsset?: (parentId: string | null) => Promise<AssetTreeNode>;
+  createLabel?: string;
 }): HTMLElement {
   const collapsed = new Set<string>();
   let selectedId = opts.selectedId;
@@ -318,11 +322,13 @@ export function feAssetTree(opts: {
       if (renamingId === node.id) {
         const input = el("input", { class: "fe-tree-rename", value: node.name });
         const commit = () => {
+          if (renamingId !== node.id) return; // blur fires again while re-rendering
           const next = input.value.trim();
           if (next) node.name = next;
           renamingId = null;
           opts.onChange?.(opts.nodes);
-          render();
+          // Deferred: re-rendering inside a blur handler would remove the node twice.
+          queueMicrotask(render);
         };
         input.addEventListener("click", (e) => e.stopPropagation());
         input.addEventListener("keydown", (e) => {
@@ -410,27 +416,35 @@ export function feAssetTree(opts: {
         render();
       },
     }),
-    feButton("+ New", {
-      variant: "gold",
-      onClick: () => {
-        const sel = opts.nodes.find((n) => n.id === selectedId);
-        const parentId = sel ? (sel.kind === "folder" ? sel.id : sel.parentId) : null;
-        const id = `asset_${Date.now()}`;
-        opts.nodes.push({ id, name: "New Map", kind: "asset", parentId, badge: "NEW", meta: "15×12" });
-        if (parentId) collapsed.delete(parentId);
-        selectedId = id;
-        renamingId = id;
-        opts.onChange?.(opts.nodes);
-        render();
-      },
-    }),
   );
+
+  const createAsset = opts.onCreateAsset;
+  if (createAsset) {
+    toolbar.append(
+      feButton(opts.createLabel ?? "+ New", {
+        variant: "gold",
+        onClick: () => {
+          const sel = opts.nodes.find((n) => n.id === selectedId);
+          const parentId = sel ? (sel.kind === "folder" ? sel.id : sel.parentId) : null;
+          void createAsset(parentId).then((node) => {
+            opts.nodes.push(node);
+            if (parentId) collapsed.delete(parentId);
+            selectedId = node.id;
+            renamingId = node.id;
+            opts.onSelect(node);
+            opts.onChange?.(opts.nodes);
+            render();
+          });
+        },
+      }),
+    );
+  }
 
   return el(
     "div",
     { class: "fe-tree-wrap" },
     toolbar,
     listEl,
-    el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Tip: Drag any item or folder to reorganize • Click REN to rename • Drop on empty area for root."),
+    el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Tip: Drag any item or folder to reorganize • Use the pencil to rename • Drop on empty area for root."),
   );
 }

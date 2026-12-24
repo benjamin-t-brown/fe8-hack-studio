@@ -1,0 +1,1374 @@
+/**
+ * Map Editor: real FE8 tilesets and unit sprites, auto-tile terrain brushes,
+ * units / waves, triggers, teleporters, push blocks, floors and map metadata.
+ *
+ * Grid, floors and tileset live in the map document. Units, waves, triggers,
+ * flags and scripts live in the chapter that uses the map (that is what
+ * tools/build_rom.py compiles); a map no chapter uses keeps them itself.
+ */
+import {
+  api,
+  assetUrl,
+  Catalog,
+  FolderNode,
+  ItemsFile,
+  TilesetIds,
+  TilesetInfo,
+  UnitsFile,
+  WorkspaceState,
+} from "../api";
+import {
+  Brush,
+  brushOfTile,
+  decodeGrid,
+  EncodedGrid,
+  encodeGrid,
+  floodRegion,
+  Grid,
+  paintTerrain,
+  resizeGrid,
+} from "../autotile";
+import { Cell, drawMetatile, loadImage, MapCanvas, Rect } from "../components/MapCanvas";
+import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
+import { IconName } from "../ui/icons";
+
+// ---------- Document shapes ----------
+
+interface Placement {
+  unit: string;
+  x: number;
+  y: number;
+}
+interface Trigger {
+  type: "area" | "switch";
+  rect?: [number, number, number, number];
+  x?: number;
+  y?: number;
+  flag: string;
+  script: string;
+}
+type ScriptStep = Record<string, unknown>;
+interface Entities {
+  units?: { player?: Placement[] };
+  waves?: Record<string, Placement[]>;
+  triggers?: Trigger[];
+  flags?: Record<string, number>;
+  scripts?: Record<string, ScriptStep[]>;
+}
+interface Spot {
+  floor: number;
+  x: number;
+  y: number;
+}
+interface Teleporter {
+  a: Spot;
+  b: Spot;
+}
+interface MapDoc extends EncodedGrid, Entities {
+  id: string;
+  name?: string;
+  tileset: TilesetIds;
+  floorName?: string;
+  floors?: Array<EncodedGrid & { name: string }>;
+  teleporters?: Teleporter[];
+  pushBlocks?: Spot[];
+}
+interface ChapterDoc extends Entities {
+  id: string;
+  map: string;
+  rom_chapter?: number;
+}
+
+// ---------- Editor state ----------
+
+interface Floor {
+  name: string;
+  grid: Grid;
+  legend: Record<string, number>;
+}
+/** Everything undo/redo covers. */
+interface Edit {
+  name: string;
+  tileset: TilesetIds;
+  floors: Floor[];
+  player: Placement[];
+  waves: Record<string, Placement[]>;
+  triggers: Trigger[];
+  flags: Record<string, number>;
+  scripts: Record<string, ScriptStep[]>;
+  teleporters: Teleporter[];
+  blocks: Spot[];
+}
+interface MapSession {
+  id: string;
+  doc: MapDoc;
+  chapter: ChapterDoc | null;
+  edit: Edit;
+  saved: string;
+  undo: string[];
+  redo: string[];
+}
+type Tileset = TilesetInfo & { terrain: number[] };
+interface ProjectData {
+  slug: string;
+  catalog: Catalog;
+  tilesets: Tileset[];
+  terrainNames: string[];
+  brushes: Map<number, Brush[]>;
+  units: UnitsFile;
+  items: ItemsFile;
+  folders: FolderNode[];
+  chapters: ChapterDoc[];
+  map: MapSession | null;
+  buildError: string | null;
+}
+
+type Tool = "select" | "brush" | "rect" | "fill" | "pick" | "unit" | "trigger" | "portal" | "block";
+const TOOLS: Array<{ id: Tool; icon: IconName; title: string }> = [
+  { id: "select", icon: "select", title: "Select / move units" },
+  { id: "brush", icon: "brush", title: "Brush" },
+  { id: "rect", icon: "rect", title: "Rect" },
+  { id: "fill", icon: "fill", title: "Fill" },
+  { id: "pick", icon: "pick", title: "Eyedropper" },
+  { id: "unit", icon: "unit", title: "Unit (right-click removes)" },
+  { id: "trigger", icon: "trigger", title: "Trigger (drag an AREA; right-click removes)" },
+  { id: "portal", icon: "portal", title: "Teleporter (click two pads)" },
+  { id: "block", icon: "block", title: "Push Block" },
+];
+
+const projectsCache = new Map<string, ProjectData>();
+let activeSave: (() => Promise<void> | null) | null = null;
+let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+
+const snapshot = (edit: Edit) => JSON.stringify(edit);
+const isDirty = (map: MapSession | null) => !!map && snapshot(map.edit) !== map.saved;
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const fail = (error: unknown) => showToast(message(error), "danger");
+
+window.addEventListener("beforeunload", (e) => {
+  if ([...projectsCache.values()].some((p) => isDirty(p.map))) e.preventDefault();
+});
+window.addEventListener("keydown", (e) => keyHandler?.(e));
+
+/** Forget cached data for a deleted project (its slug may be reused). */
+export function dropMapSession(slug: string): void {
+  projectsCache.delete(slug);
+}
+
+/** Save from outside the view (app bar). Null when the Map Editor is not showing. */
+export function saveActiveMap(): Promise<void> | null {
+  return activeSave ? activeSave() : null;
+}
+
+// ---------- Loading ----------
+
+async function loadProject(slug: string): Promise<ProjectData> {
+  const cached = projectsCache.get(slug);
+  if (cached) return cached;
+  const [catalog, tilesets, terrainNames, units, items, folders] = await Promise.all([
+    api.getCatalog(slug),
+    api.getTilesets(),
+    api.getTerrainNames(),
+    api.getUnits(slug),
+    api.getItems(slug),
+    api.getFolders(slug),
+  ]);
+  const chapters = await Promise.all(catalog.chapters.map((c) => api.getDocument<ChapterDoc>(slug, "chapters", c.id)));
+  const data: ProjectData = {
+    slug,
+    catalog,
+    tilesets,
+    terrainNames,
+    brushes: new Map(),
+    units,
+    items,
+    folders: folders.maps,
+    chapters,
+    map: null,
+    buildError: null,
+  };
+  projectsCache.set(slug, data);
+  return data;
+}
+
+const sameTileset = (a: TilesetIds, b: TilesetIds) =>
+  a.obj1 === b.obj1 && a.obj2 === b.obj2 && a.palette === b.palette && a.config === b.config;
+
+function tilesetOf(data: ProjectData, ids: TilesetIds): Tileset {
+  const found = data.tilesets.find((t) => sameTileset(t, ids));
+  if (!found) throw new Error("This map uses a tileset the base ROM does not have");
+  return found;
+}
+
+async function loadBrushes(data: ProjectData, ids: TilesetIds): Promise<Brush[]> {
+  const { id } = tilesetOf(data, ids);
+  let brushes = data.brushes.get(id);
+  if (!brushes) {
+    brushes = await api.getBrushes(id);
+    data.brushes.set(id, brushes);
+  }
+  return brushes;
+}
+
+async function openMap(data: ProjectData, id: string): Promise<MapSession> {
+  const doc = await api.getDocument<MapDoc>(data.slug, "maps", id);
+  await loadBrushes(data, doc.tileset);
+  const chapter = data.chapters.find((c) => c.map === id) ?? null;
+  const host: Entities = chapter ?? doc;
+  const floor = (name: string, encoded: EncodedGrid): Floor => ({
+    name,
+    grid: decodeGrid(encoded),
+    legend: encoded.legend,
+  });
+  const edit: Edit = structuredClone({
+    name: doc.name ?? id,
+    tileset: doc.tileset,
+    floors: [floor(doc.floorName ?? "Floor 0", doc), ...(doc.floors ?? []).map((f) => floor(f.name, f))],
+    player: host.units?.player ?? [],
+    waves: host.waves ?? {},
+    triggers: host.triggers ?? [],
+    flags: host.flags ?? {},
+    scripts: host.scripts ?? {},
+    teleporters: doc.teleporters ?? [],
+    blocks: doc.pushBlocks ?? [],
+  });
+  data.map = { id, doc, chapter, edit, saved: snapshot(edit), undo: [], redo: [] };
+  data.buildError = null;
+  return data.map;
+}
+
+async function saveMap(data: ProjectData): Promise<void> {
+  const map = data.map;
+  if (!map) return;
+  const edit = map.edit;
+  const saved = snapshot(edit);
+  const [ground, ...upper] = edit.floors;
+  const doc: MapDoc = {
+    ...map.doc,
+    name: edit.name,
+    tileset: edit.tileset,
+    ...encodeGrid(ground.grid, ground.legend),
+    floorName: ground.name,
+    floors: upper.map((f) => ({ name: f.name, ...encodeGrid(f.grid, f.legend) })),
+    teleporters: edit.teleporters,
+    pushBlocks: edit.blocks,
+  };
+  const entities: Entities = {
+    units: { ...(map.chapter ?? map.doc).units, player: edit.player },
+    waves: edit.waves,
+    triggers: edit.triggers,
+    flags: edit.flags,
+    scripts: edit.scripts,
+  };
+  let chapter: ChapterDoc | null = null;
+  if (map.chapter) {
+    chapter = { ...map.chapter, ...structuredClone(entities) };
+    for (const key of ["units", "waves", "triggers", "flags", "scripts"] as const) delete doc[key];
+  } else {
+    Object.assign(doc, structuredClone(entities));
+  }
+
+  await api.putDocument(data.slug, "maps", map.id, doc);
+  if (chapter) {
+    await api.putDocument(data.slug, "chapters", chapter.id, chapter);
+    data.chapters = data.chapters.map((c) => (c.id === chapter.id ? chapter : c));
+    map.chapter = chapter;
+  }
+  map.doc = doc;
+  map.saved = saved;
+  data.buildError = null;
+
+  if (!data.chapters.length) {
+    showToast(`Saved ${map.id}.json (no chapters to build yet)`, "success");
+    return;
+  }
+  try {
+    await api.build(data.slug);
+    showToast(`Saved ${map.id}.json and rebuilt MyHack.gba`, "success");
+  } catch (error) {
+    data.buildError = message(error);
+    showToast(`Saved, but the build failed: ${data.buildError}`, "danger");
+  }
+}
+
+// ---------- Small DOM helpers ----------
+
+const dim = "font-size: 12px; color: var(--fe-text-dim);";
+const note = (text: string) => el("div", { style: dim }, text);
+const row = (...children: Child[]) => el("div", { class: "showcase-row", style: "gap: 6px;" }, ...children);
+const field = (label: string, control: Node) =>
+  el("div", { class: "fe-field" }, el("label", { class: "fe-label" }, label), control);
+const tab = (label: string, active: boolean, onClick: () => void) =>
+  el("button", { type: "button", class: active ? "fe-tab is-active" : "fe-tab", onClick }, label);
+
+function select(options: Array<[string, string]>, value: string, onChange: (value: string) => void): HTMLSelectElement {
+  const node = el(
+    "select",
+    { class: "fe-select", onChange: () => onChange(node.value) },
+    ...options.map(([v, label]) => el("option", { value: v }, label)),
+  );
+  node.value = value;
+  return node;
+}
+
+function input(value: string | number, onChange?: (value: string) => void, type = "text"): HTMLInputElement {
+  const node = el("input", { class: "fe-input", type, onChange: () => onChange?.(node.value) });
+  node.value = String(value);
+  return node;
+}
+
+function metatile(sheet: HTMLImageElement, tile: number, size = 32): HTMLCanvasElement {
+  const canvas = el("canvas", { class: "fe-sprite", width: String(size), height: String(size) });
+  const draw = () => drawMetatile(canvas.getContext("2d")!, sheet, tile, 0, 0, size);
+  if (sheet.complete) draw();
+  else sheet.addEventListener("load", draw, { once: true });
+  return canvas;
+}
+
+// ---------- View ----------
+
+export interface MapViewContext {
+  slug: string | null;
+  /** Resolves once the project's saved workspace has loaded. */
+  ready: Promise<unknown>;
+  workspace: () => WorkspaceState | null;
+  saveState: () => void;
+}
+
+export function renderMapEditor(ctx: MapViewContext): HTMLElement {
+  activeSave = null;
+  keyHandler = null;
+  const root = el("div", { class: "fe-mapeditor-host" }, feWindow("Map Editor", [note("Loading…")]));
+  const show = (text: string) => root.replaceChildren(feWindow("Map Editor", [note(text)]));
+  const slug = ctx.slug;
+  if (!slug) {
+    show("Open a project in Project Select first.");
+    return root;
+  }
+  void (async () => {
+    await ctx.ready;
+    const data = await loadProject(slug);
+    const workspace = ctx.workspace();
+    const ids = data.catalog.maps.map((m) => m.id);
+    const last = workspace?.map && ids.includes(workspace.map) ? workspace.map : ids[0];
+    if (!data.map && last) await openMap(data, last);
+    mountEditor(root, data, ctx);
+  })().catch((error) => show(`Could not load the map editor: ${message(error)}`));
+  return root;
+}
+
+function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext): void {
+  const workspace = ctx.workspace();
+  let tool: Tool = TOOLS.some((t) => t.id === workspace?.tool) ? (workspace!.tool as Tool) : "brush";
+  let zoom = Math.min(4, Math.max(1, Math.round(workspace?.zoom || 2)));
+  let floorIndex = workspace?.floor ?? 0;
+  let paletteMode: "terrain" | "raw" = "terrain";
+  let brushId = "road";
+  let rawTile = -1; // defaults to the tileset's plains tile
+  let inspector: "Selection" | "Units" | "Triggers" | "Meta" = "Selection";
+  let showGrid = true;
+  let showTriggers = true;
+  let showTerrain = false;
+  let selected: Cell | null = null;
+  let selectedTrigger = -1;
+  let hover: Cell | null = null;
+  let group = "player";
+  let template = Object.keys(data.units.units)[0] ?? "";
+  let triggerType: "area" | "switch" = "area";
+  let triggerFlag = "";
+  let triggerScript = "";
+  let pendingPad: Spot | null = null;
+  let anchor: Cell | null = null;
+  let preview: Rect | null = null;
+  let dragged: Placement | null = null;
+  let stroke: string | null = null;
+  let sheetScroll = 0;
+
+  const session = () => data.map!;
+  const edit = () => session().edit;
+  const floor = () => edit().floors[floorIndex];
+  const tileset = () => tilesetOf(data, edit().tileset);
+  const brushes = () => data.brushes.get(tileset().id) ?? [];
+  const terrainOf = (tile: number) => tileset().terrain[tile >> 2] ?? 0;
+  const terrainName = (tile: number) => data.terrainNames[terrainOf(tile)] ?? `Terrain ${terrainOf(tile)}`;
+  const sheet = () => loadImage(assetUrl.tileset(tileset().id));
+
+  // ----- Units -----
+  const groups = () => ["player", ...Object.keys(edit().waves)];
+  const groupList = (name: string) => (name === "player" ? edit().player : edit().waves[name]);
+  const unitsAt = (cell: Cell) =>
+    floorIndex !== 0
+      ? []
+      : groups().flatMap((g) => groupList(g).filter((p) => p.x === cell.x && p.y === cell.y).map((p) => ({ group: g, p })));
+  const spriteUrl = (key: string, enemy: boolean): string | null => {
+    const unit = data.units.units[key];
+    const unitClass = data.catalog.classes.find((c) => c.id === unit?.class);
+    return unitClass ? assetUrl.mapSprite(unitClass.spriteId, enemy ? "enemy" : "player") : null;
+  };
+  const sprite = (key: string, enemy: boolean) => {
+    const url = spriteUrl(key, enemy);
+    return el("span", { class: "fe-sprite-box" }, url ? el("img", { class: "fe-sprite", src: url, alt: key, title: key }) : null);
+  };
+  const removeUnit = (name: string, placement: Placement) => {
+    const list = groupList(name);
+    list.splice(list.indexOf(placement), 1);
+  };
+
+  // ----- Triggers -----
+  const covers = (t: Trigger, cell: Cell) =>
+    t.type === "area"
+      ? cell.x >= t.rect![0] && cell.y >= t.rect![1] && cell.x <= t.rect![2] && cell.y <= t.rect![3]
+      : t.x === cell.x && t.y === cell.y;
+  const spotAt = (spot: Spot, cell: Cell) => spot.floor === floorIndex && spot.x === cell.x && spot.y === cell.y;
+
+  // ----- History -----
+  const commit = (before: string) => {
+    if (snapshot(edit()) === before) return;
+    session().undo.push(before);
+    if (session().undo.length > 100) session().undo.shift();
+    session().redo = [];
+  };
+  const mutate = (change: () => void) => {
+    const before = snapshot(edit());
+    change();
+    commit(before);
+    renderAll();
+  };
+  const travel = async (from: "undo" | "redo") => {
+    const map = data.map;
+    const next = map?.[from].pop();
+    if (!map || !next) return;
+    map[from === "undo" ? "redo" : "undo"].push(snapshot(map.edit));
+    map.edit = JSON.parse(next) as Edit;
+    await loadBrushes(data, map.edit.tileset);
+    selected = null;
+    selectedTrigger = -1;
+    pendingPad = null;
+    renderAll();
+  };
+
+  // ----- Painting -----
+  const paint = (cells: Array<[number, number]>) => {
+    const grid = floor().grid;
+    const brush = brushes().find((b) => b.id === brushId) ?? brushes()[0];
+    if (paletteMode === "terrain" && brush) paintTerrain(grid, cells, brush, brushes(), terrainOf);
+    else if (rawTile >= 0) for (const [x, y] of cells) grid.tiles[y * grid.width + x] = rawTile;
+  };
+
+  const pick = (cell: Cell) => {
+    const tile = floor().grid.tiles[cell.y * floor().grid.width + cell.x];
+    const brush = brushOfTile(tile, brushes(), terrainOf);
+    if (paletteMode === "terrain" && brush) brushId = brush.id;
+    else {
+      paletteMode = "raw";
+      rawTile = tile;
+    }
+    tool = "brush";
+    persist();
+  };
+
+  const placeUnit = (cell: Cell) => {
+    if (!data.units.units[template]) {
+      showToast("Create a unit template first (Units → + New Unit)", "danger");
+      return;
+    }
+    if (!groupList(group)) group = "player";
+    const placement = { unit: template, x: cell.x, y: cell.y };
+    groupList(group).push(placement);
+  };
+
+  const addTrigger = (area: Rect) => {
+    const flag = triggerFlag.trim() || Object.keys(edit().flags)[0] || "trigger";
+    const script = triggerScript.trim() || Object.keys(edit().waves)[0] || "event";
+    if (!(flag in edit().flags)) {
+      const used = new Set(Object.values(edit().flags));
+      let id = 8;
+      while (used.has(id)) id++;
+      if (id > 39) {
+        showToast("All event flags 8..39 are in use", "danger");
+        return;
+      }
+      edit().flags[flag] = id;
+    }
+    edit().scripts[script] ??= edit().waves[script] ? [{ load: script }] : [];
+    if (triggerType === "area") {
+      edit().triggers.push({ type: "area", rect: [area.x1, area.y1, area.x2, area.y2], flag, script });
+    } else {
+      const { grid } = floor();
+      const kind = terrainOf(grid.tiles[area.y1 * grid.width + area.x1]);
+      if (kind !== 3 && kind !== 5) showToast("LOCA switches only build on a house or village tile", "danger");
+      edit().triggers.push({ type: "switch", x: area.x1, y: area.y1, flag, script });
+    }
+    selectedTrigger = edit().triggers.length - 1;
+  };
+
+  // ----- Canvas events -----
+  const canvas = new MapCanvas({
+    down: (cell, button) => {
+      stroke = snapshot(edit());
+      const upperFloor = floorIndex !== 0 && (tool === "unit" || tool === "trigger");
+      if (upperFloor) {
+        showToast("Units and triggers live on the first floor until multi-floor support (HACK-02)", "danger");
+        return;
+      }
+      if (button === 2 && !["unit", "trigger", "portal", "block"].includes(tool)) return;
+      if (tool === "select") {
+        selected = cell;
+        inspector = "Selection";
+        dragged = unitsAt(cell)[0]?.p ?? null;
+        selectedTrigger = floorIndex === 0 ? edit().triggers.findIndex((t) => covers(t, cell)) : -1;
+      } else if (tool === "brush") {
+        paint([[cell.x, cell.y]]);
+      } else if (tool === "rect") {
+        anchor = cell;
+        preview = { x1: cell.x, y1: cell.y, x2: cell.x, y2: cell.y };
+      } else if (tool === "fill") {
+        // Terrain mode fills one kind of terrain; raw mode fills one exact tile.
+        const key = paletteMode === "terrain" ? terrainOf : (tile: number) => tile;
+        paint(floodRegion(floor().grid, cell.x, cell.y, key));
+      } else if (tool === "pick") {
+        pick(cell);
+      } else if (tool === "unit") {
+        const here = unitsAt(cell)[0];
+        if (button === 2) {
+          if (here) removeUnit(here.group, here.p);
+        } else {
+          if (!here) placeUnit(cell);
+          selected = cell;
+          dragged = here?.p ?? null;
+        }
+      } else if (tool === "trigger") {
+        if (button === 2) {
+          edit().triggers = edit().triggers.filter((t) => !covers(t, cell));
+          selectedTrigger = -1;
+        } else {
+          anchor = cell;
+          preview = { x1: cell.x, y1: cell.y, x2: cell.x, y2: cell.y };
+        }
+      } else if (tool === "portal") {
+        const existing = edit().teleporters.findIndex((t) => spotAt(t.a, cell) || spotAt(t.b, cell));
+        const spot = { floor: floorIndex, x: cell.x, y: cell.y };
+        if (existing >= 0) edit().teleporters.splice(existing, 1);
+        else if (button === 2 || (pendingPad && spotAt(pendingPad, cell))) pendingPad = null;
+        else if (pendingPad) {
+          edit().teleporters.push({ a: pendingPad, b: spot });
+          pendingPad = null;
+        } else {
+          pendingPad = spot;
+          showToast("Now click the destination pad (any floor)");
+        }
+      } else if (tool === "block") {
+        const existing = edit().blocks.findIndex((b) => spotAt(b, cell));
+        if (existing >= 0) edit().blocks.splice(existing, 1);
+        else if (button !== 2) edit().blocks.push({ floor: floorIndex, ...cell });
+      }
+      draw();
+    },
+    drag: (cell) => {
+      if (anchor) {
+        preview = {
+          x1: Math.min(anchor.x, cell.x),
+          y1: Math.min(anchor.y, cell.y),
+          x2: Math.max(anchor.x, cell.x),
+          y2: Math.max(anchor.y, cell.y),
+        };
+      } else if (tool === "brush" && stroke !== null) {
+        paint([[cell.x, cell.y]]);
+      } else if (dragged && !unitsAt(cell).length) {
+        dragged.x = cell.x;
+        dragged.y = cell.y;
+        selected = cell;
+      }
+    },
+    hover: (cell) => {
+      hover = cell;
+      draw();
+    },
+    up: () => {
+      if (preview && anchor) {
+        if (tool === "trigger") addTrigger(preview);
+        else {
+          const cells: Array<[number, number]> = [];
+          for (let y = preview.y1; y <= preview.y2; y++) {
+            for (let x = preview.x1; x <= preview.x2; x++) cells.push([x, y]);
+          }
+          paint(cells);
+        }
+      }
+      anchor = preview = null;
+      dragged = null;
+      if (stroke !== null) commit(stroke);
+      stroke = null;
+      renderAll();
+    },
+  });
+
+  // ----- Layout -----
+  const mapBar = el("div", { class: "fe-mapbar" });
+  const floorTabs = el("div", { class: "fe-tabs" });
+  const toolbar = el("div", { class: "showcase-row", style: "gap: 4px; margin: 8px 0;" });
+  const viewport = el("div", { class: "fe-mapscroll" }, canvas.element);
+  const status = el("div", { class: "mockup-statusbar" });
+  const palette = el("div", { class: "showcase-col", style: "gap: 6px;" });
+  const inspectorTabs = el("div", { class: "fe-tabs" });
+  const inspectorBody = el("div", { class: "showcase-col", style: "margin-top: 10px; gap: 8px;" });
+
+  let scrollTimer = 0;
+  const persist = () => {
+    const state = ctx.workspace();
+    if (!state) return;
+    Object.assign(state, {
+      map: data.map?.id ?? null,
+      floor: floorIndex,
+      zoom,
+      tool,
+      pan: { x: viewport.scrollLeft, y: viewport.scrollTop },
+    });
+    ctx.saveState();
+  };
+  viewport.addEventListener("scroll", () => {
+    window.clearTimeout(scrollTimer);
+    scrollTimer = window.setTimeout(() => root.isConnected && persist(), 500);
+  });
+
+  const draw = () => {
+    if (!data.map) return;
+    const { grid } = floor();
+    const onGround = floorIndex === 0;
+    canvas.draw({
+      grid,
+      sheet: sheet(),
+      terrain: tileset().terrain,
+      zoom,
+      showGrid,
+      showTriggers,
+      showTerrain,
+      units: onGround
+        ? groups().flatMap((g) =>
+            groupList(g).map((p) => ({
+              x: p.x,
+              y: p.y,
+              sprite: spriteUrl(p.unit, g !== "player"),
+              enemy: g !== "player",
+              selected: selected?.x === p.x && selected.y === p.y,
+            })),
+          )
+        : [],
+      areas: onGround
+        ? edit().triggers.flatMap((t, i) =>
+            t.type === "area"
+              ? [{ x1: t.rect![0], y1: t.rect![1], x2: t.rect![2], y2: t.rect![3], selected: i === selectedTrigger }]
+              : [],
+          )
+        : [],
+      switches: onGround
+        ? edit().triggers.flatMap((t, i) => (t.type === "switch" ? [{ x: t.x!, y: t.y!, selected: i === selectedTrigger }] : []))
+        : [],
+      teleporters: [
+        ...edit().teleporters.flatMap((t, i) => [t.a, t.b].filter((s) => s.floor === floorIndex).map((s) => ({ ...s, pair: i + 1 }))),
+        ...(pendingPad && pendingPad.floor === floorIndex ? [{ ...pendingPad, pair: edit().teleporters.length + 1 }] : []),
+      ],
+      blocks: edit().blocks.filter((b) => b.floor === floorIndex),
+      selected,
+      preview,
+      hover,
+    });
+    const at = hover ?? selected;
+    const tile = at && at.x < grid.width && at.y < grid.height ? grid.tiles[at.y * grid.width + at.x] : null;
+    status.textContent = [
+      at && tile !== null ? `Cursor (${at.x}, ${at.y})  |  ${terminology(tile)}` : `${grid.width}×${grid.height}`,
+      `Tool: ${TOOLS.find((t) => t.id === tool)!.title}`,
+      isDirty(data.map) ? "Unsaved changes" : "Saved",
+    ].join("  |  ");
+  };
+  const terminology = (tile: number) => `${terrainName(tile)} (tile ${tile})`;
+
+  // ----- Panels -----
+  const renderMapBar = () => {
+    const map = data.map;
+    const slot = map?.chapter?.rom_chapter;
+    const mismatch = map && slot !== undefined && !tileset().chapters.includes(slot);
+    mapBar.replaceChildren(
+      el("span", { class: "fe-label" }, "Map"),
+      el("strong", {}, map ? map.edit.name : "No map loaded"),
+      map?.chapter ? feBadge(map.chapter.id.toUpperCase(), "flag") : "",
+      isDirty(map) ? feBadge("UNSAVED", "enemy") : "",
+      feButton("Load Map...", { variant: "primary", icon: "folderOpen", onClick: openLoadModal }),
+      map ? feButton("Save", { variant: "gold", onClick: () => void save() }) : "",
+      mismatch
+        ? el("span", { class: "fe-warning" }, `ROM slot ${slot} cannot use this tileset: the build will fail.`)
+        : "",
+      data.buildError ? el("span", { class: "fe-warning" }, `Build failed: ${data.buildError}`) : "",
+    );
+  };
+
+  const setFloor = (index: number) => {
+    floorIndex = index;
+    selected = null;
+    persist();
+    renderAll();
+  };
+
+  const addFloor = () => {
+    const fill = brushes().find((b) => b.id === "plains")?.tiles[15] ?? 0;
+    const { width, height } = floor().grid;
+    mutate(() => {
+      edit().floors.push({
+        name: `Floor ${edit().floors.length}`,
+        legend: {},
+        grid: { width, height, tiles: Array<number>(width * height).fill(fill) },
+      });
+      floorIndex = edit().floors.length - 1;
+    });
+    persist();
+  };
+
+  const renderToolbar = () => {
+    floorTabs.replaceChildren(
+      ...edit().floors.map((f, i) => tab(f.name, i === floorIndex, () => setFloor(i))),
+      tab("+ Floor", false, addFloor),
+    );
+    const overlay = (label: string, on: boolean, toggle: () => void) =>
+      el("label", { class: "fe-check-row" }, el("input", { type: "checkbox", checked: on, onChange: toggle }), label);
+    toolbar.replaceChildren(
+      ...TOOLS.map((t) =>
+        feButton("", {
+          variant: "icon",
+          icon: t.icon,
+          title: t.title,
+          active: t.id === tool,
+          onClick: () => {
+            tool = t.id;
+            pendingPad = null;
+            if (t.id === "unit") inspector = "Units";
+            if (t.id === "trigger") inspector = "Triggers";
+            persist();
+            renderAll();
+          },
+        }),
+      ),
+      feButton("", { variant: "icon", icon: "undo", title: "Undo (Ctrl+Z)", disabled: !session().undo.length, onClick: () => void travel("undo").catch(fail) }),
+      feButton("", { variant: "icon", icon: "redo", title: "Redo (Ctrl+Y)", disabled: !session().redo.length, onClick: () => void travel("redo").catch(fail) }),
+      el("span", { style: "width: 8px;" }),
+      overlay("Grid", showGrid, () => ((showGrid = !showGrid), draw())),
+      overlay("Triggers", showTriggers, () => ((showTriggers = !showTriggers), draw())),
+      overlay("Terrain", showTerrain, () => ((showTerrain = !showTerrain), draw())),
+      el("span", { style: "width: 8px;" }),
+      ...[1, 2, 3, 4].map((z) =>
+        feButton(`${z}x`, {
+          variant: "icon",
+          active: z === zoom,
+          onClick: () => {
+            zoom = z;
+            persist();
+            renderAll();
+          },
+        }),
+      ),
+    );
+  };
+
+  const rawPalette = (): Child[] => {
+    if (rawTile < 0) rawTile = brushes().find((b) => b.id === "plains")?.tiles[15] ?? 0;
+    const image = sheet();
+    const picker = el("canvas", { class: "fe-sprite fe-sheet", width: "512", height: "512", title: "Click a tile to paint it" });
+    const paintSheet = () => {
+      const context = picker.getContext("2d")!;
+      context.imageSmoothingEnabled = false;
+      context.clearRect(0, 0, 512, 512);
+      context.drawImage(image, 0, 0);
+      context.strokeStyle = "#ffffff";
+      context.lineWidth = 2;
+      context.strokeRect(((rawTile >> 2) % 32) * 16 + 1, Math.floor((rawTile >> 2) / 32) * 16 + 1, 14, 14);
+    };
+    if (image.complete) paintSheet();
+    else image.addEventListener("load", paintSheet, { once: true });
+    const scroller = el("div", { class: "fe-sheet-scroll" }, picker);
+    scroller.addEventListener("scroll", () => (sheetScroll = scroller.scrollTop));
+    picker.addEventListener("click", (e) => {
+      rawTile = (Math.floor(e.offsetY / 16) * 32 + Math.floor(e.offsetX / 16)) * 4;
+      if (tool !== "rect" && tool !== "fill") tool = "brush";
+      persist();
+      renderAll();
+    });
+    queueMicrotask(() => (scroller.scrollTop = sheetScroll));
+    return [scroller, row(metatile(image, rawTile), note(terminology(rawTile)))];
+  };
+
+  const renderPalette = () => {
+    const image = sheet();
+    const mode = (id: typeof paletteMode, label: string) =>
+      tab(label, paletteMode === id, () => {
+        paletteMode = id;
+        renderPalette();
+      });
+    const body: Child[] =
+      paletteMode === "raw"
+        ? rawPalette()
+        : [
+            ...brushes().map((b) =>
+              el(
+                "button",
+                {
+                  type: "button",
+                  class: b.id === brushId ? "fe-unit-card fe-brush is-selected" : "fe-unit-card fe-brush",
+                  onClick: () => {
+                    brushId = b.id;
+                    if (tool !== "rect" && tool !== "fill") tool = "brush";
+                    persist();
+                    renderAll();
+                  },
+                },
+                metatile(image, b.tiles[b.id === "road" || b.id === "river" ? 10 : 15]),
+                el("span", {}, b.name),
+              ),
+            ),
+            note("Painting resolves corners, edges and junctions with the 4 neighbours."),
+          ];
+    palette.replaceChildren(el("div", { class: "fe-tabs" }, mode("terrain", "Terrain"), mode("raw", "Raw Tiles")), ...(body as Node[]));
+  };
+
+  const removeButton = (onClick: () => void) => feButton("✕", { variant: "danger", title: "Remove", onClick });
+
+  const unitCard = (name: string, placement: Placement) => {
+    const enemy = name !== "player";
+    const coordinate = (axis: "x" | "y") => {
+      const node = input(
+        placement[axis],
+        (v) => {
+          const limit = (axis === "x" ? edit().floors[0].grid.width : edit().floors[0].grid.height) - 1;
+          mutate(() => (placement[axis] = Math.min(limit, Math.max(0, Math.round(Number(v)) || 0))));
+        },
+        "number",
+      );
+      node.classList.add("fe-coord");
+      node.title = axis.toUpperCase();
+      return node;
+    };
+    return el(
+      "div",
+      { class: enemy ? "fe-unit-card fe-unit-card--enemy" : "fe-unit-card" },
+      sprite(placement.unit, enemy),
+      el("div", {}, el("strong", {}, placement.unit), row(coordinate("x"), coordinate("y"))),
+      removeButton(() => mutate(() => removeUnit(name, placement))),
+    );
+  };
+
+  const selectionPanel = (): Child[] => {
+    const { grid } = floor();
+    if (!selected || selected.x >= grid.width || selected.y >= grid.height) {
+      return [note("Use the Select tool and click a tile.")];
+    }
+    const at = selected.y * grid.width + selected.x;
+    const tile = grid.tiles[at];
+    const triggers = floorIndex === 0 ? edit().triggers.filter((t) => covers(t, selected!)) : [];
+    return [
+      el("div", { class: "fe-label" }, `Tile (${selected.x}, ${selected.y})`),
+      row(metatile(sheet(), tile, 48), el("div", {}, terrainName(tile))),
+      field(
+        "Tile value",
+        input(tile, (v) => mutate(() => (grid.tiles[at] = Math.min(1023, Math.max(0, Number(v) >> 2)) * 4)), "number"),
+      ),
+      ...unitsAt(selected).flatMap(({ group: g, p }) => [
+        feBadge(g === "player" ? "PLAYER" : `WAVE ${g}`, g === "player" ? "player" : "enemy"),
+        unitCard(g, p),
+      ]),
+      ...triggers.map((t) => triggerRow(t)),
+    ];
+  };
+
+  const newUnitModal = () => {
+    const enemy = group !== "player";
+    const key = input(enemy ? "soldier" : "hero");
+    const unitClass = select(
+      data.catalog.classes.map((c) => [String(c.id), `${c.id} — ${c.name}`]),
+      enemy ? "63" : "2",
+      () => preview(),
+    );
+    const generic: Array<[string, string]> = [["128", "Generic (128)"]];
+    const character = select(
+      [...generic, ...data.catalog.characters.filter((c) => c.id !== 128).map((c): [string, string] => [String(c.id), `${c.id} — ${c.name}`])],
+      enemy ? "128" : "1",
+      () => undefined,
+    );
+    const level = input(1, undefined, "number");
+    const weapon = select(
+      [["", "(no weapon)"], ...data.catalog.items.map((i): [string, string] => [String(i.id), i.name ?? `Item ${i.id}`])],
+      "",
+      () => undefined,
+    );
+    const shown = el("span", { class: "fe-sprite-box" });
+    const preview = () => {
+      const spriteId = data.catalog.classes.find((c) => c.id === Number(unitClass.value))?.spriteId;
+      shown.replaceChildren(
+        spriteId === undefined ? "" : el("img", { class: "fe-sprite", src: assetUrl.mapSprite(spriteId, enemy ? "enemy" : "player"), alt: "" }),
+      );
+    };
+    preview();
+    const create = async () => {
+      const name = key.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      if (!name || data.units.units[name]) throw new Error("Unit keys must be new and non-empty");
+      const items: string[] = [];
+      if (weapon.value) {
+        const id = Number(weapon.value);
+        let item = Object.keys(data.items.items).find((k) => data.items.items[k].id === id);
+        if (!item) {
+          const label = data.catalog.items.find((i) => i.id === id)?.name ?? "";
+          item = label.toLowerCase().replace(/[^a-z0-9]+/g, "_") || `item_${id}`;
+          if (data.items.items[item]) item = `item_${id}`;
+          data.items = await api.putItems(data.slug, { format: 1, items: { ...data.items.items, [item]: { id } } });
+        }
+        items.push(item);
+      }
+      const portraitId = data.catalog.characters.find((c) => c.id === Number(character.value))?.portraitId;
+      const unit = {
+        character: Number(character.value),
+        class: Number(unitClass.value),
+        level: Math.min(20, Math.max(1, Math.round(Number(level.value)) || 1)),
+        items,
+        ...(!enemy && portraitId && portraitId < 256 ? { portrait: portraitId } : {}),
+      };
+      data.units = await api.putUnits(data.slug, { format: 1, units: { ...data.units.units, [name]: unit } });
+      template = name;
+      renderAll();
+    };
+    showConfirmModal(
+      "New Unit Template",
+      [
+        el(
+          "div",
+          { class: "showcase-col", style: "gap: 8px;" },
+          row(shown, el("span", {}, enemy ? "Enemy unit" : "Player unit")),
+          field("Key", key),
+          field("Class", unitClass),
+          field("Character", character),
+          field("Level", level),
+          field("Weapon", weapon),
+        ),
+      ],
+      { onOkay: () => void create().catch(fail) },
+    );
+  };
+
+  const addWave = () => {
+    let n = 1;
+    while (edit().waves[`wave${n}`]) n++;
+    const name = input(`wave${n}`);
+    showConfirmModal("New Reinforcement Wave", [field("Wave name", name)], {
+      onOkay: () => {
+        const key = name.value.trim();
+        if (!key || key === "player" || edit().waves[key]) return showToast("Wave names must be new", "danger");
+        mutate(() => {
+          edit().waves[key] = [];
+          group = key;
+        });
+      },
+    });
+  };
+
+  const unitsPanel = (): Child[] => {
+    if (!groups().includes(group)) group = "player";
+    const enemy = group !== "player";
+    const templates = Object.keys(data.units.units);
+    return [
+      field(
+        "Place into",
+        select(groups().map((g) => [g, g === "player" ? "Player starting units" : `Wave: ${g}`]), group, (v) => {
+          group = v;
+          renderInspector();
+        }),
+      ),
+      row(feButton("+ Wave", { onClick: addWave }), feButton("+ New Unit", { variant: "gold", onClick: newUnitModal })),
+      el("div", { class: "fe-label" }, "Unit templates"),
+      el(
+        "div",
+        { class: "fe-sprite-grid" },
+        ...templates.map((key) =>
+          el(
+            "button",
+            {
+              type: "button",
+              class: key === template ? "fe-sprite-pick is-selected" : "fe-sprite-pick",
+              title: key,
+              onClick: () => {
+                template = key;
+                tool = "unit";
+                persist();
+                renderAll();
+              },
+            },
+            sprite(key, enemy),
+          ),
+        ),
+      ),
+      templates.length ? note(`Unit tool places "${template}". Drag to move, right-click to remove.`) : note("No unit templates yet."),
+      ...groups().flatMap((g) => {
+        const list = groupList(g);
+        return [
+          row(
+            feBadge(g === "player" ? `PLAYER (${list.length})` : `WAVE ${g} (${list.length})`, g === "player" ? "player" : "enemy"),
+            g !== "player" ? removeButton(() => mutate(() => delete edit().waves[g])) : null,
+          ),
+          list.length ? null : note("Empty: a script that loads an empty group will not build."),
+          ...list.map((p) => unitCard(g, p)),
+        ];
+      }),
+    ];
+  };
+
+  const triggerRow = (t: Trigger) => {
+    const index = edit().triggers.indexOf(t);
+    const where = t.type === "area" ? `(${t.rect![0]},${t.rect![1]})-(${t.rect![2]},${t.rect![3]})` : `(${t.x},${t.y})`;
+    const node = el(
+      "div",
+      { class: index === selectedTrigger ? "fe-script-step is-selected-row" : "fe-script-step" },
+      el(
+        "div",
+        { class: "fe-script-step__left" },
+        feBadge(t.type === "area" ? "AREA" : "LOCA", t.type === "area" ? "area" : "loca"),
+        el("span", {}, `${where} → ${t.script}`),
+        feBadge(`${t.flag} ${edit().flags[t.flag] ?? "?"}`, "flag"),
+      ),
+      removeButton(() =>
+        mutate(() => {
+          edit().triggers.splice(index, 1);
+          selectedTrigger = -1;
+        }),
+      ),
+    );
+    node.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest("button")) return;
+      selectedTrigger = index;
+      setFloor(0);
+    });
+    return node;
+  };
+
+  const triggersPanel = (): Child[] => {
+    const suggest = (id: string, values: string[], value: string, set: (v: string) => void) => {
+      const node = input(value, set);
+      node.setAttribute("list", id);
+      return el("div", {}, node, el("datalist", { id }, ...values.map((v) => el("option", { value: v }))));
+    };
+    return [
+      field(
+        "New trigger type",
+        select(
+          [["area", "AREA — a unit ends its move inside"], ["switch", "LOCA — Visit a house/village"]],
+          triggerType,
+          (v) => (triggerType = v as typeof triggerType),
+        ),
+      ),
+      field("Flag (fires once)", suggest("fe-flags", Object.keys(edit().flags), triggerFlag, (v) => (triggerFlag = v))),
+      field("Script", suggest("fe-scripts", Object.keys(edit().scripts), triggerScript, (v) => (triggerScript = v))),
+      feButton("+ Draw Trigger", {
+        variant: "gold",
+        icon: "trigger",
+        onClick: () => {
+          tool = "trigger";
+          setFloor(0);
+          showToast("Drag on the map to place the trigger");
+        },
+      }),
+      ...edit().triggers.map((t) => triggerRow(t)),
+      el("div", { class: "fe-label" }, "Teleporters & push blocks"),
+      ...edit().teleporters.map((t, i) =>
+        el(
+          "div",
+          { class: "fe-script-step" },
+          el("span", {}, `Pair ${i + 1}: F${t.a.floor} (${t.a.x},${t.a.y}) ↔ F${t.b.floor} (${t.b.x},${t.b.y})`),
+          removeButton(() => mutate(() => edit().teleporters.splice(i, 1))),
+        ),
+      ),
+      ...edit().blocks.map((b, i) =>
+        el(
+          "div",
+          { class: "fe-script-step" },
+          el("span", {}, `Block: F${b.floor} (${b.x},${b.y})`),
+          removeButton(() => mutate(() => edit().blocks.splice(i, 1))),
+        ),
+      ),
+      note("Teleporters and blocks are saved with the map; the ROM build ignores them until HACK-02."),
+    ];
+  };
+
+  /** Resize the current floor, dropping or clipping whatever falls outside it. */
+  const resize = (width: number, height: number) => {
+    const fill = brushes().find((b) => b.id === "plains")?.tiles[15] ?? 0;
+    const fits = (p: { x: number; y: number }) => p.x < width && p.y < height;
+    mutate(() => {
+      const e = edit();
+      floor().grid = resizeGrid(floor().grid, width, height, fill);
+      const kept = (s: Spot) => s.floor !== floorIndex || fits(s);
+      e.teleporters = e.teleporters.filter((t) => kept(t.a) && kept(t.b));
+      e.blocks = e.blocks.filter(kept);
+      if (floorIndex !== 0) return;
+      e.player = e.player.filter(fits);
+      for (const name of Object.keys(e.waves)) e.waves[name] = e.waves[name].filter(fits);
+      e.triggers = e.triggers.filter((t) =>
+        t.type === "area" ? t.rect![0] < width && t.rect![1] < height : fits({ x: t.x!, y: t.y! }),
+      );
+      for (const t of e.triggers) {
+        if (t.type === "area") t.rect = [t.rect![0], t.rect![1], Math.min(t.rect![2], width - 1), Math.min(t.rect![3], height - 1)];
+      }
+      for (const step of Object.values(e.scripts).flat()) {
+        const camera = step.camera as [number, number] | undefined;
+        if (camera) step.camera = [Math.min(camera[0], width - 1), Math.min(camera[1], height - 1)];
+      }
+    });
+    selected = null;
+    selectedTrigger = -1;
+    pendingPad = null;
+    renderAll();
+  };
+
+  const changeTileset = (id: number) => {
+    const next = data.tilesets.find((t) => t.id === id)!;
+    const slot = session().chapter?.rom_chapter;
+    const locked = slot !== undefined && !next.chapters.includes(slot);
+    showConfirmModal(
+      "Change Tileset",
+      [
+        el("p", {}, `Tile numbers stay the same, so the map will look different in tileset ${id}.`),
+        locked
+          ? el("p", {}, `${session().chapter!.id} uses ROM chapter slot ${slot}, which keeps its own tileset: the build will fail.`)
+          : null,
+      ],
+      {
+        onOkay: () => {
+          const ids = { obj1: next.obj1, obj2: next.obj2, palette: next.palette, config: next.config };
+          void loadBrushes(data, ids)
+            .then(() => mutate(() => (edit().tileset = ids)))
+            .catch(fail);
+        },
+        onCancel: () => renderInspector(),
+      },
+    );
+  };
+
+  const metaPanel = (): Child[] => {
+    const { grid } = floor();
+    const width = input(grid.width, undefined, "number");
+    const height = input(grid.height, undefined, "number");
+    const apply = () => {
+      const w = Math.round(Number(width.value));
+      const h = Math.round(Number(height.value));
+      if (!(w >= 15 && w <= 64 && h >= 10 && h <= 64)) return showToast("Maps must be 15×10 to 64×64", "danger");
+      if (w === grid.width && h === grid.height) return;
+      if (w >= grid.width && h >= grid.height) return resize(w, h);
+      showConfirmModal(
+        "Shrink Map?",
+        [el("p", {}, `Resize ${grid.width}×${grid.height} to ${w}×${h}? Tiles, units and triggers outside the new size are removed.`)],
+        { onOkay: () => resize(w, h) },
+      );
+    };
+    return [
+      field("Map name", input(edit().name, (v) => mutate(() => (edit().name = v.trim() || session().id)))),
+      row(field("Width", width), field("Height", height)),
+      feButton("Resize Floor", { onClick: apply }),
+      field(
+        "Tileset / palette",
+        select(
+          data.tilesets.map((t) => [String(t.id), `Tileset ${t.id} (palette ${t.palette}, ch. ${t.chapters.slice(0, 3).join(", ")})`]),
+          String(tileset().id),
+          (v) => changeTileset(Number(v)),
+        ),
+      ),
+      el("div", { class: "fe-label" }, "Floors"),
+      ...edit().floors.map((f, i) =>
+        row(
+          input(f.name, (v) => mutate(() => (f.name = v.trim() || `Floor ${i}`))),
+          i
+            ? removeButton(() =>
+                showConfirmModal("Delete Floor?", [el("p", {}, `Delete ${f.name} and its teleporters and blocks?`)], {
+                  onOkay: () => {
+                    floorIndex = 0;
+                    selected = null;
+                    mutate(() => {
+                      const e = edit();
+                      e.floors.splice(i, 1);
+                      const shift = (s: Spot) => ({ ...s, floor: s.floor > i ? s.floor - 1 : s.floor });
+                      e.teleporters = e.teleporters
+                        .filter((t) => t.a.floor !== i && t.b.floor !== i)
+                        .map((t) => ({ a: shift(t.a), b: shift(t.b) }));
+                      e.blocks = e.blocks.filter((b) => b.floor !== i).map(shift);
+                    });
+                    persist();
+                  },
+                }),
+              )
+            : null,
+        ),
+      ),
+      feButton("+ Floor", { onClick: addFloor }),
+      note(
+        session().chapter
+          ? `Used by ${session().chapter!.id}: units, waves and triggers are saved in that chapter.`
+          : "No chapter uses this map yet: units and triggers are saved in the map file.",
+      ),
+    ];
+  };
+
+  const renderInspector = () => {
+    inspectorTabs.replaceChildren(
+      ...(["Selection", "Units", "Triggers", "Meta"] as const).map((name) =>
+        tab(name, inspector === name, () => {
+          inspector = name;
+          renderInspector();
+        }),
+      ),
+    );
+    const panels = { Selection: selectionPanel, Units: unitsPanel, Triggers: triggersPanel, Meta: metaPanel };
+    inspectorBody.replaceChildren(...(panels[inspector]().filter(Boolean) as Array<Node | string>));
+  };
+
+  const renderAll = () => {
+    if (!root.isConnected) return;
+    renderMapBar();
+    if (!data.map) return;
+    floorIndex = Math.min(Math.max(0, floorIndex), edit().floors.length - 1);
+    renderToolbar();
+    renderPalette();
+    renderInspector();
+    draw();
+  };
+
+  // ----- Load Map modal -----
+  const show = async (id: string) => {
+    await openMap(data, id);
+    floorIndex = 0;
+    selected = null;
+    selectedTrigger = -1;
+    pendingPad = null;
+    viewport.scrollTo(0, 0);
+    persist();
+    layout();
+  };
+
+  const createMap = async (parentId: string | null): Promise<AssetTreeNode> => {
+    const id = `map_${Date.now().toString(36)}`;
+    const base = data.tilesets[0];
+    const ids = { obj1: base.obj1, obj2: base.obj2, palette: base.palette, config: base.config };
+    const fill = (await loadBrushes(data, ids)).find((b) => b.id === "plains")?.tiles[15] ?? 0;
+    const grid = { width: 15, height: 10, tiles: Array<number>(150).fill(fill) };
+    await api.putDocument(data.slug, "maps", id, { id, name: "New Map", tileset: ids, ...encodeGrid(grid) });
+    data.catalog.maps.push({ id });
+    return { id, name: "New Map", kind: "asset", parentId, badge: "NEW", meta: "15×10" };
+  };
+
+  let folderSaves: Promise<unknown> = Promise.resolve();
+
+  function openLoadModal(): void {
+    const known = new Set(data.catalog.maps.map((m) => m.id));
+    const stored = data.folders.filter((n) => n.kind === "folder" || known.has(n.id));
+    const missing = [...known].filter((id) => !stored.some((n) => n.id === id));
+    const nodes: AssetTreeNode[] = [
+      ...stored.map((n) => ({ ...n })),
+      ...missing.map((id): AssetTreeNode => ({ id, name: id, kind: "asset", parentId: null })),
+    ];
+    for (const node of nodes) node.badge = data.chapters.find((c) => c.map === node.id)?.id.toUpperCase();
+    const names = new Map(nodes.map((n) => [n.id, n.name]));
+    let picked: AssetTreeNode | null = nodes.find((n) => n.id === data.map?.id) ?? null;
+
+    const saveTree = (next: AssetTreeNode[]) => {
+      data.folders = next.map(({ id, name, kind, parentId }) => ({ id, name, kind, parentId }));
+      const folders = data.folders;
+      const renamed = next.filter((n) => n.kind === "asset" && (names.get(n.id) ?? "New Map") !== n.name);
+      for (const n of next) names.set(n.id, n.name);
+      folderSaves = folderSaves
+        .then(async () => {
+          await api.putFolders(data.slug, { maps: folders });
+          for (const node of renamed) {
+            const doc = await api.getDocument<MapDoc>(data.slug, "maps", node.id);
+            await api.putDocument(data.slug, "maps", node.id, { ...doc, name: node.name });
+            const open = data.map;
+            if (open?.id === node.id) {
+              const clean = !isDirty(open);
+              open.doc.name = open.edit.name = node.name;
+              if (clean) open.saved = snapshot(open.edit);
+              renderAll();
+            }
+          }
+        })
+        .catch(fail);
+    };
+
+    const load = (node: AssetTreeNode) => {
+      const go = () => void folderSaves.then(() => show(node.id)).catch(fail);
+      if (node.id === data.map?.id) return;
+      if (!isDirty(data.map)) return go();
+      showConfirmModal("Discard Unsaved Changes?", [el("p", {}, `${data.map!.edit.name} has unsaved edits.`)], { onOkay: go });
+    };
+
+    const tree = feAssetTree({
+      nodes,
+      selectedId: picked?.id ?? null,
+      assetLabel: "maps",
+      createLabel: "+ New Map",
+      onCreateAsset: (parentId) =>
+        createMap(parentId).catch((error) => {
+          fail(error);
+          throw error;
+        }),
+      onSelect: (node) => (picked = node),
+      onDoubleClickAsset: (node) => {
+        close();
+        load(node);
+      },
+      onChange: saveTree,
+    });
+    const close = showConfirmModal("Load Map", [tree], {
+      onOkay: () => {
+        if (picked?.kind === "asset") load(picked);
+      },
+    });
+  }
+
+  // ----- Mount -----
+  const save = async () => {
+    try {
+      await saveMap(data);
+    } catch (error) {
+      fail(error);
+    }
+    renderAll();
+  };
+
+  const layout = () => {
+    if (!data.map) {
+      root.replaceChildren(
+        el("div", { class: "fe-mapeditor-empty" }, feWindow("Map Editor", [mapBar, note("This project has no maps yet. Use Load Map... then + New Map.")])),
+      );
+      renderMapBar();
+      return;
+    }
+    root.replaceChildren(
+      el("div", { class: "fe-mapeditor-bar" }, mapBar),
+      el(
+        "div",
+        { class: "mockup-3pane fe-mapeditor" },
+        feWindow("Palette", [palette]),
+        el("div", { style: "min-width: 0;" }, floorTabs, toolbar, viewport, status),
+        feWindow("Inspector", [inspectorTabs, inspectorBody]),
+      ),
+    );
+    renderAll();
+  };
+
+  activeSave = () => (root.isConnected ? save() : null);
+  keyHandler = (e) => {
+    if (!root.isConnected || !(e.ctrlKey || e.metaKey) || document.querySelector(".fe-modal-backdrop")) return;
+    const key = e.key.toLowerCase();
+    const typing = (e.target as HTMLElement).matches?.("input, textarea, select");
+    if (key === "s") void save();
+    else if (!typing && key === "z") void travel(e.shiftKey ? "redo" : "undo").catch(fail);
+    else if (!typing && key === "y") void travel("redo").catch(fail);
+    else return;
+    e.preventDefault();
+  };
+
+  if (root.isConnected) {
+    layout();
+    viewport.scrollTo(workspace?.pan.x ?? 0, workspace?.pan.y ?? 0);
+  }
+}

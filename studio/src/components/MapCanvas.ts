@@ -1,0 +1,227 @@
+import type { Grid } from "../autotile";
+import blockSvg from "../ui/game-icons/block.svg?raw";
+import portalSvg from "../ui/game-icons/portal.svg?raw";
+import triggerSvg from "../ui/game-icons/trigger.svg?raw";
+
+/** Canvas renderer for one map floor: real FE8 metatiles, unit sprites and overlays. */
+
+export interface Cell {
+  x: number;
+  y: number;
+}
+
+export interface Rect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface CanvasScene {
+  grid: Grid;
+  /** 512x512 sheet of 32x32 metatiles. */
+  sheet: HTMLImageElement;
+  terrain: number[];
+  zoom: number;
+  showGrid: boolean;
+  showTriggers: boolean;
+  showTerrain: boolean;
+  units: Array<Cell & { sprite: string | null; enemy: boolean; selected: boolean }>;
+  areas: Array<Rect & { selected: boolean }>;
+  switches: Array<Cell & { selected: boolean }>;
+  teleporters: Array<Cell & { pair: number }>;
+  blocks: Cell[];
+  selected: Cell | null;
+  preview: Rect | null;
+  hover: Cell | null;
+}
+
+export interface MapCanvasHandlers {
+  down: (cell: Cell, button: number) => void;
+  drag: (cell: Cell) => void;
+  hover: (cell: Cell | null) => void;
+  up: () => void;
+}
+
+const images = new Map<string, HTMLImageElement>();
+const listeners = new Set<() => void>();
+
+/** Cached image; every live canvas redraws once it arrives. */
+export function loadImage(src: string): HTMLImageElement {
+  let image = images.get(src);
+  if (!image) {
+    image = new Image();
+    image.addEventListener("load", () => listeners.forEach((redraw) => redraw()));
+    image.addEventListener("error", () => images.delete(src));
+    image.src = src;
+    images.set(src, image);
+  }
+  return image;
+}
+
+const icon = (svg: string, color: string) =>
+  loadImage(`data:image/svg+xml,${encodeURIComponent(svg.replaceAll("currentColor", color).replace("<svg ", '<svg width="64" height="64" '))}`);
+
+const ready = (image: HTMLImageElement) => image.complete && image.naturalWidth > 0;
+
+export function drawMetatile(
+  context: CanvasRenderingContext2D,
+  sheet: HTMLImageElement,
+  tile: number,
+  x: number,
+  y: number,
+  size: number,
+): void {
+  if (!ready(sheet)) return;
+  const index = tile >> 2;
+  context.imageSmoothingEnabled = false;
+  context.drawImage(sheet, (index % 32) * 16, Math.floor(index / 32) * 16, 16, 16, x, y, size, size);
+}
+
+/** Stable, distinct overlay colour per terrain id. */
+const terrainColour = (id: number) => `hsla(${(id * 67) % 360}, 80%, 50%, 0.45)`;
+
+export class MapCanvas {
+  readonly element = document.createElement("canvas");
+  private scene: CanvasScene | null = null;
+  private dragging = false;
+  private last: string | null = null;
+  private readonly redraw = () => {
+    if (!this.element.isConnected) listeners.delete(this.redraw);
+    else if (this.scene) this.draw(this.scene);
+  };
+
+  constructor(handlers: MapCanvasHandlers) {
+    const canvas = this.element;
+    canvas.className = "fe-mapcanvas";
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.button !== 2) return;
+      const cell = this.cellAt(e);
+      if (!cell) return;
+      canvas.setPointerCapture(e.pointerId);
+      this.dragging = true;
+      this.last = `${cell.x},${cell.y}`;
+      handlers.down(cell, e.button);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const cell = this.cellAt(e);
+      const key = cell ? `${cell.x},${cell.y}` : null;
+      if (key === this.last) return;
+      this.last = key;
+      if (cell && this.dragging) handlers.drag(cell);
+      handlers.hover(cell);
+    });
+    const end = () => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      handlers.up();
+    };
+    canvas.addEventListener("pointerup", end);
+    canvas.addEventListener("pointercancel", end);
+    canvas.addEventListener("pointerleave", () => {
+      if (this.dragging) return;
+      this.last = null;
+      handlers.hover(null);
+    });
+  }
+
+  private cellAt(e: PointerEvent): Cell | null {
+    if (!this.scene) return null;
+    const box = this.element.getBoundingClientRect();
+    const size = 16 * this.scene.zoom;
+    const x = Math.floor((e.clientX - box.left) / size);
+    const y = Math.floor((e.clientY - box.top) / size);
+    const { width, height } = this.scene.grid;
+    return x >= 0 && y >= 0 && x < width && y < height ? { x, y } : null;
+  }
+
+  draw(scene: CanvasScene): void {
+    this.scene = scene;
+    listeners.add(this.redraw);
+    const { grid, zoom } = scene;
+    const size = 16 * zoom;
+    const canvas = this.element;
+    if (canvas.width !== grid.width * size || canvas.height !== grid.height * size) {
+      canvas.width = grid.width * size;
+      canvas.height = grid.height * size;
+    }
+    const context = canvas.getContext("2d")!;
+    context.imageSmoothingEnabled = false;
+    context.fillStyle = "#101830";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+
+    grid.tiles.forEach((tile, at) => {
+      const x = (at % grid.width) * size;
+      const y = Math.floor(at / grid.width) * size;
+      drawMetatile(context, scene.sheet, tile, x, y, size);
+      if (scene.showTerrain) {
+        context.fillStyle = terrainColour(scene.terrain[tile >> 2] ?? 0);
+        context.fillRect(x, y, size, size);
+      }
+    });
+
+    if (scene.showGrid) {
+      context.fillStyle = "rgba(10, 15, 32, 0.45)";
+      for (let x = 1; x < grid.width; x++) context.fillRect(x * size, 0, 1, canvas.height);
+      for (let y = 1; y < grid.height; y++) context.fillRect(0, y * size, canvas.width, 1);
+    }
+
+    const box = (rect: Rect, stroke: string, fill?: string) => {
+      const x = rect.x1 * size;
+      const y = rect.y1 * size;
+      const width = (rect.x2 - rect.x1 + 1) * size;
+      const height = (rect.y2 - rect.y1 + 1) * size;
+      if (fill) {
+        context.fillStyle = fill;
+        context.fillRect(x, y, width, height);
+      }
+      context.strokeStyle = stroke;
+      context.lineWidth = Math.max(2, zoom);
+      context.strokeRect(x + 1, y + 1, width - 2, height - 2);
+    };
+    const marker = (cell: Cell, image: HTMLImageElement) => {
+      if (ready(image)) context.drawImage(image, cell.x * size + size / 8, cell.y * size + size / 8, size * 0.75, size * 0.75);
+    };
+    const cellBox = (cell: Cell) => ({ x1: cell.x, y1: cell.y, x2: cell.x, y2: cell.y });
+
+    for (const block of scene.blocks) {
+      box(cellBox(block), "#e0b038", "rgba(156, 130, 82, 0.55)");
+      marker(block, icon(blockSvg, "#fbf4dc"));
+    }
+    for (const pad of scene.teleporters) {
+      box(cellBox(pad), "#70e8ff", "rgba(36, 184, 216, 0.35)");
+      marker(pad, icon(portalSvg, "#ffffff"));
+      context.fillStyle = "#ffffff";
+      context.font = `${5 * zoom + 4}px Silkscreen, monospace`;
+      context.fillText(String(pad.pair), pad.x * size + 2, (pad.y + 1) * size - 2);
+    }
+    if (scene.showTriggers) {
+      for (const area of scene.areas) {
+        box(area, area.selected ? "#ffe878" : "#b080f0", "rgba(116, 72, 184, 0.35)");
+      }
+      for (const lever of scene.switches) {
+        box(cellBox(lever), lever.selected ? "#ffe878" : "#f09030", "rgba(196, 108, 32, 0.35)");
+        marker(lever, icon(triggerSvg, "#ffffff"));
+      }
+    }
+
+    // Standing sprites are 16x16, 16x32 or 32x32, anchored to the tile's bottom centre.
+    for (const unit of [...scene.units].sort((a, b) => a.y - b.y)) {
+      if (unit.selected) box(cellBox(unit), "#ffe878");
+      const image = unit.sprite ? loadImage(unit.sprite) : null;
+      if (image && ready(image)) {
+        const width = image.naturalWidth * zoom;
+        const height = image.naturalHeight * zoom;
+        context.drawImage(image, unit.x * size + (size - width) / 2, (unit.y + 1) * size - height, width, height);
+      } else {
+        // Sprite still loading, or a template whose class is unknown.
+        box(cellBox(unit), unit.enemy ? "#ff6860" : "#60a4ff");
+      }
+    }
+
+    if (scene.selected) box(cellBox(scene.selected), "#ffffff");
+    if (scene.preview) box(scene.preview, "#ffe878", "rgba(255, 232, 120, 0.25)");
+    if (scene.hover) box(cellBox(scene.hover), "rgba(255, 255, 255, 0.7)");
+  }
+}
