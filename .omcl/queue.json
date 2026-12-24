@@ -1,0 +1,238 @@
+{
+  "schema_version": "1.0",
+  "project": "fe-hack-studio",
+  "description": "Custom FE8 ROM Hack Buildfile, Shared-C Mechanics, and Web Hack Studio with In-Browser mGBA Testing",
+  "defaults": {
+    "max_attempts": 2,
+    "timeout_seconds": 3600,
+    "verify_gate": false
+  },
+  "tasks": [
+    {
+      "id": "HACK-01",
+      "phase": "Phase 1: Buildfile Pipeline & Shared-C Mechanics",
+      "title": "Buildfile toolchain, FE8 US ROM patcher, and 1-map vertical slice (ambush spawn)",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md sections 1 and 2.\n\n1. Create the Git-friendly project schema under `project/` (`campaign.json`, `chapters/ch01.json`, `units.json`, `items.json`, `text.json`).\n2. Implement `tools/build_rom.py` (Python 3) that reads the clean FE8 US base ROM (`C:/progs/msys2/tmp/opencode/rom/Fire Emblem - The Sacred Stones (USA, Australia).gba`, configurable via `--base-rom` / `FE8_US_ROM` env var, NEVER committed) and deterministically compiles `project/` into:\n   - `build/MyHack.gba` (repointed map tilemap, chapter data, unit groups, text entries, and compiled FE8 event bytecode).\n   - `build/MyHack.bps` (valid BPS patch against the clean FE8 US ROM).\n   - `build/hooks.json` (manifest of repointed tables and custom hook addresses).\n3. Build a working 1-map Chapter 1 vertical slice (`project/chapters/ch01.json`) demonstrating:\n   - Custom map layout & metadata.\n   - Enemy-less map start where stepping on a trigger tile (`AREA`) or interacting with a switch (`LOCA`) spawns an ambush enemy wave (`LOAD1`) without prematurely triggering Defeat-All victory.\n4. Add an automated self-test (`tools/test_rom.py`) that verifies the BPS round-trip reproduces `build/MyHack.gba` byte-for-byte, validates the GBA ROM header/checksum, and verifies `build/MyHack.gba` boots cleanly to Chapter 1 in mGBA (`C:/msys64/ucrt64/bin/mGBA.exe` or libmgba) and in `super-sacred-stones`.",
+      "depends_on": [],
+      "target_files": [
+        "docs/DESIGN-HACK-STUDIO.md",
+        "project/campaign.json",
+        "project/chapters/ch01.json",
+        "project/units.json",
+        "project/items.json",
+        "project/text.json",
+        "tools/build_rom.py",
+        "tools/test_rom.py"
+      ],
+      "acceptance_criteria": [
+        "`python tools/build_rom.py` cleanly generates `build/MyHack.gba`, `build/MyHack.bps`, and `build/hooks.json` in < 5 seconds with zero errors.",
+        "`python tools/test_rom.py` passes BPS round-trip verification and confirms `build/MyHack.gba` boots cleanly into custom Chapter 1 with enemy-less start and trigger-based ambush spawn.",
+        "No ROMs, `.bps`, or build artifacts are tracked in Git."
+      ],
+      "verification_commands": [
+        "python tools/build_rom.py",
+        "python tools/test_rom.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Deterministic FE8 US ROM patcher, event bytecode compiler, BPS generator, and vertical slice verification."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-02",
+      "phase": "Phase 1: Buildfile Pipeline & Shared-C Mechanics",
+      "title": "Implement shared-C custom mechanics (GBA Thumb hooks + native engine bridge)",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 2.\n\nImplement clean, portable C mechanics under `mechanics/` that compile both to bare-metal GBA ARM7TDMI Thumb hooks injected by `tools/build_rom.py` into `build/MyHack.gba` AND as a portable C module ready to link into `super-sacred-stones`:\n1. **Inventory-gated retaliation (`mechanics/counter_rule.c`):** Hook `BattleInitTargetCanCounter` so a defender can only counter-attack if they have a weapon with the configurable `COUNTER_ELIGIBLE` flag/type in their inventory.\n2. **Rankless new weapon type (`mechanics/rankless_weapon.c`):** Add a dedicated weapon type ID + 16x16 icon that bypasses `CanUnitUseWeapon` rank checks and skips WExp gain.\n3. **Teleporters (`mechanics/teleporter.c`):** Paired `(x1,y1) <-> (x2,y2)` tile action/ASMC that warps the active unit to the paired tile with Warp flash/SFX.\n4. **Destructible & Pushable tiles (`mechanics/push_blocks.c`):** Support attackable destructible obstacles plus a 'Push' unit command when adjacent to a pushable block (checking passability behind the block, moving the block sprite/terrain, and firing an event flag when pushed onto a pressure-plate coordinate).\n5. **Multi-floor maps (`mechanics/multi_floor.c`):** Support switching between floors on a map (either clean multi-region floor switching with camera pan or floor-ID unit visibility + tilemap swap), configurable per chapter in `project/chapters/*.json`.\n6. Add unit/integration tests in `tools/test_mechanics.py` verifying all 5 mechanics compile cleanly for GBA Thumb and pass host-side + ROM verification tests.",
+      "depends_on": [
+        "HACK-01"
+      ],
+      "target_files": [
+        "mechanics/mechanics.h",
+        "mechanics/counter_rule.c",
+        "mechanics/rankless_weapon.c",
+        "mechanics/teleporter.c",
+        "mechanics/push_blocks.c",
+        "mechanics/multi_floor.c",
+        "tools/build_rom.py",
+        "tools/test_mechanics.py"
+      ],
+      "acceptance_criteria": [
+        "All 5 mechanics compile cleanly to GBA Thumb hooks (injected into `build/MyHack.gba`) AND compile cleanly as standard host C (zero warnings).",
+        "`python tools/build_rom.py` injects all hooks and updates `build/hooks.json`.",
+        "`python tools/test_mechanics.py` verifies every mechanic (counter-weapon gating, rankless weapon, teleporter warp, pushable block + pressure plate, multi-floor switch) and passes."
+      ],
+      "verification_commands": [
+        "python tools/build_rom.py",
+        "python tools/test_mechanics.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Cross-target GBA Thumb + native C gameplay mechanics with clean hook manifests."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-03",
+      "phase": "Phase 2: Web-Based FE8 Hack Studio",
+      "title": "Build Web Hack Studio core: FE8 tileset renderer, 2D map editor, units, and metadata",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. Create a lightweight local Python API server (`server/app.py`) serving:\n   - `GET/PUT /api/project` and `GET/PUT /api/chapters/{id}` (reading/writing `project/*.json` cleanly on disk).\n   - `GET /api/tilesets/{id}.png` & `GET /api/tilesets` (extracting and caching real FE8 tileset PNGs + terrain metadata directly from the local FE8 US base ROM).\n2. Create the web frontend (`studio/`, Vite + React + TypeScript):\n   - **2D Map Canvas:** renders real FE8 tilesets at crisp pixel-art zoom, with tile palette picker, brush, rectangle, flood-fill, eyedropper, undo/redo, grid & terrain overlay, tile-change layers, multi-floor tabs, linked teleporter pair placement, and destructible/pushable block + pressure-plate placement.\n   - **Units & Waves Panel:** drag-and-drop placement of starting player/enemy/NPC units and ambush reinforcement waves on the map.\n   - **Map Metadata Panel:** edit chapter title, objective, BGM, tileset/palette, fog, prep screen, victory condition, and floor links.\n3. Add backend API tests (`server/test_server.py`) and frontend typecheck/build verification (`npm run build`).",
+      "depends_on": [
+        "HACK-02"
+      ],
+      "target_files": [
+        "server/app.py",
+        "server/tilesets.py",
+        "server/test_server.py",
+        "studio/package.json",
+        "studio/src/App.tsx",
+        "studio/src/components/MapCanvas.tsx",
+        "studio/src/components/MetadataPanel.tsx",
+        "studio/src/components/UnitsPanel.tsx"
+      ],
+      "acceptance_criteria": [
+        "`python -m pytest server/test_server.py` (or `python server/test_server.py`) passes, verifying project CRUD and real FE8 tileset PNG extraction.",
+        "`npm --prefix studio run build` succeeds cleanly with zero TypeScript errors.",
+        "Edits made in the Map Canvas / Units / Metadata panels save cleanly to `project/chapters/ch01.json` and rebuild cleanly with `python tools/build_rom.py`."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Python tileset extractor/API + interactive React/Canvas 2D map editor."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-04",
+      "phase": "Phase 2: Web-Based FE8 Hack Studio",
+      "title": "Add visual Trigger Editor and Cutscene & Script Editor to Web Hack Studio",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. **Visual Trigger Editor (`studio/src/components/TriggersPanel.tsx` + MapCanvas overlays):**\n   - Create/edit/visualize `AREA` tile rectangles, `LOCA` interactive tiles (switches, chests, villages), pressure-plate/push-block triggers, turn triggers, and talk triggers directly on the map canvas.\n   - Link each trigger to a script/cutscene ID and optional required/set event flags.\n2. **Cutscene & Script Editor (`studio/src/components/ScriptEditor.tsx`):**\n   - Structured, reorderable timeline editor supporting: dialogue (with live portrait preview extracted from ROM/custom assets, speaker slot, text), camera pan, unit move, `LOAD1` ambush/reinforcement spawn, teleporter/floor-switch calls, choice menus, flag set/check, BGM/SFX, fade in/out, and custom `ASMC` calls.\n   - Live validation (missing unit/wave/flag IDs highlighted) and live read-only preview of the compiled Event Assembler / bytecode output.\n3. Extend `tools/build_rom.py` and `server/test_server.py` so scripts/triggers authored in the editor compile cleanly into `build/MyHack.gba`.",
+      "depends_on": [
+        "HACK-03"
+      ],
+      "target_files": [
+        "studio/src/components/TriggersPanel.tsx",
+        "studio/src/components/ScriptEditor.tsx",
+        "studio/src/components/MapCanvas.tsx",
+        "server/app.py",
+        "server/test_server.py",
+        "tools/build_rom.py"
+      ],
+      "acceptance_criteria": [
+        "Triggers (`AREA`, `LOCA`, pressure-plate, turn, talk) render visually on the map canvas and link cleanly to cutscenes/scripts.",
+        "Cutscene & Script Editor edits dialogue, moves, spawns, choices, and flags with live validation and compiles cleanly via `python tools/build_rom.py`.",
+        "`python server/test_server.py` and `npm.cmd --prefix studio run build` pass cleanly."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build",
+        "python tools/build_rom.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Interactive trigger overlays, structured cutscene timeline editor, and event compiler integration."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-05",
+      "phase": "Phase 3: In-Browser & Native Playtest Integration",
+      "title": "Add 1-click 'Test in Browser' (mGBA-WASM) and 'Test in Native Engine' launcher",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. **Fast incremental build endpoint (`POST /api/build`):**\n   - Accepts optional `chapter` parameter to build `build/MyHack.gba` (with an optional quick-boot patch jumping straight to the selected chapter for rapid iteration) and returns build status, timing, errors/warnings, and a downloadable `/api/rom/MyHack.gba` URL.\n2. **Embedded In-Browser Emulator (`studio/src/components/BrowserPlayer.tsx`):**\n   - Embed a local mGBA-WASM player (bundled via npm or local static assets — no external CDN dependency at runtime) inside a collapsible Studio drawer/modal.\n   - Clicking **'Test in Browser'** saves pending edits, triggers `POST /api/build?chapter=<active>`, and boots `MyHack.gba` immediately in the browser with keyboard/gamepad controls, fast-forward toggle, mute, and instant reload/reset.\n3. **Native Engine Launcher (`POST /api/launch-native`):**\n   - Clicking **'Test in Native Engine'** builds `build/MyHack.gba` and launches `C:/progs/super-sacred-stones/build-windows/fe8.exe --skip-intro --rom <path> --save <isolated test save>` so you can immediately verify widescreen, touch/mouse R-info HelpBox, and unified 8x8 battle banner.\n4. Document how to start the Studio (`python server/app.py` + `npm --prefix studio run dev` or single launcher script `tools/run_studio.py`) in `README.md`.",
+      "depends_on": [
+        "HACK-04"
+      ],
+      "target_files": [
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/components/BrowserPlayer.tsx",
+        "studio/src/App.tsx",
+        "tools/run_studio.py",
+        "README.md"
+      ],
+      "acceptance_criteria": [
+        "`POST /api/build` rebuilds `build/MyHack.gba` in < 5s and serves it cleanly from `/api/rom/MyHack.gba`.",
+        "Embedded mGBA-WASM player loads and boots `MyHack.gba` inside the Studio UI with keyboard controls and reload.",
+        "`POST /api/launch-native` validates the native `fe8.exe` launch command (tested via dry-run/mock in `server/test_server.py`).",
+        "`npm.cmd --prefix studio run build` and `python server/test_server.py` pass cleanly."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Incremental ROM build API, mGBA-WASM browser integration, and native engine launcher."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-06",
+      "phase": "Phase 3: In-Browser & Native Playtest Integration",
+      "title": "Custom Portrait & Sprite Importer, 10-chapter scaffold, and 2-chapter mechanics showcase",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md.\n\n1. **Portrait & Sprite Importer (`server/assets.py` + `studio/src/components/AssetsPanel.tsx`):**\n   - Import standard PNGs for custom portraits (auto-quantize to 16-color GBA palette, slice to FE8 80x72 mug + 32x32 mini-mug) and standing map sprites (16x16 / 16x32 / 32x32 16-color sheets), preview in Studio, and pack into `build/MyHack.gba` via `tools/build_rom.py`.\n2. **10-Chapter Campaign Scaffold (`project/chapters/ch01.json`..`ch10.json`):**\n   - Scaffold all 10 chapters in `project/campaign.json`.\n   - Author a polished 2-chapter playable showcase (`ch01` + `ch02`) exercising EVERY custom mechanic: enemy-less ambush spawn, teleporter pair, destructible wall + pushable block on pressure plate, multi-floor switch, inventory-gated retaliation, rankless weapon type, custom portrait/sprite, and an authored cutscene.\n3. **End-to-End Verification (`tools/test_rom.py`):**\n   - Verify full build (`MyHack.gba` + `MyHack.bps`), BPS round-trip, all mechanics, and clean boot/playthrough of the 2-chapter showcase.",
+      "depends_on": [
+        "HACK-05"
+      ],
+      "target_files": [
+        "server/assets.py",
+        "studio/src/components/AssetsPanel.tsx",
+        "project/campaign.json",
+        "project/chapters/ch01.json",
+        "project/chapters/ch02.json",
+        "tools/build_rom.py",
+        "tools/test_rom.py"
+      ],
+      "acceptance_criteria": [
+        "Custom PNG portrait and map sprite import cleanly into 16-color FE8 format and display in both Studio preview and `build/MyHack.gba`.",
+        "10-chapter campaign scaffold validates cleanly; `ch01` and `ch02` exercise all custom mechanics and build cleanly into `build/MyHack.gba` + `build/MyHack.bps`.",
+        "`python tools/build_rom.py`, `python tools/test_rom.py`, `python tools/test_mechanics.py`, `python server/test_server.py`, and `npm.cmd --prefix studio run build` all pass."
+      ],
+      "verification_commands": [
+        "python tools/build_rom.py",
+        "python tools/test_rom.py",
+        "python tools/test_mechanics.py",
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "GBA 16-color portrait/sprite pipeline, 10-chapter scaffold, and full end-to-end verification."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    }
+  ]
+}

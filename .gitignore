@@ -1,0 +1,9 @@
+build/
+*.gba
+*.sav
+*.fe8state
+node_modules/
+studio/dist/
+__pycache__/
+*.pyc
+.omcl/runs/
