@@ -1,0 +1,501 @@
+import "./ui/fe-ui.css";
+import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showModal, showToast } from "./ui/components";
+import { renderCutsceneEditor, renderItemEditor, renderMapEditor, renderProjectSelect } from "./mockups";
+
+const root = document.getElementById("app")!;
+
+// --- 1. Top App Bar ---
+const appBar = el(
+  "header",
+  { class: "fe-appbar" },
+  el(
+    "div",
+    { class: "fe-appbar__brand" },
+    el("div", { class: "fe-crest" }, "FE"),
+    el(
+      "div",
+      {},
+      el("div", { class: "fe-appbar__title" }, "FE8 HACK STUDIO — UI KIT"),
+      el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Zero-React • Vite + TS • Fire Emblem-ified NES.css"),
+    ),
+  ),
+  el(
+    "div",
+    { class: "fe-appbar__actions" },
+    feBadge("CH01: THE QUIET ROAD", "flag"),
+    feButton("Save", { variant: "gold", onClick: () => showToast("Saved project/chapters/ch01.json", "success") }),
+    feButton("▶ Test in Browser", {
+      variant: "primary",
+      onClick: () =>
+        showModal("mGBA-WASM Browser Player (Preview)", [
+          el(
+            "div",
+            {
+              class: "fe-window fe-window--inset",
+              style: "height: 220px; display: grid; place-items: center; text-align: center; margin-top: 8px;",
+            },
+            el(
+              "div",
+              {},
+              el("div", { style: "font-family: var(--fe-font-hud); color: var(--fe-gold-bright);" }, "240 × 160 GBA VIEWPORT"),
+              el("div", { style: "font-size: 14px; color: var(--fe-text-dim); margin-top: 6px;" }, "MyHack.gba boots here in ~0.3s via POST /api/build"),
+            ),
+          ),
+          el(
+            "div",
+            { class: "showcase-row", style: "margin-top: 12px;" },
+            feButton("Fast-Forward 4×", { variant: "saphryn", onClick: () => showToast("Fast-forward toggled") }),
+            feButton("Reload ROM", { variant: "default", onClick: () => showToast("Rebuilt & reloaded MyHack.gba", "success") }),
+          ),
+        ]),
+    }),
+    feButton("Test Native", { variant: "saphryn", onClick: () => showToast("Launching super-sacred-stones (fe8.exe --skip-intro)...") }),
+  ),
+);
+
+// --- 2. Palette & Typography ---
+const swatches = [
+  ["Navy Frame", "#223260"],
+  ["Parchment", "#fbf4dc"],
+  ["Gold Trim", "#ffe878"],
+  ["Player Blue", "#2e74e8"],
+  ["Enemy Red", "#d43434"],
+  ["NPC Green", "#2ca848"],
+  ["Saphryn Cyan", "#24b8d8"],
+];
+
+const paletteSection = feWindow("1. Palette & Typography", [
+  el(
+    "div",
+    { class: "showcase-col" },
+    el(
+      "div",
+      { class: "showcase-row" },
+      ...swatches.map(([name, hex]) =>
+        el("div", { class: "swatch" }, el("span", { class: "swatch__chip", style: `background:${hex}` }), `${name} ${hex}`),
+      ),
+    ),
+    el(
+      "div",
+      { style: "display: grid; gap: 6px; padding-top: 4px;" },
+      el("div", { style: "font-family: var(--fe-font-pixel); font-size: 14px; color: var(--fe-gold-bright);" }, "CHAPTER 1: THE QUIET ROAD"),
+      el("div", { style: "font-family: var(--fe-font-hud); font-size: 13px; color: var(--fe-silver-light);" }, "HUD FONT — HP 24/24  POW 12  SPH 08  HIT 94  CRT 15"),
+      el("div", { style: "font-size: 17px;" }, "UI & Dialogue Body — Readable pixel-styled text for scripts, descriptions, and inspectors."),
+    ),
+  ),
+]);
+
+// --- 3. Buttons & Map Toolbar ---
+let activeTool = "Brush";
+const toolNames = ["Brush", "Rect", "Fill", "Pick", "Teleporter", "PushBlock", "Grid"];
+const toolButtons: HTMLButtonElement[] = [];
+
+const refreshTools = () => {
+  toolButtons.forEach((btn, i) => {
+    btn.classList.toggle("is-active", toolNames[i] === activeTool);
+  });
+};
+
+const buttonsSection = feWindow("2. Buttons & Map Toolbar", [
+  el(
+    "div",
+    { class: "showcase-col" },
+    el(
+      "div",
+      { class: "showcase-row" },
+      feButton("Default", { onClick: () => showToast("Default clicked") }),
+      feButton("Primary (Player)", { variant: "primary", onClick: () => showToast("Player action", "info") }),
+      feButton("Danger (Enemy)", { variant: "danger", onClick: () => showToast("Deleted enemy wave", "danger") }),
+      feButton("Success (NPC)", { variant: "success", onClick: () => showToast("Build OK in 0.32s", "success") }),
+      feButton("Saphryn", { variant: "saphryn", onClick: () => showToast("Saphryn Fragment charged!") }),
+      feButton("Gold", { variant: "gold", onClick: () => showToast("Exported MyHack.bps", "success") }),
+      feButton("Disabled", { disabled: true }),
+    ),
+    el("div", { class: "fe-label", style: "margin-top: 6px;" }, "Map Editor Toolstrip (click to toggle)"),
+    el(
+      "div",
+      { class: "showcase-row" },
+      ...toolNames.map((name) => {
+        const b = feButton(name, {
+          variant: "icon",
+          active: name === activeTool,
+          onClick: () => {
+            activeTool = name;
+            refreshTools();
+            showToast(`Tool: ${name}`);
+          },
+        });
+        toolButtons.push(b);
+        return b;
+      }),
+    ),
+  ),
+]);
+
+// --- 4. Interactive Tabs (Editor Views + Multi-Floor Switcher) ---
+const tabLabels = ["Map", "Units & Waves", "Triggers", "Cutscenes", "Metadata"];
+const floorLabels = ["Floor 0: Overworld", "Floor 1: Port Town", "Floor 2: Crypt"];
+let activeTab = 0;
+let activeFloor = 0;
+
+const tabStatus = el("div", { style: "padding: 12px; background: var(--fe-navy-950); border: 2px solid var(--fe-navy-600);" });
+const tabRow = el("div", { class: "fe-tabs" });
+const floorRow = el("div", { class: "fe-tabs" });
+
+const renderTabs = () => {
+  tabRow.replaceChildren(
+    ...tabLabels.map((lbl, idx) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: idx === activeTab ? "fe-tab is-active" : "fe-tab",
+          onClick: () => {
+            activeTab = idx;
+            renderTabs();
+          },
+        },
+        lbl,
+      ),
+    ),
+  );
+  floorRow.replaceChildren(
+    ...floorLabels.map((lbl, idx) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: idx === activeFloor ? "fe-tab is-active" : "fe-tab",
+          onClick: () => {
+            activeFloor = idx;
+            renderTabs();
+          },
+        },
+        lbl,
+      ),
+    ),
+  );
+  tabStatus.textContent = `Active Panel: ${tabLabels[activeTab]}  |  Active Floor: ${floorLabels[activeFloor]}`;
+};
+renderTabs();
+
+const tabsSection = feWindow("3. Tabs & Multi-Floor Switcher", [
+  el("div", { class: "showcase-col" }, tabRow, floorRow, tabStatus),
+]);
+
+// --- 5. Form Controls (Map Metadata & Split Damage) ---
+const splitLabel = el("span", { class: "fe-badge fe-badge--enemy" }, "50% PHYS / 50% FIRE");
+const formSection = feWindow("4. Form Controls & Inspectors", [
+  el(
+    "div",
+    { class: "showcase-col" },
+    el(
+      "div",
+      { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 10px;" },
+      el("div", { class: "fe-field" }, el("label", { class: "fe-label" }, "Chapter Title"), el("input", { class: "fe-input", value: "The Quiet Road" })),
+      el(
+        "div",
+        { class: "fe-field" },
+        el("label", { class: "fe-label" }, "Tileset"),
+        el(
+          "select",
+          { class: "fe-select" },
+          el("option", {}, "01 — Plains & Road (Prologue)"),
+          el("option", {}, "0E — Castle Interior"),
+          el("option", {}, "18 — Port Town"),
+        ),
+      ),
+    ),
+    el(
+      "div",
+      { class: "showcase-row" },
+      el("label", { class: "fe-check-row" }, el("input", { type: "checkbox", checked: true }), "Enemy-less Start"),
+      el("label", { class: "fe-check-row" }, el("input", { type: "checkbox" }), "Fog of War"),
+      el("label", { class: "fe-check-row" }, el("input", { type: "radio", name: "win", checked: true }), "Rout"),
+      el("label", { class: "fe-check-row" }, el("input", { type: "radio", name: "win" }), "Seize"),
+    ),
+    el(
+      "div",
+      { class: "fe-field" },
+      el("div", { class: "showcase-row", style: "justify-content: space-between;" }, el("label", { class: "fe-label" }, "Weapon Damage Split"), splitLabel),
+      el("input", {
+        class: "fe-range",
+        type: "range",
+        min: "0",
+        max: "100",
+        step: "10",
+        value: "50",
+        onInput: (e) => {
+          const v = Number((e.target as HTMLInputElement).value);
+          splitLabel.textContent = `${100 - v}% PHYS / ${v}% FIRE`;
+        },
+      }),
+    ),
+  ),
+]);
+
+// --- 6. Unit Cards, Stat Bars & Badges ---
+const unitsSection = feWindow("5. Unit Cards, Stat Bars & Badges", [
+  el(
+    "div",
+    { class: "showcase-col" },
+    el(
+      "div",
+      { class: "showcase-row" },
+      feBadge("PLAYER", "player"),
+      feBadge("ENEMY", "enemy"),
+      feBadge("NPC", "npc"),
+      feBadge("SAPHRYN", "saphryn"),
+      feBadge("AREA", "area"),
+      feBadge("LOCA", "loca"),
+      feBadge("FLAG 8", "flag"),
+    ),
+    el(
+      "div",
+      { class: "fe-unit-card is-selected" },
+      el("div", { class: "fe-unit-card__sprite" }, "EIR"),
+      el(
+        "div",
+        {},
+        el("div", { style: "font-weight: 700;" }, "Eirika  ", feBadge("LORD", "player")),
+        el("div", { style: "font-size: 13px; color: var(--fe-text-dim);" }, "Pos (2, 8) • Affinity: Light • Counter-Ready"),
+      ),
+      feBadge("FLR 0", "flag"),
+    ),
+    el(
+      "div",
+      { class: "fe-unit-card fe-unit-card--enemy" },
+      el("div", { class: "fe-unit-card__sprite" }, "RDR"),
+      el(
+        "div",
+        {},
+        el("div", { style: "font-weight: 700;" }, "Raider  ", feBadge("AMBUSH", "enemy")),
+        el("div", { style: "font-size: 13px; color: var(--fe-text-dim);" }, "Wave: ambush • Pos (11, 8) • Affinity: Fire"),
+      ),
+      feBadge("FLAG 8", "flag"),
+    ),
+    el(
+      "div",
+      { class: "showcase-col", style: "gap: 6px; padding-top: 4px;" },
+      feStatBar("HP", 20, 24, "hp"),
+      feStatBar("POW", 12, 20, "gold"),
+      feStatBar("SPH", 15, 20, "saphryn"),
+      feStatBar("CRIT", 6, 20, "danger"),
+    ),
+  ),
+]);
+
+// --- 7. Tile Palette & Map Cursor ---
+const mockTiles = [
+  ["PLA", "#4c9440", "Plains (Mov 1, Def 0)"],
+  ["RD", "#c8a868", "Road (Mov 1, Def 0)"],
+  ["FOR", "#286830", "Forest (Mov 2, Avo 20)"],
+  ["MTN", "#7c6858", "Mountain (Mov 4, Def 1)"],
+  ["RIV", "#3070c8", "River (Impassable)"],
+  ["HSE", "#a85438", "House / Switch (LOCA)"],
+  ["TEL", "#24b8d8", "Teleporter Pad (Pair A)"],
+  ["PSH", "#9c8252", "Pushable Block"],
+  ["PLT", "#e0b038", "Pressure Plate (Flag 9)"],
+  ["CNV", "#6858a8", "Conveyor Belt (East →)"],
+  ["WAL", "#5c6478", "Cracked Wall (HP 20)"],
+  ["STR", "#d46834", "Stairs → Floor 1"],
+];
+
+let selectedTile = 0;
+const tileInfo = el("div", { style: "font-family: var(--fe-font-hud); font-size: 11px; color: var(--fe-gold-bright);" });
+const tileGrid = el("div", { class: "fe-tile-grid" });
+
+const renderTiles = () => {
+  tileGrid.replaceChildren(
+    ...mockTiles.map(([code, bg], idx) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: idx === selectedTile ? "fe-tile is-selected" : "fe-tile",
+          style: `background: ${bg};`,
+          onClick: () => {
+            selectedTile = idx;
+            renderTiles();
+          },
+        },
+        code,
+      ),
+    ),
+  );
+  tileInfo.textContent = `Selected: ${mockTiles[selectedTile][2]}`;
+};
+renderTiles();
+
+const tileSection = feWindow("6. Tile Palette & FE Map Cursor", [
+  el("div", { class: "showcase-col" }, tileGrid, tileInfo),
+]);
+
+// --- 8. Dialogue Box, R-Info HelpBox & Cutscene Timeline ---
+const dialogueSection = feWindow("7. Dialogue Preview, R-Info HelpBox & Script Steps", [
+  el(
+    "div",
+    { class: "showcase-col" },
+    el(
+      "div",
+      { class: "fe-dialogue-stage" },
+      el(
+        "div",
+        { class: "fe-dialogue-bubble" },
+        el(
+          "p",
+          { class: "fe-dialogue__text" },
+          "Trust me. I don't pick fights I cannot win.",
+          el("span", { class: "fe-dialogue__caret", "aria-hidden": "true" }),
+        ),
+      ),
+      el(
+        "div",
+        { class: "fe-dialogue-cast" },
+        el("div", { class: "fe-dialogue__portrait" }, "80×72\nEPHRAIM"),
+        el("div", { class: "fe-dialogue__portrait", style: "opacity: 0.65;" }, "80×72\nFORDE"),
+      ),
+    ),
+    el(
+      "div",
+      { class: "fe-helpbox" },
+      el("div", { class: "fe-helpbox__header" }, "R-INFO HELPBOX — SAPHRYN (SPH)"),
+      el("div", { style: "font-size: 14px;" }, "Governs efficiency & charge capacity when activating Saphryn Fragments (Jump, Flight, Artillery)."),
+    ),
+    el(
+      "div",
+      { class: "showcase-col", style: "gap: 6px;" },
+      el(
+        "div",
+        { class: "fe-script-step" },
+        el("div", { class: "fe-script-step__left" }, feBadge("LOAD1", "enemy"), el("span", {}, "Spawn wave "), feBadge("ambush", "flag")),
+        feButton("▲", { variant: "icon" }),
+      ),
+      el(
+        "div",
+        { class: "fe-script-step" },
+        el("div", { class: "fe-script-step__left" }, feBadge("SAY", "player"), el("span", {}, "Eirika: \"An ambush!\"")),
+        feButton("▼", { variant: "icon" }),
+      ),
+      el(
+        "div",
+        { class: "fe-script-step fe-script-step--warn" },
+        el("div", { class: "fe-script-step__left" }, feBadge("WARN", "enemy"), el("span", {}, "Unknown flag ID 'gate_open' referenced")),
+        feButton("Fix", { variant: "gold", onClick: () => showToast("Created flag 'gate_open' (ID 9)", "success") }),
+      ),
+    ),
+  ),
+]);
+
+// --- 9. Sacred Stones Modal Window Preview (Inline + Live Pop-up) ---
+let selectedChoice = 1;
+const menuChoices = ["Fighter", "Pirate"];
+const menuList = el("div", { class: "fe-menu-list" });
+const renderMenu = () => {
+  menuList.replaceChildren(
+    ...menuChoices.map((name, idx) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: idx === selectedChoice ? "fe-menu-item is-selected" : "fe-menu-item",
+          onClick: () => {
+            selectedChoice = idx;
+            renderMenu();
+          },
+        },
+        name,
+      ),
+    ),
+  );
+};
+renderMenu();
+
+const parchmentSection = el(
+  "div",
+  { class: "showcase-grid-2" },
+  el(
+    "section",
+    { class: "fe-modal-frame" },
+    el("div", { class: "fe-modal-frame__title" }, "8. Sacred Stones Modal Window Style"),
+    el("p", { style: "margin: 0 0 12px; font-size: 17px;" }, "Tough brawlers who call the sea their home. Equip: Axes."),
+    menuList,
+    el(
+      "div",
+      { class: "showcase-row", style: "margin-top: 14px;" },
+      feButton("Open Confirm Modal", {
+        variant: "gold",
+        onClick: () =>
+          showConfirmModal(
+            "Confirm Chapter Action",
+            [el("p", { style: "margin: 0; font-size: 17px;" }, "Save changes to ch01.json and rebuild MyHack.gba?")],
+            {
+              onOkay: () => showToast("Confirmed — rebuilding MyHack.gba...", "success"),
+              onCancel: () => showToast("Cancelled"),
+            },
+          ),
+      }),
+    ),
+  ),
+  feWindow(
+    "9. Parchment Panel Variant",
+    [
+      el("p", { style: "margin: 0 0 10px;" }, "Classic FE8 parchment panel for battle forecasts, chapter briefings, or R-menu stat summaries."),
+      el(
+        "div",
+        { class: "showcase-row", style: "justify-content: flex-end;" },
+        feButton("OKAY", { variant: "primary", onClick: () => showToast("OKAY clicked", "success") }),
+        feButton("CANCEL", { onClick: () => showToast("CANCEL clicked") }),
+      ),
+    ],
+    "parchment",
+  ),
+);
+
+// Assemble interactive view switcher (Project Select, Map Editor, Cutscene Editor, Item Editor, UI Kit)
+const uiKitView = el(
+  "main",
+  { class: "showcase-shell" },
+  paletteSection,
+  el("div", { class: "showcase-grid-2" }, buttonsSection, tabsSection),
+  el("div", { class: "showcase-grid-2" }, formSection, unitsSection),
+  el("div", { class: "showcase-grid-2" }, tileSection, dialogueSection),
+  parchmentSection,
+);
+
+const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
+  { id: "projects", label: "Project Select", render: renderProjectSelect },
+  { id: "map", label: "Map Editor", render: renderMapEditor },
+  { id: "cutscene", label: "Cutscene Editor", render: renderCutsceneEditor },
+  { id: "items", label: "Item Editor", render: renderItemEditor },
+  { id: "uikit", label: "UI Kit", render: () => uiKitView },
+];
+
+let activeView = window.localStorage.getItem("fe-studio-mockup-view") || "projects";
+const navBar = el("nav", { class: "mockup-nav-bar" });
+const viewport = el("div", {});
+
+const renderView = () => {
+  window.localStorage.setItem("fe-studio-mockup-view", activeView);
+  navBar.replaceChildren(
+    ...views.map((v) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: v.id === activeView ? "fe-tab is-active" : "fe-tab",
+          onClick: () => {
+            activeView = v.id;
+            renderView();
+          },
+        },
+        v.label,
+      ),
+    ),
+  );
+  const current = views.find((v) => v.id === activeView) ?? views[0];
+  viewport.replaceChildren(current.render());
+};
+
+renderView();
+root.append(appBar, navBar, viewport);

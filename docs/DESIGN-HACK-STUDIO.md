@@ -77,13 +77,33 @@ Constraints found while building the slice:
   "Prologue: The Fall of Renais".
 
 ### 3. Web-Based FE8 Hack Studio (`studio/` + `server/`)
-- **Frontend (`studio/`, Vite + React + TypeScript):**
+- **Backend (`server/app.py`):** Minimal Python standard-library `http.server` (`ThreadingHTTPServer`, no Flask/FastAPI) handling project JSON CRUD, FE8 tileset PNG extraction, incremental builds, and native engine launch.
+- **Frontend (`studio/`, Vite + TypeScript — zero React, minimal dependencies):**
+  - Custom Fire Emblem-ified NES.css component library (`studio/src/ui/fe-ui.css` + `studio/src/ui/components.ts`), flat solid FE8 palette (no gradients), Sacred Stones speech-bubble dialogue preview, and solid slate-blue (`#587094`) FE8 ornate modal windows.
+  - **UI Rules (Modals):**
+    - All confirm modals MUST order buttons **`OKAY` then `CANCEL`** and right-justify them (use `showConfirmModal()`).
+    - Modals MUST NOT close on backdrop click; close only via explicit action buttons or `Escape`.
+  - **Ephemeral Virtual Folder Explorer (`feAssetTree()`):** VS Code-style nested folder tree (drag-and-drop, inline rename, `+ Folder`, search) stored in project metadata for all asset pickers (Maps, Cutscenes, Items, Characters, Portraits, Sprites, Tilesets) — decoupled from GBA ROM IDs.
+  - **Icons & Real In-Game Asset Previews:**
+    - Studio chrome/toolbars/folder tree use self-hosted **game-icons.net** SVGs (`studio/src/ui/game-icons/`, CC BY 3.0).
+    - **Game Asset Preview Rule:** Anywhere the Studio references a game asset (units on the map & in the Units Inspector, portraits in Cutscenes, weapon/item/affinity icons in the Item Editor & HelpBoxes, tiles in the Map Canvas & Palette), it MUST render the **actual pixel-art sprite/portrait/icon/tile** extracted on demand from the local FE8 US base ROM (or the project's custom PNG override) with `image-rendering: pixelated` — never text abbreviations or placeholder boxes:
+      - `/api/tilesets/{id}.png` (tileset sheets + terrain metadata)
+      - `/api/sprites/map/{id}.png?faction=player|enemy|npc` (standing map sprites in authentic faction palettes)
+      - `/api/portraits/{id}.png` (80×72 mugs & 32×32 mini-mugs)
+      - `/api/icons/item/{id}.png` & `/api/icons/affinity/{id}.png` (16×16 item & affinity icons)
+  - **Chapters vs. Maps:** Maps own grid/width/height/tileset/floors (edited in `Map Editor → Meta`); Chapters live in a dedicated **`Campaign / Chapters`** app referencing a map from the Virtual Folder Tree and owning campaign order, next-chapter flow, title/objective, BGM, fog, prep screen, victory condition, and chapter scripts.
+    - Supports **Cutscene-Only Chapters** (no map required; runs an opening script and transitions via `NEXT_CHAPTER` with optional native FE8 Save Screen — ideal for pre-chapter intros and config modals before Chapter 1).
+    - Supports **`CHOICE / CONFIG MODAL`** script steps (prompt + 2–4 options binding player selections directly to Global/Permanent Flags `0x65+` or branching to sub-scripts).
+  - **Terrain Auto-Tile Brushes:** Define 11-tile / 16-tile cardinal bitmask terrain brushes (Roads, Rivers, Forests, Cliffs, Walls) per tileset so painting with the Brush tool automatically resolves corners, edges, and junctions (with a toggle back to Raw Tile mode for accent tiles).
+  - **Multi-Project + Base-ROM Overlay & Persistent State:** Switch between projects (`projects/<slug>/`) layered as diffs/additions over the read-only vanilla FE8 US ROM catalog, and persist active project, active app, open chapter/floor, zoom/pan, and tool state across reloads.
   - 2D Map Canvas rendering real FE8 tilesets extracted from the base ROM (brush, fill,
     rect, eyedropper, terrain overlay, tile changes, multi-floor tabs, linked teleporters,
     destructible & pushable blocks).
   - Units & Triggers Inspector (visual drag-and-drop placement & trigger-to-script linking).
-  - Structured Cutscene & Script Editor (dialogue with live portrait preview, moves,
-    camera, spawns, choices, flags, live event preview & validation).
+  - **Cutscene & Script Editor (RPGScript + CodeMirror 6):**
+    - Scenes are stored on disk as plain `.rpgscript` files (`projects/<slug>/scripts/*.rpgscript`) using the FE8-targeted subset of `incanterm`'s `rpgscript` language (`#load@`, `#area@`, `#action@`, `#turn@`, `@helper`, `Speaker&emote: "Text"`, `+command(...)`, `+?once(flag):{...}`, `+?is(flag):{...}`, `+?else:{...}`, `+:helper()`), compiled 1:1 to FE8 event bytecode + text entries by `tools/build_rom.py`.
+    - In-browser code editor uses **CodeMirror 6** (the one permitted UI/editor dependency alongside Vite + TypeScript) with RPGScript syntax highlighting, inline red/yellow lint squiggles, hover docs, and autocomplete for commands, units, waves, flags, portraits, and BGM — plus a live Sacred Stones speech-bubble stage preview synced to the cursor line.
+    - Generates an `fe8-scene-commands.ts` catalog compatible with the user's `rpgscript-vs` extension so `.rpgscript` files also have full LSP support in Cursor / VS Code.
   - Map Metadata Panel & Custom Portrait/Sprite Importer (auto-quantize to 16-color FE8 PNGs).
   - **1-Click "Test in Browser" (mGBA-WASM):** calls `POST /api/build?chapter=chNN` (~1–2s
     incremental build with chapter-jump boot option) and boots `MyHack.gba` directly inside

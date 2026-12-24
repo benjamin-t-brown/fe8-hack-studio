@@ -205,27 +205,27 @@
       "history": []
     },
     {
-      "id": "HACK-03",
+      "id": "STUDIO-01",
       "phase": "Phase 2: Web-Based FE8 Hack Studio",
-      "title": "Build Web Hack Studio core: FE8 tileset renderer, 2D map editor, units, and metadata",
-      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. Create a lightweight local Python API server (`server/app.py`) serving:\n   - `GET/PUT /api/project` and `GET/PUT /api/chapters/{id}` (reading/writing `project/*.json` cleanly on disk).\n   - `GET /api/tilesets/{id}.png` & `GET /api/tilesets` (extracting and caching real FE8 tileset PNGs + terrain metadata directly from the local FE8 US base ROM).\n2. Create the web frontend (`studio/`, Vite + React + TypeScript):\n   - **2D Map Canvas:** renders real FE8 tilesets at crisp pixel-art zoom, with tile palette picker, brush, rectangle, flood-fill, eyedropper, undo/redo, grid & terrain overlay, tile-change layers, multi-floor tabs, linked teleporter pair placement, and destructible/pushable block + pressure-plate placement.\n   - **Units & Waves Panel:** drag-and-drop placement of starting player/enemy/NPC units and ambush reinforcement waves on the map.\n   - **Map Metadata Panel:** edit chapter title, objective, BGM, tileset/palette, fog, prep screen, victory condition, and floor links.\n3. Add backend API tests (`server/test_server.py`) and frontend typecheck/build verification (`npm run build`).",
+      "title": "Python http.server backend, Base-ROM asset extractor, Multi-Project & Virtual Folder API, and Project Select UI",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. Create a lightweight local Python API server (`server/app.py`) using ONLY Python's standard-library `http.server` (`ThreadingHTTPServer` — NO Flask/FastAPI) and minimal helper modules (`server/rom_assets.py`, `server/projects.py`):\n   - **Multi-Project Overlay API (`projects/<slug>/`):**\n     - `GET /api/projects`, `POST /api/projects` (create from Clean Vanilla FE8 Catalog or 1-Map Starter Slice), `POST /api/projects/{slug}/duplicate`, `DELETE /api/projects/{slug}`.\n     - `GET/PUT /api/projects/{slug}/state` (persistent workspace state: active app, open map/chapter, floor, zoom/pan, tool) and `GET/PUT /api/projects/{slug}/folders` (ephemeral VS Code-style virtual folder trees per asset kind: maps, scripts, items, units, portraits, sprites).\n     - `GET/PUT /api/projects/{slug}/chapters/{id}` & `GET/PUT /api/projects/{slug}/maps/{id}` & `GET /api/projects/{slug}/catalog` (Base FE8 ROM catalog + project overrides/additions).\n   - **On-Demand Base FE8 US ROM Asset Extractor (`server/rom_assets.py`, cached in memory/temp, NEVER committing ROM data):**\n     - `GET /api/tilesets` & `GET /api/tilesets/{id}.png` (real FE8 tileset PNGs + terrain metadata).\n     - `GET /api/sprites/map/{id}.png?faction=player|enemy|npc` (real FE8 standing map sprites in authentic faction palettes).\n     - `GET /api/portraits/{id}.png` (real FE8 80x72 portraits).\n     - `GET /api/icons/item/{id}.png` & `GET /api/icons/affinity/{id}.png` (real 16x16 FE8 item & affinity icons).\n2. Wire the **Project Select** view and **Persistent Workspace State** into `studio/` (zero-React Vite + TypeScript + existing `fe-ui.css`, `components.ts`, `icons.ts` with game-icons.net SVGs; keep all UI rules: no gradients, `OKAY` then `CANCEL` right-justified confirm modals, no backdrop-click dismissal, solid `#587094` modal frame).\n3. Add Vite dev proxy (`/api` -> `http://127.0.0.1:8765`) in `studio/vite.config.ts` and comprehensive backend tests in `server/test_server.py` verifying project CRUD, virtual folders, state persistence, and real PNG extraction from the local FE8 US ROM.",
       "depends_on": [
-        "HACK-02"
+        "HACK-01"
       ],
       "target_files": [
         "server/app.py",
-        "server/tilesets.py",
+        "server/projects.py",
+        "server/rom_assets.py",
         "server/test_server.py",
-        "studio/package.json",
-        "studio/src/App.tsx",
-        "studio/src/components/MapCanvas.tsx",
-        "studio/src/components/MetadataPanel.tsx",
-        "studio/src/components/UnitsPanel.tsx"
+        "studio/vite.config.ts",
+        "studio/src/api.ts",
+        "studio/src/main.ts",
+        "studio/src/views/ProjectSelectView.ts"
       ],
       "acceptance_criteria": [
-        "`python -m pytest server/test_server.py` (or `python server/test_server.py`) passes, verifying project CRUD and real FE8 tileset PNG extraction.",
-        "`npm --prefix studio run build` succeeds cleanly with zero TypeScript errors.",
-        "Edits made in the Map Canvas / Units / Metadata panels save cleanly to `project/chapters/ch01.json` and rebuild cleanly with `python tools/build_rom.py`."
+        "`python server/test_server.py` passes, verifying multi-project CRUD, virtual folder persistence, workspace state persistence, and real PNG extraction (valid PNG headers + non-empty images) for tilesets, standing map sprites, portraits, and item/affinity icons from the local FE8 US ROM.",
+        "`npm.cmd --prefix studio run build` succeeds cleanly with zero TypeScript errors and zero React dependencies.",
+        "Project Select UI loads/creates/duplicates/deletes projects via the live API and persists active project + active tab across page reloads."
       ],
       "verification_commands": [
         "python server/test_server.py",
@@ -234,7 +234,7 @@
       "model_recommendations": {
         "implementor": "competent",
         "reviewer": "smart",
-        "rationale": "Python tileset extractor/API + interactive React/Canvas 2D map editor."
+        "rationale": "Python stdlib HTTP server, FE8 GBA ROM graphics extractor, multi-project overlay API, and Project Select UI."
       },
       "max_attempts": 2,
       "status": "pending",
@@ -243,24 +243,24 @@
       "history": []
     },
     {
-      "id": "HACK-04",
+      "id": "STUDIO-02",
       "phase": "Phase 2: Web-Based FE8 Hack Studio",
-      "title": "Add visual Trigger Editor and Cutscene & Script Editor to Web Hack Studio",
-      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. **Visual Trigger Editor (`studio/src/components/TriggersPanel.tsx` + MapCanvas overlays):**\n   - Create/edit/visualize `AREA` tile rectangles, `LOCA` interactive tiles (switches, chests, villages), pressure-plate/push-block triggers, turn triggers, and talk triggers directly on the map canvas.\n   - Link each trigger to a script/cutscene ID and optional required/set event flags.\n2. **Cutscene & Script Editor (`studio/src/components/ScriptEditor.tsx`):**\n   - Structured, reorderable timeline editor supporting: dialogue (with live portrait preview extracted from ROM/custom assets, speaker slot, text), camera pan, unit move, `LOAD1` ambush/reinforcement spawn, teleporter/floor-switch calls, choice menus, flag set/check, BGM/SFX, fade in/out, and custom `ASMC` calls.\n   - Live validation (missing unit/wave/flag IDs highlighted) and live read-only preview of the compiled Event Assembler / bytecode output.\n3. Extend `tools/build_rom.py` and `server/test_server.py` so scripts/triggers authored in the editor compile cleanly into `build/MyHack.gba`.",
+      "title": "Map Editor: real FE8 tilesets, Auto-Tile Terrain Brushes, real unit sprites, triggers, floors, and metadata",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3. Keep zero-React Vite + TypeScript + `fe-ui` + `game-icons.net` icons.\n\n1. Build the real **Map Editor** (`studio/src/views/MapEditorView.ts` + `studio/src/components/MapCanvas.ts`):\n   - **Top Map Bar above Floor Tabs:** displays active map name + **`Load Map...`** button opening a Sacred Stones confirm modal (`OKAY`/`CANCEL`, no backdrop-click close) with `feAssetTree()` (VS Code-style ephemeral folder tree: drag-and-drop, inline rename, `+ Folder`, `+ New Map`).\n   - **2D Map Canvas:** renders real extracted FE8 tileset PNGs (`/api/tilesets/{id}.png`) at crisp `image-rendering: pixelated` 1x–4x zoom, with icon-only toolstrip (Select, Brush, Rect, Fill, Eyedropper, Unit, Trigger, Teleporter, PushBlock, Undo, Redo) and overlay toggles (Grid, Triggers, Terrain).\n   - **Auto-Tile Terrain Brushes (`Terrain` | `Raw Tiles` palette tabs):** define 11-tile / 16-tile cardinal bitmask terrain brushes (Roads, Rivers, Forests, Mountains) so painting automatically resolves corners/edges/junctions for the painted tile and its 4 orthogonal neighbors, plus Raw Tile mode for individual accent tiles.\n   - **Real In-Game Unit Sprites:** render actual FE8 standing map sprites (`/api/sprites/map/{id}.png?faction=...`) both on the map canvas and in the Units & Waves inspector (never text abbreviations).\n   - **Right Inspector (`Selection` | `Units` | `Triggers` | `Meta`):** inspect/edit tile, starting units & ambush waves, visual `AREA`/`LOCA` triggers, and Map Metadata (map name, `width x height` resize with confirmation if shrinking, tileset/palette, multi-floor tabs).\n2. Persist edits cleanly via `PUT /api/projects/{slug}/maps/{id}` and verify round-trip build with `python tools/build_rom.py`.",
       "depends_on": [
-        "HACK-03"
+        "STUDIO-01"
       ],
       "target_files": [
-        "studio/src/components/TriggersPanel.tsx",
-        "studio/src/components/ScriptEditor.tsx",
-        "studio/src/components/MapCanvas.tsx",
+        "studio/src/views/MapEditorView.ts",
+        "studio/src/components/MapCanvas.ts",
+        "studio/src/autotile.ts",
         "server/app.py",
-        "server/test_server.py",
-        "tools/build_rom.py"
+        "server/test_server.py"
       ],
       "acceptance_criteria": [
-        "Triggers (`AREA`, `LOCA`, pressure-plate, turn, talk) render visually on the map canvas and link cleanly to cutscenes/scripts.",
-        "Cutscene & Script Editor edits dialogue, moves, spawns, choices, and flags with live validation and compiles cleanly via `python tools/build_rom.py`.",
+        "Map Canvas renders real FE8 tileset tiles and real FE8 standing unit sprites with `image-rendering: pixelated`.",
+        "Auto-Tile Terrain Brushes resolve cardinal neighbor bitmasks cleanly (tested via unit test or verification script) and Raw Tile mode paints individual tile IDs.",
+        "`Load Map...` opens the virtual folder explorer modal; Map Metadata supports name, width/height resize, tileset, and floors; saving writes cleanly to disk and rebuilds with `python tools/build_rom.py`.",
         "`python server/test_server.py` and `npm.cmd --prefix studio run build` pass cleanly."
       ],
       "verification_commands": [
@@ -271,7 +271,7 @@
       "model_recommendations": {
         "implementor": "competent",
         "reviewer": "smart",
-        "rationale": "Interactive trigger overlays, structured cutscene timeline editor, and event compiler integration."
+        "rationale": "Interactive HTML5 Canvas FE8 tileset & unit sprite renderer, auto-tile brush engine, and virtual folder map loader."
       },
       "max_attempts": 2,
       "status": "pending",
@@ -280,25 +280,99 @@
       "history": []
     },
     {
-      "id": "HACK-05",
+      "id": "STUDIO-03",
+      "phase": "Phase 2: Web-Based FE8 Hack Studio",
+      "title": "Campaign / Chapters Manager and Item Editor (Base-ROM overlay with real 16x16 FE8 icons)",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3. Keep zero-React Vite + TypeScript + `fe-ui`.\n\n1. **Campaign / Chapters App (`studio/src/views/CampaignView.ts`):**\n   - Ordered list of campaign chapters (reorderable, `+ Add Chapter`, delete with `OKAY`/`CANCEL` confirm modal).\n   - Supports both **Playable Map Chapters** (assign map via `Load Map...` Virtual Folder modal + 1-click `Edit Map ->` jump) and **Cutscene-Only Chapters** (no map required; runs opening script and transitions via `NEXT_CHAPTER` with optional native FE8 Save Screen).\n   - Edit chapter title, objective, short goal, BGM, fog of war, Prep Screen on/off, victory condition, and next-chapter / route-branch progression.\n2. **Item Editor App (`studio/src/views/ItemEditorView.ts`):**\n   - Master-detail view over the full **Base FE8 ROM Item Catalog** (188 vanilla items with real 16x16 extracted FE8 icons `/api/icons/item/{id}.png`) + project overrides (`EDITED`, with `Reset to Vanilla`) + net-new items (`NEW`, auto-allocating free IDs `0xBD..0xFE`, displaying remaining free slot count).\n   - Supports virtual folder organization (`feAssetTree()`) and editing core stats + custom mechanics profile (Counter-Eligible, Rankless, AoE pattern, Elemental Damage Split vs. Affinity, Saphryn Fragment ability) + live FE8 R-Info HelpBox preview.\n3. Wire persistence endpoints in `server/app.py` and add API tests in `server/test_server.py`.",
+      "depends_on": [
+        "STUDIO-02"
+      ],
+      "target_files": [
+        "studio/src/views/CampaignView.ts",
+        "studio/src/views/ItemEditorView.ts",
+        "server/app.py",
+        "server/test_server.py"
+      ],
+      "acceptance_criteria": [
+        "Campaign / Chapters view manages ordered chapters (including Cutscene-Only chapters, Save Screen & Prep Screen toggles, and map assignment via Virtual Folder modal) and saves cleanly to project JSON.",
+        "Item Editor displays real 16x16 FE8 item icons, supports editing vanilla items (`Reset to Vanilla`), and allocates free IDs (`0xBD+`) for net-new items.",
+        "`python server/test_server.py` and `npm.cmd --prefix studio run build` pass cleanly."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Campaign chapter flow manager and Base-ROM overlay Item Editor with real extracted FE8 icons."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "STUDIO-04",
+      "phase": "Phase 2: Web-Based FE8 Hack Studio",
+      "title": "RPGScript Cutscene Editor (CodeMirror 6, linter/autocomplete, live Sacred Stones stage, and FE8 compiler)",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. **FE8 RPGScript Compiler & Linter (`tools/rpgscript_fe8.py` + `tools/fe8-scene-commands.ts`):**\n   - Parse and compile the FE8-targeted subset of `rpgscript` (`#load@`, `#area@`, `#action@`, `#turn@`, `@helper`, `Speaker: \"Text\"`, `Speaker&emote: \"Text\"`, `+loadUnits`, `+moveUnit`, `+camera`, `+waitMs`, `+fadeIn`, `+fadeOut`, `+playBgm`, `+setFlag`, `+setGlobalFlag`, `+showChoice`, `+nextChapter`, `+?once(flag):{...}`, `+?is(flag):{...}`, `+?else:{...}`, `+:helper()`) 1:1 into FE8 event bytecode + text entries in `tools/build_rom.py`.\n   - Provide rich diagnostics (line/column errors & warnings for syntax errors, unknown commands/units/waves/flags/portraits, GBA-incompatible constructs like dynamic arrays/timers, and GBA dialogue line-width overflows).\n   - Generate `fe8-scene-commands.ts` compatible with `rpgscript-vs` so `.rpgscript` files in `projects/<slug>/scripts/` also get full LSP support in Cursor/VS Code.\n2. **CodeMirror 6 Cutscene Editor (`studio/src/views/CutsceneEditorView.ts`):**\n   - Use **CodeMirror 6** (zero-React, permitted editor dependency) with custom RPGScript syntax highlighting, live inline red/yellow lint squiggles via `POST /api/projects/{slug}/scripts/lint`, hover docs, and autocomplete for commands, units, waves, flags, and portraits.\n   - Script picker via `Load Script...` (`feAssetTree()` Virtual Folder Explorer).\n   - Live **Sacred Stones speech-bubble stage preview** (real extracted 80x72 portraits `/api/portraits/{id}.png`, warm stone bubble, inline turquoise caret) synced to the active cursor line + read-only compiled bytecode preview tab.\n3. Add compiler/linter tests in `tools/test_rpgscript.py` and server lint endpoint tests in `server/test_server.py`.",
+      "depends_on": [
+        "STUDIO-03"
+      ],
+      "target_files": [
+        "tools/rpgscript_fe8.py",
+        "tools/test_rpgscript.py",
+        "tools/fe8-scene-commands.ts",
+        "tools/build_rom.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/package.json",
+        "studio/src/views/CutsceneEditorView.ts"
+      ],
+      "acceptance_criteria": [
+        "`python tools/test_rpgscript.py` passes, verifying parsing, diagnostics, and 1:1 FE8 event bytecode + text compilation (including `#load@`, `#area@`, `#action@`, `Speaker&emote`, `+?once`, `+showChoice`, `+nextChapter`).",
+        "CodeMirror 6 Cutscene Editor provides RPGScript highlighting, live lint squiggles, autocomplete, and live Sacred Stones speech-bubble portrait preview synced to the cursor.",
+        "`python tools/build_rom.py`, `python server/test_server.py`, and `npm.cmd --prefix studio run build` all pass cleanly."
+      ],
+      "verification_commands": [
+        "python tools/test_rpgscript.py",
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build",
+        "python tools/build_rom.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "RPGScript parser/linter/FE8-compiler + CodeMirror 6 IDE editor with live Sacred Stones portrait preview."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "STUDIO-05",
       "phase": "Phase 3: In-Browser & Native Playtest Integration",
       "title": "Add 1-click 'Test in Browser' (mGBA-WASM) and 'Test in Native Engine' launcher",
-      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. **Fast incremental build endpoint (`POST /api/build`):**\n   - Accepts optional `chapter` parameter to build `build/MyHack.gba` (with an optional quick-boot patch jumping straight to the selected chapter for rapid iteration) and returns build status, timing, errors/warnings, and a downloadable `/api/rom/MyHack.gba` URL.\n2. **Embedded In-Browser Emulator (`studio/src/components/BrowserPlayer.tsx`):**\n   - Embed a local mGBA-WASM player (bundled via npm or local static assets — no external CDN dependency at runtime) inside a collapsible Studio drawer/modal.\n   - Clicking **'Test in Browser'** saves pending edits, triggers `POST /api/build?chapter=<active>`, and boots `MyHack.gba` immediately in the browser with keyboard/gamepad controls, fast-forward toggle, mute, and instant reload/reset.\n3. **Native Engine Launcher (`POST /api/launch-native`):**\n   - Clicking **'Test in Native Engine'** builds `build/MyHack.gba` and launches `C:/progs/super-sacred-stones/build-windows/fe8.exe --skip-intro --rom <path> --save <isolated test save>` so you can immediately verify widescreen, touch/mouse R-info HelpBox, and unified 8x8 battle banner.\n4. Document how to start the Studio (`python server/app.py` + `npm --prefix studio run dev` or single launcher script `tools/run_studio.py`) in `README.md`.",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3. Keep zero-React Vite + TypeScript + `fe-ui`.\n\n1. **Fast incremental build endpoint (`POST /api/projects/{slug}/build`):**\n   - Accepts optional `chapter` parameter to build `build/MyHack.gba` (with an optional quick-boot patch jumping straight to the selected chapter for rapid iteration) and returns build status, timing, errors/warnings, and a downloadable `/api/projects/{slug}/rom/MyHack.gba` URL.\n2. **Embedded In-Browser Emulator (`studio/src/components/BrowserPlayer.ts`):**\n   - Embed a local mGBA-WASM player (bundled via local static assets — no external CDN dependency at runtime) inside a Sacred Stones modal (`fe-modal-frame`, no backdrop-click dismissal).\n   - Clicking **'Test in Browser'** saves pending edits, triggers `POST /api/projects/{slug}/build?chapter=<active>`, and boots `MyHack.gba` immediately in the browser with keyboard/gamepad controls, fast-forward toggle, mute, and instant reload/reset.\n3. **Native Engine Launcher (`POST /api/projects/{slug}/launch-native`):**\n   - Clicking **'Test in Native Engine'** builds `build/MyHack.gba` and launches `C:/progs/super-sacred-stones/build-windows/fe8.exe --skip-intro --rom <path> --save <isolated test save>` (with `FE8_DEV_SKIP_ROM_CHECK=1`).\n4. Document how to start the Studio (`tools/run_studio.py`) in `README.md`.",
       "depends_on": [
-        "HACK-04"
+        "STUDIO-04"
       ],
       "target_files": [
         "server/app.py",
         "server/test_server.py",
-        "studio/src/components/BrowserPlayer.tsx",
-        "studio/src/App.tsx",
+        "studio/src/components/BrowserPlayer.ts",
+        "studio/src/main.ts",
         "tools/run_studio.py",
         "README.md"
       ],
       "acceptance_criteria": [
-        "`POST /api/build` rebuilds `build/MyHack.gba` in < 5s and serves it cleanly from `/api/rom/MyHack.gba`.",
+        "`POST /api/projects/{slug}/build` rebuilds `build/MyHack.gba` in < 5s and serves it cleanly.",
         "Embedded mGBA-WASM player loads and boots `MyHack.gba` inside the Studio UI with keyboard controls and reload.",
-        "`POST /api/launch-native` validates the native `fe8.exe` launch command (tested via dry-run/mock in `server/test_server.py`).",
+        "`POST /api/projects/{slug}/launch-native` validates the native `fe8.exe` launch command (tested via dry-run/mock in `server/test_server.py`).",
         "`npm.cmd --prefix studio run build` and `python server/test_server.py` pass cleanly."
       ],
       "verification_commands": [
@@ -320,13 +394,14 @@
       "id": "HACK-06",
       "phase": "Phase 3: In-Browser & Native Playtest Integration",
       "title": "Custom Portrait & Sprite Importer, 10-chapter scaffold, and 2-chapter mechanics showcase",
-      "description": "Follow docs/DESIGN-HACK-STUDIO.md.\n\n1. **Portrait & Sprite Importer (`server/assets.py` + `studio/src/components/AssetsPanel.tsx`):**\n   - Import standard PNGs for custom portraits (auto-quantize to 16-color GBA palette, slice to FE8 80x72 mug + 32x32 mini-mug) and standing map sprites (16x16 / 16x32 / 32x32 16-color sheets), preview in Studio, and pack into `build/MyHack.gba` via `tools/build_rom.py`.\n2. **10-Chapter Campaign Scaffold (`project/chapters/ch01.json`..`ch10.json`):**\n   - Scaffold all 10 chapters in `project/campaign.json`.\n   - Author a polished 2-chapter playable showcase (`ch01` + `ch02`) exercising EVERY custom mechanic: enemy-less ambush spawn, teleporter pair, destructible wall + pushable block on pressure plate, multi-floor switch, inventory-gated retaliation, rankless weapon type, custom portrait/sprite, and an authored cutscene.\n3. **End-to-End Verification (`tools/test_rom.py`):**\n   - Verify full build (`MyHack.gba` + `MyHack.bps`), BPS round-trip, all mechanics, and clean boot/playthrough of the 2-chapter showcase.",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md.\n\n1. **Portrait & Sprite Importer (`server/assets.py` + `studio/src/views/AssetsView.ts`):**\n   - Import standard PNGs for custom portraits (auto-quantize to 16-color GBA palette, slice to FE8 80x72 mug + 32x32 mini-mug) and standing map sprites (16x16 / 16x32 / 32x32 16-color sheets), preview in Studio, and pack into `build/MyHack.gba` via `tools/build_rom.py`.\n2. **10-Chapter Campaign Scaffold (`project/chapters/ch01.json`..`ch10.json`):**\n   - Scaffold all 10 chapters in `project/campaign.json`.\n   - Author a polished 2-chapter playable showcase (`ch01` + `ch02`) exercising EVERY custom mechanic: enemy-less ambush spawn, teleporter pair, destructible wall + pushable block on pressure plate, multi-floor switch, inventory-gated retaliation, rankless weapon type, custom portrait/sprite, and an authored RPGScript cutscene.\n3. **End-to-End Verification (`tools/test_rom.py`):**\n   - Verify full build (`MyHack.gba` + `MyHack.bps`), BPS round-trip, all mechanics, and clean boot/playthrough of the 2-chapter showcase.",
       "depends_on": [
-        "HACK-05"
+        "HACK-02",
+        "STUDIO-05"
       ],
       "target_files": [
         "server/assets.py",
-        "studio/src/components/AssetsPanel.tsx",
+        "studio/src/views/AssetsView.ts",
         "project/campaign.json",
         "project/chapters/ch01.json",
         "project/chapters/ch02.json",

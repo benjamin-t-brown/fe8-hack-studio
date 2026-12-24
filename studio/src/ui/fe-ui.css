@@ -1,0 +1,1220 @@
+/* ==========================================================================
+   FE-UI: Fire Emblem GBA-ified NES.css Design System
+   Zero runtime dependencies — pure CSS pixel borders, FE8 palette & HUD typography.
+   ========================================================================== */
+
+:root {
+  /* Fonts (swap --fe-font-ui / --fe-font-hud to extracted FE8 bitmap font anytime) */
+  --fe-font-ui: "Pixelify Sans", "Silkscreen", ui-sans-serif, system-ui, sans-serif;
+  --fe-font-hud: "Silkscreen", "Press Start 2P", ui-monospace, monospace;
+  --fe-font-pixel: "Press Start 2P", "Silkscreen", ui-monospace, monospace;
+
+  /* Core FE8 GBA Navy & Slate Window Palette */
+  --fe-bg-canvas: #0f1426;
+  --fe-navy-950: #101830;
+  --fe-navy-900: #182448;
+  --fe-navy-800: #223260;
+  --fe-navy-700: #2e447c;
+  --fe-navy-600: #3e5a9c;
+  --fe-navy-border: #0a0f20;
+
+  /* FE8 Cream Parchment & Sepia Ink */
+  --fe-parchment-100: #fbf4dc;
+  --fe-parchment-200: #efe1bc;
+  --fe-parchment-300: #d8c290;
+  --fe-parchment-shadow: #9c8252;
+  --fe-ink-dark: #241c14;
+  --fe-ink-muted: #5c4e3c;
+
+  /* Gold & Brass Trim (FE8 UI Frames & Stat Labels) */
+  --fe-gold-bright: #ffe878;
+  --fe-gold-mid: #e0b038;
+  --fe-gold-dark: #946818;
+  --fe-silver-light: #dce6f8;
+  --fe-silver-mid: #98aac8;
+
+  /* Faction & Mechanic Accents */
+  --fe-player: #2e74e8;
+  --fe-player-hi: #60a4ff;
+  --fe-player-lo: #184498;
+
+  --fe-enemy: #d43434;
+  --fe-enemy-hi: #ff6860;
+  --fe-enemy-lo: #88181c;
+
+  --fe-npc: #2ca848;
+  --fe-npc-hi: #64d878;
+  --fe-npc-lo: #18682c;
+
+  --fe-saphryn: #24b8d8;
+  --fe-saphryn-hi: #70e8ff;
+  --fe-saphryn-lo: #126880;
+
+  --fe-warn: #e89820;
+  --fe-text-light: #f6f4ec;
+  --fe-text-dim: #a8b8dc;
+
+  /* Pixel unit */
+  --px: 3px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--fe-bg-canvas);
+  color: var(--fe-text-light);
+  font-family: var(--fe-font-ui);
+  font-size: 16px;
+  line-height: 1.4;
+  image-rendering: pixelated;
+  -webkit-font-smoothing: none;
+}
+
+/* ---------- Pixel-Stepped NES.css-Style Border Utility ---------- */
+.fe-pixel-box {
+  position: relative;
+  border: var(--px) solid var(--fe-navy-border);
+  box-shadow:
+    0 calc(var(--px) * -1) 0 0 var(--fe-navy-border),
+    0 var(--px) 0 0 var(--fe-navy-border),
+    calc(var(--px) * -1) 0 0 0 var(--fe-navy-border),
+    var(--px) 0 0 0 var(--fe-navy-border);
+}
+
+/* ---------- App Bar ---------- */
+.fe-appbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--fe-navy-900);
+  border-bottom: 4px solid var(--fe-gold-mid);
+  box-shadow: 0 4px 0 0 var(--fe-navy-border);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  flex-wrap: wrap;
+}
+
+.fe-appbar__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fe-crest {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  background: var(--fe-gold-mid);
+  color: var(--fe-navy-950);
+  font-family: var(--fe-font-pixel);
+  font-size: 12px;
+  border: 2px solid var(--fe-navy-border);
+  box-shadow: inset 2px 2px 0 var(--fe-gold-bright), inset -2px -2px 0 var(--fe-gold-dark);
+}
+
+.fe-appbar__title {
+  font-family: var(--fe-font-hud);
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: var(--fe-gold-bright);
+  text-shadow: 2px 2px 0 var(--fe-navy-border);
+}
+
+.fe-appbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Windows / Containers (NES.css container -> FE8 menu frame) ---------- */
+.fe-window {
+  position: relative;
+  padding: 18px 16px 16px;
+  background: var(--fe-navy-800);
+  border: 3px solid var(--fe-gold-mid);
+  box-shadow:
+    inset 0 0 0 2px var(--fe-navy-950),
+    0 0 0 3px var(--fe-navy-border),
+    0 6px 0 0 var(--fe-navy-border);
+}
+
+.fe-window--parchment {
+  background: var(--fe-parchment-100);
+  color: var(--fe-ink-dark);
+  border-color: var(--fe-gold-dark);
+  box-shadow:
+    inset 0 0 0 2px var(--fe-parchment-300),
+    0 0 0 3px var(--fe-navy-border),
+    0 6px 0 0 var(--fe-navy-border);
+}
+
+.fe-window--inset {
+  background: var(--fe-navy-950);
+  border-color: var(--fe-navy-600);
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-navy-border),
+    0 0 0 3px var(--fe-navy-border);
+}
+
+.fe-window__title {
+  position: absolute;
+  top: -13px;
+  left: 12px;
+  padding: 2px 10px;
+  background: var(--fe-navy-900);
+  border: 2px solid var(--fe-gold-mid);
+  box-shadow: 0 0 0 2px var(--fe-navy-border);
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fe-gold-bright);
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+}
+
+.fe-window--parchment .fe-window__title {
+  background: var(--fe-gold-dark);
+  color: var(--fe-parchment-100);
+  border-color: var(--fe-navy-border);
+}
+
+/* ---------- Buttons (NES.css nes-btn -> FE8 flat fill + hard pixel bevel) ---------- */
+.fe-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  font-family: var(--fe-font-hud);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: var(--fe-ink-dark);
+  background: var(--fe-parchment-100);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow:
+    inset -4px -4px 0 0 var(--fe-parchment-300),
+    0 3px 0 0 var(--fe-navy-border);
+  cursor: pointer;
+  user-select: none;
+}
+
+.fe-btn:hover:not(:disabled) {
+  background: #fffaf0;
+}
+
+.fe-btn:active:not(:disabled),
+.fe-btn.is-active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-parchment-300),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--primary {
+  color: #ffffff;
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+  background: var(--fe-player);
+  box-shadow:
+    inset -4px -4px 0 0 var(--fe-player-lo),
+    0 3px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--primary:hover:not(:disabled) {
+  background: var(--fe-player-hi);
+}
+
+.fe-btn--primary:active:not(:disabled),
+.fe-btn--primary.is-active {
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-player-lo),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--danger {
+  color: #ffffff;
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+  background: var(--fe-enemy);
+  box-shadow:
+    inset -4px -4px 0 0 var(--fe-enemy-lo),
+    0 3px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--danger:hover:not(:disabled) {
+  background: var(--fe-enemy-hi);
+}
+
+.fe-btn--danger:active:not(:disabled),
+.fe-btn--danger.is-active {
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-enemy-lo),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--success {
+  color: #ffffff;
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+  background: var(--fe-npc);
+  box-shadow:
+    inset -4px -4px 0 0 var(--fe-npc-lo),
+    0 3px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--success:hover:not(:disabled) {
+  background: var(--fe-npc-hi);
+}
+
+.fe-btn--success:active:not(:disabled),
+.fe-btn--success.is-active {
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-npc-lo),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--saphryn {
+  color: var(--fe-navy-950);
+  background: var(--fe-saphryn);
+  box-shadow:
+    inset -4px -4px 0 0 var(--fe-saphryn-lo),
+    0 3px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--saphryn:hover:not(:disabled) {
+  background: var(--fe-saphryn-hi);
+}
+
+.fe-btn--saphryn:active:not(:disabled),
+.fe-btn--saphryn.is-active {
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-saphryn-lo),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--gold {
+  color: var(--fe-ink-dark);
+  background: var(--fe-gold-mid);
+  box-shadow:
+    inset -4px -4px 0 0 var(--fe-gold-dark),
+    0 3px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--gold:hover:not(:disabled) {
+  background: var(--fe-gold-bright);
+}
+
+.fe-btn--gold:active:not(:disabled),
+.fe-btn--gold.is-active {
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-gold-dark),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn--icon {
+  min-width: 34px;
+  height: 34px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.fe-btn--icon.is-active {
+  outline: 2px solid var(--fe-gold-bright);
+  outline-offset: 1px;
+  background: var(--fe-gold-mid);
+  color: var(--fe-navy-950);
+  box-shadow:
+    inset 4px 4px 0 0 var(--fe-gold-dark),
+    0 1px 0 0 var(--fe-navy-border);
+}
+
+.fe-btn:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.5);
+  cursor: not-allowed;
+}
+
+/* ---------- Tabs (Editor Modes & Multi-Floor Switcher) ---------- */
+.fe-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 3px solid var(--fe-gold-mid);
+  padding-bottom: 0;
+}
+
+.fe-tab {
+  position: relative;
+  padding: 7px 14px;
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--fe-text-dim);
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  border-bottom: none;
+  cursor: pointer;
+  margin-bottom: -3px;
+}
+
+.fe-tab:hover {
+  color: var(--fe-text-light);
+  background: var(--fe-navy-800);
+}
+
+.fe-tab.is-active {
+  color: var(--fe-gold-bright);
+  background: var(--fe-navy-800);
+  border-color: var(--fe-gold-mid);
+  border-bottom: 3px solid var(--fe-navy-800);
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+}
+
+.fe-tab.is-active::before {
+  content: "▶ ";
+  color: var(--fe-gold-bright);
+}
+
+/* ---------- Form Inputs, Selects, Checkboxes, Radios, Sliders ---------- */
+.fe-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fe-label {
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+  color: var(--fe-gold-bright);
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.fe-input,
+.fe-select,
+.fe-textarea {
+  width: 100%;
+  padding: 7px 10px;
+  font-family: var(--fe-font-ui);
+  font-size: 15px;
+  color: var(--fe-ink-dark);
+  background: var(--fe-parchment-100);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow:
+    inset 2px 2px 0 0 var(--fe-parchment-300),
+    0 0 0 2px var(--fe-gold-dark);
+  outline: none;
+}
+
+.fe-input:focus,
+.fe-select:focus,
+.fe-textarea:focus {
+  box-shadow:
+    inset 2px 2px 0 0 var(--fe-parchment-300),
+    0 0 0 2px var(--fe-gold-bright);
+}
+
+.fe-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 15px;
+}
+
+.fe-check-row input[type="checkbox"],
+.fe-check-row input[type="radio"] {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-gold-mid);
+  box-shadow: 0 0 0 2px var(--fe-navy-border);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.fe-check-row input[type="radio"] {
+  transform: rotate(45deg) scale(0.85);
+}
+
+.fe-check-row input[type="checkbox"]:checked::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--fe-gold-bright);
+  box-shadow: 1px 1px 0 var(--fe-gold-dark);
+}
+
+.fe-check-row input[type="radio"]:checked::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--fe-saphryn-hi);
+}
+
+.fe-range {
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-gold-dark);
+  outline: none;
+}
+
+.fe-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 20px;
+  background: var(--fe-gold-mid);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow: inset -2px -2px 0 0 var(--fe-gold-dark);
+  cursor: pointer;
+}
+
+/* ---------- Badges & Affinity Pills ---------- */
+.fe-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 2px solid var(--fe-navy-border);
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+}
+
+.fe-badge--player { background: var(--fe-player); }
+.fe-badge--enemy  { background: var(--fe-enemy); }
+.fe-badge--npc    { background: var(--fe-npc); }
+.fe-badge--saphryn { background: var(--fe-saphryn); color: var(--fe-navy-950); text-shadow: none; }
+.fe-badge--gold   { background: var(--fe-gold-mid); color: var(--fe-ink-dark); text-shadow: none; }
+.fe-badge--area   { background: #7448b8; }
+.fe-badge--loca   { background: #c46c20; }
+.fe-badge--flag   { background: var(--fe-navy-700); color: var(--fe-gold-bright); }
+
+/* ---------- FE8 Segmented Progress / Stat Bars ---------- */
+.fe-stat-row {
+  display: grid;
+  grid-template-columns: 44px 1fr 34px;
+  align-items: center;
+  gap: 8px;
+}
+
+.fe-stat-label {
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+  color: var(--fe-gold-bright);
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+}
+
+.fe-stat-val {
+  font-family: var(--fe-font-hud);
+  font-size: 12px;
+  text-align: right;
+  color: #ffffff;
+}
+
+.fe-progress {
+  height: 12px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  position: relative;
+}
+
+.fe-progress__fill {
+  height: 100%;
+  background: var(--fe-npc);
+  box-shadow: inset 0 -3px 0 var(--fe-npc-lo);
+  transition: width 160ms steps(8);
+}
+
+.fe-progress__fill--gold {
+  background: var(--fe-gold-mid);
+  box-shadow: inset 0 -3px 0 var(--fe-gold-dark);
+}
+
+.fe-progress__fill--saphryn {
+  background: var(--fe-saphryn);
+  box-shadow: inset 0 -3px 0 var(--fe-saphryn-lo);
+}
+
+.fe-progress__fill--danger {
+  background: var(--fe-enemy);
+  box-shadow: inset 0 -3px 0 var(--fe-enemy-lo);
+}
+
+/* ---------- FE8 Sacred Stones Speech Bubble Dialogue (ref: 054.webp) ---------- */
+.fe-dialogue-stage {
+  position: relative;
+  padding: 16px 14px 0;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.fe-dialogue-bubble {
+  position: relative;
+  padding: 12px 16px 14px;
+  background: #e8e4d8;
+  color: #201c18;
+  border: 3px solid #282018;
+  /* Stepped pixel-rounded corners (NES.css style) + warm tan bottom/right inner shade */
+  box-shadow:
+    inset -3px -3px 0 0 #c8c0b0,
+    inset 3px 3px 0 0 #f8f6f0,
+    0 3px 0 0 #101424;
+  border-radius: 6px;
+  margin-bottom: 14px;
+}
+
+/* Curved FE8 pixel speech-bubble tail pointing down-left toward speaker */
+.fe-dialogue-bubble::before {
+  content: "";
+  position: absolute;
+  left: 64px;
+  bottom: -14px;
+  width: 14px;
+  height: 14px;
+  background: #282018;
+  clip-path: polygon(0 0, 100% 0, 75% 65%, 20% 100%, 40% 45%);
+}
+
+.fe-dialogue-bubble::after {
+  content: "";
+  position: absolute;
+  left: 66px;
+  bottom: -9px;
+  width: 10px;
+  height: 11px;
+  background: #e8e4d8;
+  clip-path: polygon(0 0, 100% 0, 70% 65%, 15% 100%, 35% 40%);
+}
+
+.fe-dialogue__text {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+}
+
+/* Iconic inline turquoise/blue FE8 crystal advance arrow right after the text */
+.fe-dialogue__caret {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: middle;
+  width: 12px;
+  height: 12px;
+  background: #48d8c8;
+  border: 2px solid #282048;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  box-shadow: inset 0 3px 0 #88f8e8;
+  animation: fe-bob 0.8s steps(2) infinite;
+}
+
+.fe-dialogue-cast {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 0 12px;
+}
+
+.fe-dialogue__portrait {
+  width: 80px;
+  height: 72px;
+  background: var(--fe-navy-900);
+  border: 2px solid var(--fe-gold-dark);
+  border-bottom: none;
+  box-shadow: 0 0 0 2px var(--fe-navy-border);
+  display: grid;
+  place-items: center;
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  color: var(--fe-gold-bright);
+  text-align: center;
+}
+
+@keyframes fe-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(3px); }
+}
+
+/* ---------- FE8 R-Info HelpBox Tooltip ---------- */
+.fe-helpbox {
+  padding: 10px 12px;
+  background: var(--fe-parchment-100);
+  color: var(--fe-ink-dark);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow:
+    inset 0 0 0 2px var(--fe-gold-mid),
+    4px 4px 0 0 rgba(0, 0, 0, 0.5);
+  max-width: 320px;
+}
+
+.fe-helpbox__header {
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+  color: var(--fe-player-lo);
+  border-bottom: 2px solid var(--fe-parchment-300);
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+/* ---------- Unit Roster Card ---------- */
+.fe-unit-card {
+  display: grid;
+  grid-template-columns: 40px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  border-left: 6px solid var(--fe-player);
+  cursor: pointer;
+}
+
+.fe-unit-card--enemy { border-left-color: var(--fe-enemy); }
+.fe-unit-card--npc   { border-left-color: var(--fe-npc); }
+
+.fe-unit-card:hover,
+.fe-unit-card.is-selected {
+  border-color: var(--fe-gold-bright);
+  background: var(--fe-navy-800);
+}
+
+.fe-unit-card__sprite {
+  width: 36px;
+  height: 36px;
+  background: var(--fe-navy-900);
+  border: 2px solid var(--fe-navy-border);
+  display: grid;
+  place-items: center;
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  color: var(--fe-gold-bright);
+}
+
+/* ---------- Tile Palette Preview with FE8 Blinking Map Cursor ---------- */
+.fe-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 36px);
+  gap: 4px;
+  padding: 8px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  width: fit-content;
+}
+
+.fe-tile {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--fe-navy-border);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  color: #ffffff;
+  text-shadow: 1px 1px 0 #000000;
+}
+
+.fe-tile.is-selected {
+  outline: 3px solid var(--fe-gold-bright);
+  outline-offset: -1px;
+  z-index: 2;
+  animation: fe-cursor-pulse 0.7s steps(2) infinite;
+}
+
+@keyframes fe-cursor-pulse {
+  0%, 100% { outline-color: var(--fe-gold-bright); }
+  50% { outline-color: #ffffff; }
+}
+
+/* ---------- Cutscene / Script Timeline Step ---------- */
+.fe-script-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+}
+
+.fe-script-step--warn {
+  border-color: var(--fe-warn);
+  background: rgba(232, 152, 32, 0.12);
+}
+
+.fe-script-step__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- Toast & Modal ---------- */
+.fe-toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 90;
+}
+
+.fe-toast {
+  padding: 10px 14px;
+  background: var(--fe-navy-900);
+  border: 2px solid var(--fe-gold-bright);
+  box-shadow: 0 0 0 2px var(--fe-navy-border), 4px 4px 0 0 var(--fe-navy-border);
+  font-family: var(--fe-font-hud);
+  font-size: 12px;
+  color: var(--fe-text-light);
+}
+
+.fe-toast--success { border-color: var(--fe-npc-hi); }
+.fe-toast--danger  { border-color: var(--fe-enemy-hi); }
+
+.fe-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 12, 24, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 80;
+}
+
+.fe-modal {
+  width: min(540px, 100%);
+}
+
+/* ---------- FE8 Sacred Stones Ornate Slate-Blue Modal Window (ref: 051.webp) ---------- */
+.fe-modal-frame {
+  position: relative;
+  background-color: #587094;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #1c2438;
+  padding: 20px 20px 18px;
+  /* Authentic FE8 top/bottom ivory + bronze + dark-brown horizontal bars */
+  border-top: 3px solid #281810;
+  border-bottom: 3px solid #281810;
+  border-left: 3px solid #281810;
+  border-right: 3px solid #281810;
+  box-shadow:
+    inset 0 3px 0 0 #f0e8d0,
+    inset 0 6px 0 0 #8c7a60,
+    inset 0 9px 0 0 #302218,
+    inset 0 -3px 0 0 #f0e8d0,
+    inset 0 -6px 0 0 #8c7a60,
+    inset 0 -9px 0 0 #302218,
+    inset 3px 0 0 0 #7a92b4,
+    inset -3px 0 0 0 #3c5070,
+    0 6px 0 0 #101424;
+}
+
+/* Jewel clasp accents on top-left and bottom-right bars (like 051.webp) */
+.fe-modal-frame::before,
+.fe-modal-frame::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 10px;
+  background: #e8f8ff;
+  border: 2px solid #281810;
+  box-shadow: inset -2px -2px 0 #78a8c8;
+}
+
+.fe-modal-frame::before {
+  top: -4px;
+  left: 14px;
+}
+
+.fe-modal-frame::after {
+  bottom: -4px;
+  right: 14px;
+}
+
+.fe-modal-frame__title {
+  font-family: var(--fe-font-hud);
+  font-size: 13px;
+  color: var(--fe-gold-bright);
+  text-shadow: 2px 2px 0 #1c2438;
+  margin-bottom: 12px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid #3c5070;
+}
+
+/* Classic FE8 selected menu row with light-blue checkerboard pixel strip */
+.fe-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fe-menu-item {
+  position: relative;
+  padding: 5px 10px 5px 24px;
+  font-family: var(--fe-font-ui);
+  font-size: 17px;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #1c2438;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  text-align: left;
+}
+
+.fe-menu-item.is-selected {
+  background-color: #728eb6;
+  box-shadow: inset 0 -4px 0 0 #88a8d0;
+}
+
+.fe-menu-item.is-selected::before {
+  content: "☞";
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  color: #fff8dc;
+  text-shadow: 1px 1px 0 #281810;
+}
+
+/* ---------- Showcase Layout Helpers ---------- */
+.showcase-shell {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 16px 64px;
+  display: grid;
+  gap: 28px;
+}
+
+.showcase-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.showcase-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.showcase-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+}
+
+.swatch__chip {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--fe-navy-border);
+}
+
+/* ---------- Studio Layout Mockup Helpers ---------- */
+.mockup-nav-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 10px 16px 0;
+  background: var(--fe-navy-950);
+  border-bottom: 3px solid var(--fe-gold-mid);
+}
+
+.mockup-shell {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+  display: grid;
+  gap: 20px;
+}
+
+.mockup-3pane {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr) 295px;
+  gap: 18px;
+  align-items: start;
+}
+
+.mockup-2pane {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .mockup-3pane,
+  .mockup-2pane {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mockup-mapgrid {
+  display: grid;
+  grid-template-columns: repeat(15, 30px);
+  gap: 1px;
+  background: var(--fe-navy-border);
+  width: fit-content;
+  margin: 0 auto;
+}
+
+.mockup-cell {
+  width: 30px;
+  height: 30px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+
+.mockup-cell.is-selected {
+  outline: 3px solid var(--fe-gold-bright);
+  outline-offset: -2px;
+  z-index: 3;
+}
+
+.mockup-unit-dot {
+  font-family: var(--fe-font-hud);
+  font-size: 8px;
+  padding: 2px 3px;
+  border: 2px solid var(--fe-navy-border);
+  color: #ffffff;
+}
+
+.mockup-unit-dot--player { background: var(--fe-player); }
+.mockup-unit-dot--enemy  { background: var(--fe-enemy); }
+
+.mockup-loca-dot {
+  font-family: var(--fe-font-hud);
+  font-size: 8px;
+  padding: 1px 3px;
+  background: var(--fe-gold-bright);
+  color: var(--fe-ink-dark);
+  border: 1px solid var(--fe-navy-border);
+}
+
+.mockup-statusbar {
+  padding: 6px 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+  color: var(--fe-gold-bright);
+}
+
+.fe-script-step.is-selected-row {
+  border-color: var(--fe-gold-bright);
+  background: var(--fe-navy-800);
+}
+
+.mockup-code {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  color: var(--fe-saphryn-hi);
+  overflow-x: auto;
+}
+
+/* ---------- VS Code-Style Virtual Folder Tree (FE-UI) ---------- */
+.fe-tree-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fe-tree-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fe-tree {
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow: inset 3px 3px 0 0 #080c18;
+  padding: 6px 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fe-tree-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+  user-select: none;
+  color: var(--fe-text-light);
+  text-shadow: 1px 1px 0 var(--fe-navy-border);
+  border: 2px solid transparent;
+}
+
+.fe-tree-row:hover {
+  background: var(--fe-navy-800);
+}
+
+.fe-tree-row.is-selected {
+  background: #728eb6;
+  border-color: var(--fe-gold-bright);
+  color: #ffffff;
+}
+
+.fe-tree-row.is-drop-target {
+  background: var(--fe-navy-700);
+  border: 2px dashed var(--fe-gold-bright);
+}
+
+.fe-tree-row__main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fe-tree-row__caret {
+  width: 14px;
+  text-align: center;
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  color: var(--fe-gold-bright);
+}
+
+.fe-tree-row__icon {
+  font-family: var(--fe-font-hud);
+  font-size: 10px;
+  padding: 1px 4px;
+  border: 1px solid var(--fe-navy-border);
+  background: var(--fe-navy-800);
+  color: var(--fe-gold-bright);
+}
+
+.fe-tree-row__icon--file {
+  background: var(--fe-player-lo);
+  color: #ffffff;
+}
+
+.fe-tree-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+}
+
+.fe-tree-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fe-tree-mini-btn {
+  padding: 1px 5px;
+  font-family: var(--fe-font-hud);
+  font-size: 9px;
+  background: var(--fe-navy-900);
+  color: var(--fe-text-dim);
+  border: 1px solid var(--fe-navy-600);
+  cursor: pointer;
+}
+
+.fe-tree-mini-btn:hover {
+  color: var(--fe-gold-bright);
+  border-color: var(--fe-gold-bright);
+}
+
+.fe-tree-rename {
+  padding: 2px 6px;
+  font-family: var(--fe-font-ui);
+  font-size: 14px;
+  color: var(--fe-ink-dark);
+  background: var(--fe-parchment-100);
+  border: 2px solid var(--fe-gold-bright);
+  outline: none;
+  width: 180px;
+}
+
+.fe-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fe-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.fe-tree-row .fe-icon--folder,
+.fe-tree-row .fe-icon--folderOpen {
+  color: var(--fe-gold-bright);
+}
+
+.fe-tree-row .fe-icon--map {
+  color: var(--fe-parchment-100);
+}
+
+.fe-btn--icon {
+  padding: 6px;
+}
+
+.fe-btn--icon .fe-icon {
+  display: inline-flex;
+}
