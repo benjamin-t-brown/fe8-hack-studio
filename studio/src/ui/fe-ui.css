@@ -1175,6 +1175,78 @@ body {
   display: inline-flex;
 }
 
+/* ---------- Visual Tileset & Palette Picker ---------- */
+.fe-tileset-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+  max-height: 270px;
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-border);
+  box-shadow: inset 3px 3px 0 0 #080c18;
+}
+
+.fe-tileset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  background: var(--fe-navy-900);
+  border: 2px solid var(--fe-navy-600);
+  color: var(--fe-text-light);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fe-tileset-card:hover {
+  background: var(--fe-navy-800);
+  border-color: var(--fe-gold-mid);
+}
+
+.fe-tileset-card.is-selected {
+  background: #728eb6;
+  border-color: var(--fe-gold-bright);
+  box-shadow: inset 0 0 0 2px var(--fe-gold-bright);
+}
+
+.fe-tileset-thumb {
+  width: 100%;
+  height: 80px;
+  display: block;
+  background: #080c18;
+  border: 2px solid var(--fe-navy-border);
+  image-rendering: pixelated;
+  object-fit: cover;
+}
+
+.fe-tileset-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--fe-font-hud);
+  font-size: 11px;
+}
+
+.fe-tileset-card__sub {
+  font-size: 11px;
+  color: var(--fe-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fe-tileset-current {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+}
+
 /* ---------- Map Editor ---------- */
 .fe-mapeditor-bar,
 .fe-mapeditor-empty {

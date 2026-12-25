@@ -29,6 +29,7 @@ import {
   resizeGrid,
 } from "../autotile";
 import { Cell, drawMetatile, loadImage, MapCanvas, Rect } from "../components/MapCanvas";
+import { feTilesetPicker, feTilesetPreview } from "../components/TilesetPicker";
 import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
 import { IconName } from "../ui/icons";
 
@@ -693,7 +694,8 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       el("strong", {}, map ? map.edit.name : "No map loaded"),
       map?.chapter ? feBadge(map.chapter.id.toUpperCase(), "flag") : "",
       isDirty(map) ? feBadge("UNSAVED", "enemy") : "",
-      feButton("Load Map...", { variant: "primary", icon: "folderOpen", onClick: openLoadModal }),
+      feButton("Load Map...", { variant: "default", icon: "folderOpen", onClick: openLoadModal }),
+      feButton("New Map", { variant: "primary", icon: "map", onClick: openNewMapModal }),
       map ? feButton("Save", { variant: "gold", onClick: () => void save() }) : "",
       mismatch
         ? el("span", { class: "fe-warning" }, `ROM slot ${slot} cannot use this tileset: the build will fail.`)
@@ -1122,34 +1124,92 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     renderAll();
   };
 
-  const changeTileset = (id: number) => {
-    const next = data.tilesets.find((t) => t.id === id)!;
+  const openChangeTilesetModal = () => {
+    let chosen: TilesetInfo = tileset();
     const slot = session().chapter?.rom_chapter;
-    const locked = slot !== undefined && !next.chapters.includes(slot);
-    showConfirmModal(
-      "Change Tileset",
-      [
-        el("p", {}, `Tile numbers stay the same, so the map will look different in tileset ${id}.`),
-        locked
-          ? el("p", {}, `${session().chapter!.id} uses ROM chapter slot ${slot}, which keeps its own tileset: the build will fail.`)
-          : null,
-      ],
-      {
-        onOkay: () => {
-          const ids = { obj1: next.obj1, obj2: next.obj2, palette: next.palette, config: next.config };
-          void loadBrushes(data, ids)
-            .then(() => mutate(() => (edit().tileset = ids)))
-            .catch(fail);
-        },
-        onCancel: () => renderInspector(),
+    const warn = el("p", { style: "margin: 0 0 8px; font-size: 13px;" }, "Tile numbers stay the same, so the map may look different until repainted (Undo restores it).");
+    const slotWarn = el("p", { style: "margin: 0 0 8px; font-size: 13px; color: var(--fe-gold-bright);" });
+    const updateWarn = () => {
+      const locked = slot !== undefined && !chosen.chapters.includes(slot);
+      slotWarn.textContent = locked
+        ? `Note: ${session().chapter!.id} uses ROM chapter slot ${slot}, which keeps its own tileset.`
+        : "";
+    };
+    updateWarn();
+    const picker = feTilesetPicker({
+      tilesets: data.tilesets,
+      selectedId: chosen.id,
+      onSelect: (t) => {
+        chosen = t;
+        updateWarn();
       },
-    );
+    });
+    showConfirmModal("Change Tileset / Palette", [warn, slotWarn, picker], {
+      onOkay: () => {
+        if (chosen.id === tileset().id) return;
+        const ids = { obj1: chosen.obj1, obj2: chosen.obj2, palette: chosen.palette, config: chosen.config };
+        void loadBrushes(data, ids)
+          .then(() => mutate(() => (edit().tileset = ids)))
+          .catch(fail);
+      },
+    });
+  };
+
+  const openNewMapModal = () => {
+    const go = () => {
+      const nameInput = input("New Map");
+      const widthInput = input(15, undefined, "number");
+      const heightInput = input(12, undefined, "number");
+      let chosen: TilesetInfo = data.tilesets[0];
+      const picker = feTilesetPicker({
+        tilesets: data.tilesets,
+        selectedId: chosen.id,
+        onSelect: (t) => {
+          chosen = t;
+        },
+      });
+      showConfirmModal(
+        "New Map",
+        [
+          field("Map name", nameInput),
+          row(field("Width (15–64)", widthInput), field("Height (10–64)", heightInput)),
+          el("div", { class: "fe-label", style: "margin-top: 8px;" }, "Tileset / Palette"),
+          picker,
+        ],
+        {
+          onOkay: () => {
+            const w = Math.round(Number(widthInput.value));
+            const h = Math.round(Number(heightInput.value));
+            const name = nameInput.value.trim() || "New Map";
+            if (!(w >= 15 && w <= 64 && h >= 10 && h <= 64)) {
+              showToast("Maps must be 15×10 to 64×64", "danger");
+              return;
+            }
+            void (async () => {
+              const id = `map_${Date.now().toString(36)}`;
+              const ids = { obj1: chosen.obj1, obj2: chosen.obj2, palette: chosen.palette, config: chosen.config };
+              const fill = (await loadBrushes(data, ids)).find((b) => b.id === "plains")?.tiles[15] ?? 0;
+              const grid = { width: w, height: h, tiles: Array<number>(w * h).fill(fill) };
+              await api.putDocument(data.slug, "maps", id, { id, name, tileset: ids, ...encodeGrid(grid) });
+              data.catalog.maps.push({ id });
+              data.folders.push({ id, name, kind: "asset", parentId: null });
+              await api.putFolders(data.slug, { maps: data.folders });
+              await show(id);
+              showToast(`Created map "${name}" (${w}×${h})`, "success");
+            })().catch(fail);
+          },
+        },
+      );
+    };
+    if (!isDirty(data.map)) return go();
+    showConfirmModal("Discard Unsaved Changes?", [el("p", {}, `${data.map!.edit.name} has unsaved edits.`)], { onOkay: go });
   };
 
   const metaPanel = (): Child[] => {
     const { grid } = floor();
     const width = input(grid.width, undefined, "number");
     const height = input(grid.height, undefined, "number");
+    const curTileset = tileset();
     const apply = () => {
       const w = Math.round(Number(width.value));
       const h = Math.round(Number(height.value));
@@ -1166,12 +1226,14 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       field("Map name", input(edit().name, (v) => mutate(() => (edit().name = v.trim() || session().id)))),
       row(field("Width", width), field("Height", height)),
       feButton("Resize Floor", { onClick: apply }),
-      field(
-        "Tileset / palette",
-        select(
-          data.tilesets.map((t) => [String(t.id), `Tileset ${t.id} (palette ${t.palette}, ch. ${t.chapters.slice(0, 3).join(", ")})`]),
-          String(tileset().id),
-          (v) => changeTileset(Number(v)),
+      el("div", { class: "fe-label" }, "Tileset / Palette"),
+      el(
+        "div",
+        { class: "fe-tileset-current" },
+        feTilesetPreview(curTileset.id, 160, 80),
+        row(
+          el("strong", { style: "font-size: 13px;" }, `Tileset ${curTileset.id} (Pal ${curTileset.palette})`),
+          feButton("Change Tileset", { variant: "primary", onClick: openChangeTilesetModal }),
         ),
       ),
       el("div", { class: "fe-label" }, "Floors"),
@@ -1245,17 +1307,6 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     layout();
   };
 
-  const createMap = async (parentId: string | null): Promise<AssetTreeNode> => {
-    const id = `map_${Date.now().toString(36)}`;
-    const base = data.tilesets[0];
-    const ids = { obj1: base.obj1, obj2: base.obj2, palette: base.palette, config: base.config };
-    const fill = (await loadBrushes(data, ids)).find((b) => b.id === "plains")?.tiles[15] ?? 0;
-    const grid = { width: 15, height: 10, tiles: Array<number>(150).fill(fill) };
-    await api.putDocument(data.slug, "maps", id, { id, name: "New Map", tileset: ids, ...encodeGrid(grid) });
-    data.catalog.maps.push({ id });
-    return { id, name: "New Map", kind: "asset", parentId, badge: "NEW", meta: "15×10" };
-  };
-
   let folderSaves: Promise<unknown> = Promise.resolve();
 
   function openLoadModal(): void {
@@ -1304,12 +1355,6 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       nodes,
       selectedId: picked?.id ?? null,
       assetLabel: "maps",
-      createLabel: "+ New Map",
-      onCreateAsset: (parentId) =>
-        createMap(parentId).catch((error) => {
-          fail(error);
-          throw error;
-        }),
       onSelect: (node) => (picked = node),
       onDoubleClickAsset: (node) => {
         close();
@@ -1337,7 +1382,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   const layout = () => {
     if (!data.map) {
       root.replaceChildren(
-        el("div", { class: "fe-mapeditor-empty" }, feWindow("Map Editor", [mapBar, note("This project has no maps yet. Use Load Map... then + New Map.")])),
+        el("div", { class: "fe-mapeditor-empty" }, feWindow("Map Editor", [mapBar, note("This project has no maps yet. Click New Map or Load Map...")])),
       );
       renderMapBar();
       return;
