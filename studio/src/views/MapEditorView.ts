@@ -1145,6 +1145,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       },
     });
     showConfirmModal("Change Tileset / Palette", [warn, slotWarn, picker], {
+      size: "large",
       onOkay: () => {
         if (chosen.id === tileset().id) return;
         const ids = { obj1: chosen.obj1, obj2: chosen.obj2, palette: chosen.palette, config: chosen.config };
@@ -1177,6 +1178,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           picker,
         ],
         {
+          size: "large",
           onOkay: () => {
             const w = Math.round(Number(widthInput.value));
             const h = Math.round(Number(heightInput.value));

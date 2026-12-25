@@ -814,6 +814,34 @@ body {
   width: min(540px, 100%);
 }
 
+.fe-modal--large {
+  width: 90vw;
+  height: 90vh;
+  display: flex;
+}
+
+.fe-modal--large .fe-modal-frame {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.fe-modal--large .fe-modal-frame__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.fe-modal--large .fe-tileset-picker {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
+
 /* ---------- FE8 Sacred Stones Ornate Slate-Blue Modal Window (ref: 051.webp) ---------- */
 .fe-modal-frame {
   position: relative;

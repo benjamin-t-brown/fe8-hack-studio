@@ -154,7 +154,7 @@ export function showModal(title: string, body: Child[], onClose?: () => void): v
 export function showConfirmModal(
   title: string,
   body: Child[],
-  opts: { onOkay?: () => void; onCancel?: () => void } = {},
+  opts: { onOkay?: () => void; onCancel?: () => void; size?: "default" | "large" } = {},
 ): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") cancel();
@@ -168,17 +168,18 @@ export function showConfirmModal(
     opts.onCancel?.();
   };
   window.addEventListener("keydown", onKeyDown);
+  const modalCls = opts.size === "large" ? "fe-modal fe-modal--large" : "fe-modal";
   const backdrop = el(
     "div",
     { class: "fe-modal-backdrop" },
     el(
       "div",
-      { class: "fe-modal" },
+      { class: modalCls },
       el(
         "section",
         { class: "fe-modal-frame" },
         el("div", { class: "fe-modal-frame__title" }, title),
-        ...body,
+        el("div", { class: "fe-modal-frame__body" }, ...body),
         el(
           "div",
           { class: "showcase-row", style: "justify-content: flex-end; margin-top: 16px;" },
