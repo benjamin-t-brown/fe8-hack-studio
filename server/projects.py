@@ -12,7 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "server"))
 import build_rom  # noqa: E402
+import rom_assets  # noqa: E402
 
 STARTER_DIR = ROOT / "project"
 
@@ -164,11 +166,37 @@ class ProjectStore:
                 write_json(directory / "units.json", {"format": 1, "units": {}})
                 write_json(directory / "items.json", {"format": 1, "items": {}})
                 write_json(directory / "text.json", {"format": 1, "strings": {}, "dialogue": {}})
+                folders = self._vanilla_folders()
+                write_json(directory / "folders.json", folders)
+                if any(n["kind"] == "asset" for n in folders["maps"]):
+                    first_map = next(n["id"] for n in folders["maps"] if n["kind"] == "asset")
+                    write_json(directory / "state.json", {**DEFAULT_STATE, "map": first_map})
             write_json(directory / "campaign.json", campaign)
             stamp = now()
             write_json(directory / "project.json", {
                 "format": 1, "name": name, "template": template, "created": stamp, "updated": stamp})
             return self.summary(slug)
+
+    @staticmethod
+    def _vanilla_folders():
+        """Build default virtual folder tree containing all vanilla FE8 maps."""
+        folders = {kind: [] for kind in FOLDER_KINDS}
+        try:
+            vmaps = rom_assets.vanilla_maps()
+        except rom_assets.AssetError:
+            return folders
+        if vmaps:
+            folders["maps"].append({"id": "dir_vanilla_fe8", "name": "Vanilla Sacred Stones", "kind": "folder", "parentId": None})
+            for m in vmaps:
+                folders["maps"].append({
+                    "id": m["id"],
+                    "name": m["name"],
+                    "kind": "asset",
+                    "parentId": "dir_vanilla_fe8",
+                    "badge": "FE8",
+                    "meta": f"{m['width']}x{m['height']}",
+                })
+        return folders
 
     def _copy_starter(self, directory):
         """Copy project/, splitting each chapter's inline map into maps/<id>.json."""
@@ -223,8 +251,12 @@ class ProjectStore:
 
     def get_folders(self, slug):
         with self.lock:
-            stored = read_json(self.path(slug) / "folders.json", {})
-            return {kind: stored.get(kind, []) for kind in FOLDER_KINDS}
+            directory = self.path(slug)
+            stored = read_json(directory / "folders.json", {})
+            result = {kind: stored.get(kind, []) for kind in FOLDER_KINDS}
+            if not result["maps"] and read_json(directory / "project.json", {}).get("template") == "vanilla":
+                result["maps"] = self._vanilla_folders()["maps"]
+            return result
 
     def put_folders(self, slug, folders):
         """Replace the trees of the asset kinds present in the request."""
@@ -242,7 +274,15 @@ class ProjectStore:
 
     def get_document(self, slug, group, key):
         with self.lock:
-            return read_json(self.path(slug) / group / f"{check_id(key)}.json")
+            path = self.path(slug) / group / f"{check_id(key)}.json"
+            if path.is_file():
+                return read_json(path)
+            if group == "maps":
+                try:
+                    return rom_assets.vanilla_map_document(key)
+                except rom_assets.AssetError:
+                    pass
+            raise NotFound(f"{key}.json not found")
 
     def put_document(self, slug, group, key, data):
         require_object(data)
@@ -321,7 +361,12 @@ class ProjectStore:
                     target.update(item, source="override")
             units = read_json(directory / "units.json", {}).get("units", {})
             result["units"] = [{**unit, "key": key, "source": "project"} for key, unit in units.items()]
-            for group in ("maps", "chapters"):
-                result[group] = [{"id": p.stem, "source": "project"}
-                                 for p in sorted((directory / group).glob("*.json"))]
+            base_maps = {m["id"]: m for m in result.get("maps", [])}
+            for p in sorted((directory / "maps").glob("*.json")):
+                if p.stem in base_maps:
+                    base_maps[p.stem]["source"] = "override"
+                else:
+                    result["maps"].append({"id": p.stem, "source": "project"})
+            result["chapters"] = [{"id": p.stem, "source": "project"}
+                                  for p in sorted((directory / "chapters").glob("*.json"))]
             return result

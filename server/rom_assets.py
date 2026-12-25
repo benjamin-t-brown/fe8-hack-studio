@@ -458,6 +458,84 @@ def affinity_icon_png(affinity_id):
 
 
 @lru_cache(maxsize=1)
+def vanilla_maps():
+    """All valid vanilla FE8 chapter maps decoded from the chapter table."""
+    rom = load()
+    result = []
+    for ch in range(CHAPTER_COUNT):
+        rec = CHAPTER_TABLE + ch * CHAPTER_SIZE
+        obj1, obj2, pal, cfg = rom.data[rec + 4:rec + 8]
+        map_idx = rom.data[rec + 8]
+        if any(rom.pointer(ASSET_TABLE + 4 * i) is None for i in (obj1, pal, cfg, map_idx)):
+            continue
+        try:
+            blob = rom.graphics(rom.pointer(ASSET_TABLE + 4 * map_idx))
+        except Exception:
+            continue
+        if len(blob) < 4:
+            continue
+        w, h = blob[0], blob[1]
+        if not (1 <= w <= 64 and 1 <= h <= 64) or len(blob) < 2 + 2 * w * h:
+            continue
+        title = message(rom, rom.u16(rec + 0x70)).strip() or f"Chapter {ch}"
+        result.append({
+            "id": f"fe8_ch{ch:02d}",
+            "romChapter": ch,
+            "name": f"Ch{ch:02d} — {title}",
+            "title": title,
+            "width": w,
+            "height": h,
+            "tileset": {"obj1": obj1, "obj2": obj2, "palette": pal, "config": cfg},
+        })
+    return result
+
+
+_LEGEND_POOL = (
+    [chr(c) for c in range(0x21, 0x7F)]
+    + [chr(c) for c in range(0xA1, 0x100)]
+    + [chr(c) for c in range(0x100, 0x250)]
+)
+
+
+@lru_cache(maxsize=128)
+def vanilla_map_document(map_id):
+    """Decode a vanilla FE8 chapter map (`fe8_chNN`) into the studio map JSON format."""
+    meta = next((m for m in vanilla_maps() if m["id"] == map_id), None)
+    if meta is None:
+        raise AssetNotFound(f"no vanilla map {map_id!r}")
+    rom = load()
+    ch = meta["romChapter"]
+    rec = CHAPTER_TABLE + ch * CHAPTER_SIZE
+    blob = rom.graphics(rom.pointer(ASSET_TABLE + 4 * rom.data[rec + 8]))
+    w, h = blob[0], blob[1]
+    tiles = struct.unpack_from(f"<{w * h}H", blob, 2)
+    legend = {}
+    tile_to_char = {}
+    for t in tiles:
+        val = t & 0x0FFC
+        if val not in tile_to_char:
+            ch_key = _LEGEND_POOL[len(tile_to_char)]
+            tile_to_char[val] = ch_key
+            legend[ch_key] = val
+    rows = [
+        "".join(tile_to_char[tiles[y * w + x] & 0x0FFC] for x in range(w))
+        for y in range(h)
+    ]
+    return {
+        "format": 1,
+        "id": meta["id"],
+        "name": meta["name"],
+        "rom_chapter": ch,
+        "source": "base",
+        "width": w,
+        "height": h,
+        "tileset": dict(meta["tileset"]),
+        "legend": legend,
+        "rows": rows,
+    }
+
+
+@lru_cache(maxsize=1)
 def catalog():
     """Read-only vanilla catalog; callers must copy before modifying."""
     return {
@@ -468,4 +546,5 @@ def catalog():
         "sprites": [{"id": i} for i in sprite_ids()],
         "affinities": [{"id": i, "name": n} for i, n in enumerate(AFFINITIES, start=1)],
         "tilesets": [{k: v for k, v in t.items() if k != "terrain"} for t in tilesets()],
+        "maps": vanilla_maps(),
     }

@@ -147,8 +147,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((items[9]["name"], items[9]["key"]), ("Rapier", "rapier"))
         self.assertEqual(catalog["characters"][0]["name"], "Eirika")
         self.assertIn("eirika", [u["key"] for u in catalog["units"]])
-        self.assertEqual([m["id"] for m in catalog["maps"]], ["ch01", "m2"])
+        self.assertEqual([m["id"] for m in catalog["maps"] if m["source"] == "project"], ["ch01", "m2"])
+        self.assertGreaterEqual(len([m for m in catalog["maps"] if m["source"] == "base"]), 40)
         self.assertGreater(len(catalog["sprites"]), 100)
+
+        # Vanilla template pre-populates all vanilla Sacred Stones maps in the folder tree
+        self.ok("POST", "/api/projects", {"name": "Vanilla Game", "template": "vanilla"}, 201)
+        vfolders = self.ok("GET", "/api/projects/vanilla-game/folders")
+        self.assertTrue(any(n["id"] == "fe8_ch00" for n in vfolders["maps"]))
+        prologue = self.ok("GET", "/api/projects/vanilla-game/maps/fe8_ch00")
+        self.assertEqual((prologue["width"], prologue["height"]), (15, 10))
 
     def test_starter_project_builds(self):
         self.ok("POST", "/api/projects", {"name": "S", "template": "starter"}, 201)
