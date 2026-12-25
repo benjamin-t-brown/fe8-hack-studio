@@ -97,6 +97,30 @@ Constraints found while building the slice:
 - The chapter title card and save-menu label are images and still read
   "Prologue: The Fall of Renais".
 
+#### RPGScript as implemented (STUDIO-04)
+
+`tools/rpgscript_fe8.py` parses, lints and compiles `projects/<slug>/scripts/*.rpgscript`; the
+server's lint and the build run the same compiler.
+
+- `<chapter id>.rpgscript` (or the file a chapter names in `"rpgscript"`) belongs to that
+  chapter. Other files hold `@helper` scripts, which `+:helper()` inlines.
+- A script named like a chapter JSON script (`#load@` is `opening`) replaces it; the victory
+  guard stays in front of a scripted victory.
+- `#area@n(x1,y1,x2,y2[,flag])`, `#action@n(x,y[,flag])` and `#turn@n(turn[,phase])` add
+  triggers. Without arguments a header only supplies the body for the chapter's own trigger.
+  `@this` under a header keeps `rpgscript-vs` linting the body.
+- `+showChoice([speaker,] "Prompt", "Label", target, ...)`: a target is a helper, `flag:name`,
+  `global:name` or `none`. FE8 text only has a Yes/No prompt, so labels other than Yes/No are
+  asked one at a time as "Label?"; cancel or skip picks the last option.
+- Consecutive dialogue lines are one message with up to two faces on screen. Emotes are
+  `smile`, `closed`, `half`, `wink`. Dialogue takes message ids `0x910..0xAFF`.
+- Unknown `?once`/`?is`/`+setFlag` flags get a free chapter flag (8..39) with a warning; global
+  flags are `0x65+`, from `campaign.json` `flags` or allocated in campaign order.
+- The game's text tree cannot encode some rare capitals next to certain letters (e.g. "Ok");
+  the linter reports it.
+- `python tools/rpgscript_fe8.py --catalog` regenerates `tools/fe8-scene-commands.ts`, used by
+  `.vscode/settings.json`.
+
 ### 3. Web-Based FE8 Hack Studio (`studio/` + `server/`)
 - **Backend (`server/app.py`):** Minimal Python standard-library `http.server` (`ThreadingHTTPServer`, no Flask/FastAPI) handling project JSON CRUD, FE8 tileset PNG extraction, incremental builds, and native engine launch.
 - **Frontend (`studio/`, Vite + TypeScript — zero React, minimal dependencies):**

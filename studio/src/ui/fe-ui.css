@@ -1526,3 +1526,59 @@ body {
   display: grid;
   grid-template-columns: repeat(7, 32px);
 }
+
+/* ---------- Cutscene Editor (RPGScript) ---------- */
+.fe-cutscene {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
+  gap: 14px;
+  padding: 14px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .fe-cutscene { grid-template-columns: minmax(0, 1fr); }
+}
+.fe-script-editor {
+  height: 62vh;
+  min-height: 320px;
+  border: 2px solid var(--fe-navy-600);
+}
+.fe-script-editor .cm-editor { height: 100%; }
+.fe-script-problems {
+  max-height: 140px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.fe-script-problem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 3px 4px;
+  font: 13px ui-monospace, Consolas, monospace;
+  cursor: pointer;
+}
+.fe-script-problem.is-error { color: #ff8888; }
+.fe-script-problem.is-warning { color: #ffe878; }
+.fe-script-note { font-size: 13px; color: var(--fe-text-dim); }
+.fe-script-code {
+  margin: 0;
+  max-height: 62vh;
+  overflow: auto;
+  padding: 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+}
+.fe-stage .fe-dialogue__text { white-space: pre-wrap; min-height: 2.9em; }
+.fe-stage .fe-dialogue-bubble.is-right::before { left: auto; right: 64px; transform: scaleX(-1); }
+.fe-stage .fe-dialogue-bubble.is-right::after { left: auto; right: 66px; transform: scaleX(-1); }
+.fe-stage-options { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.fe-stage-face { margin: 0; text-align: center; opacity: 0.55; }
+.fe-stage-face.is-speaking { opacity: 1; }
+.fe-stage-face img { display: block; image-rendering: pixelated; }
+.fe-stage-face.is-left img { transform: scaleX(-1); }
+.fe-stage-face figcaption { font-family: var(--fe-font-hud); font-size: 10px; color: var(--fe-gold-bright); padding: 3px 0; }
+.fe-portrait-thumb { display: block; image-rendering: pixelated; }
+.fe-script-hover { padding: 6px 8px; max-width: 320px; font-size: 13px; }

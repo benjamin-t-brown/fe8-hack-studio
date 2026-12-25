@@ -952,10 +952,134 @@
         "rationale": "RPGScript parser/linter/FE8-compiler + CodeMirror 6 IDE editor with live Sacred Stones portrait preview."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-25T23:08:43Z",
+          "finished_at": "2026-12-25T23:26:02Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-04/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 772.72,
+            "status": "DONE",
+            "summary": "STUDIO-04 is implemented and all four required commands pass.\n\n**What was built**\n- `tools/rpgscript_fe8.py`: parser, linter and compiler for the FE8 RPGScript subset, with line/column errors and warnings. The lint endpoint and the build run the same compiler.\n- `tools/build_rom.py`: compiles `projects/<slug>/scripts/*.rpgscript`. `<chapterId>.rpgscript` overrides chapter JSON scripts of the same name and can add area, action and turn triggers. Other files supply helpers. Projects without scripts build as before.\n- Server: list, read, write, delete, lint and catalog endpoints for scripts (`server/scripts.py`).\n- Cutscene Editor: replaces the mockup with CodeMirror 6 highlighting, lint squiggles, autocomplete, hover docs, the `Load Script...` folder tree, a portrait stage that follows the cursor, and a read-only bytecode tab.\n\n**Extra checks**\n- A headless Edge run showed squiggles, portraits, autocomplete, bytecode and the load modal with no page errors.\n- A scripted ROM in mGBA played a two-speaker dialogue and a Yes/No choice, taking the Yes branch. Flags, `?once`, camera, movement, fades and chapter changes are covered by bytecode tests only, not played in the emulator.\n- The real `rpgscript-vs` parser accepts the test scene.\n- `tools/test_rom.py` passes, including the native engine scenarios.\n\n**Decisions to review** (the spec did not fix these)\n- Trigger headers are `#load@name`, `#area@name(x1,y1,x2,y2[,flag])`, `#action@name(x,y[,flag])` and `#turn@name(turn[,phase])`, with an optional `@this` line so `rpgscript-vs` lints the body.\n- Choices are written `+showChoice(Seth, \"Prompt\", \"Label\", target, ...)`, because the `rpgscript-vs` parser rejects `\"Label\": target`.\n- FE8 text only offers a Yes/No prompt, so other labels or 3-4 options are asked one at a time as \"Label?\". Cancelling or skipping picks the last option.\n- Script dialogue takes over vanilla message ids 0x910-0xAFF.\n- An unknown flag is a warning and gets a free chapter flag.\n\n**Limitation**\nThe game's text table cannot encode a few letter combinations, for example \"Ok\" or \"Xavier\". The linter and build report these as errors so the line can be reworded.\n\n**Also changed**\nI added `.vscode/settings.json` for `rpgscript-vs`, removed `studio/src/mockups.ts`, split CodeMirror into its own bundle chunk, and documented the script rules in the design doc. Nothing was committed.",
+            "files_changed": [
+              "tools/rpgscript_fe8.py",
+              "tools/test_rpgscript.py",
+              "tools/fe8-scene-commands.ts",
+              "tools/build_rom.py",
+              "server/scripts.py",
+              "server/app.py",
+              "server/projects.py",
+              "server/test_server.py",
+              "studio/package.json",
+              "studio/package-lock.json",
+              "studio/vite.config.ts",
+              "studio/src/views/CutsceneEditorView.ts",
+              "studio/src/views/rpgscriptLanguage.ts",
+              "studio/src/api.ts",
+              "studio/src/main.ts",
+              "studio/src/ui/fe-ui.css",
+              "studio/src/mockups.ts",
+              "docs/DESIGN-HACK-STUDIO.md",
+              ".vscode/settings.json"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/test_rpgscript.py",
+                "passed": true,
+                "notes": "16 tests: parsing, diagnostics, bytecode and text compilation, ROM build."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "17 tests, including the new script lint, catalog and CRUD test."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc and vite build with no warnings."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Default project: 644 bytes of new data, 9 repointed entries."
+              },
+              {
+                "command": "python tools/test_rom.py",
+                "passed": true,
+                "notes": "Extra regression check: mGBA playthrough and super-sacred-stones scenarios all passed."
+              },
+              {
+                "command": "Temporary headless Edge run of the Cutscene Editor",
+                "passed": true,
+                "notes": "Squiggles, stage portraits, autocomplete, bytecode tab and load modal worked; no page errors."
+              },
+              {
+                "command": "Temporary mGBA run of a scripted ROM",
+                "passed": true,
+                "notes": "Dialogue with two faces and a Yes/No choice branch played correctly."
+              },
+              {
+                "command": "Temporary parse of the test scene with the rpgscript-vs parser",
+                "passed": true,
+                "notes": "Accepted with the generated command catalog."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 265.42,
+            "verdict": "APPROVE",
+            "summary": "Independent review of STUDIO-04 (RPGScript Cutscene Editor & FE8 Compiler) passed all acceptance criteria and verification commands with zero critical or major defects. The parser, linter, 1:1 FE8 event/text compiler, rpgscript-vs catalog, server script endpoints, and CodeMirror 6 Cutscene Editor with live Sacred Stones portrait stage and bytecode tab are clean, secure, and faithfully implement the specification.",
+            "acceptance_checks": [
+              {
+                "criterion": "python tools/test_rpgscript.py passes, verifying parsing, diagnostics, and 1:1 FE8 event bytecode + text compilation (including #load@, #area@, #action@, Speaker&emote, +?once, +showChoice, +nextChapter).",
+                "evidence": "Ran `python tools/test_rpgscript.py`: 16 tests passed in 0.965s (exit code 0), covering headers (#load@, #area@, #action@, #turn@), helpers, syntax/semantic/GBA-incompatibility/line-width diagnostics, command/conditional/dialogue/choice bytecode compilation, fe8-scene-commands.ts catalog sync, and deterministic ROM build integration. Independently verified all emitted FE8 event opcodes (including FADU/FADI fade polarity, MOVE, CAMERA, MNC2/MNC3/MNTS, EV_BRANCH, SVAL, TEXT_YES, emote control codes, and TURN/LOCA/AREA event list layouts) against FE8 C definitions.",
+                "passed": true
+              },
+              {
+                "criterion": "CodeMirror 6 Cutscene Editor provides RPGScript highlighting, live lint squiggles, autocomplete, and live Sacred Stones speech-bubble portrait preview synced to the cursor.",
+                "evidence": "Inspected studio/src/views/CutsceneEditorView.ts, studio/src/views/rpgscriptLanguage.ts, studio/src/ui/fe-ui.css, studio/src/api.ts, studio/src/main.ts, and studio/package.json: zero-React CodeMirror 6 editor with custom StreamLanguage syntax highlighting, live red/yellow inline lint squiggles via @codemirror/lint + POST /api/projects/{slug}/scripts/lint, hover tooltips with extracted portraits, autocomplete for commands/conditionals/triggers/helpers/waves/units/flags/emotes/portraits, Load Script... modal using feAssetTree() inside showConfirmModal(), live Sacred Stones speech-bubble stage preview (/api/portraits/{id}.png, warm stone bubble, inline turquoise caret) synced to active cursor line, and read-only Compiled Bytecode preview tab.",
+                "passed": true
+              },
+              {
+                "criterion": "python tools/build_rom.py, python server/test_server.py, and npm.cmd --prefix studio run build all pass cleanly.",
+                "evidence": "Ran all three commands directly: `python server/test_server.py` ran 17 tests in 33.358s (OK, exit 0, including test_scripts for CRUD, lint, catalog, build integration, and input validation); `npm.cmd --prefix studio run build` completed tsc --noEmit and vite build with zero warnings/errors (exit 0); `python tools/build_rom.py` succeeded (644 bytes new data, 9 repointed entries, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "vanilla_speakers() unconditionally calls sys.path.insert(0, str(ROOT / \"server\")) and recomputes huffman_codes(rom_assets.load()) on every /scripts/lint and /scripts/catalog call, causing unbounded duplicate entries in sys.path over long server sessions.",
+                "file": "tools/rpgscript_fe8.py",
+                "required_fix": "Guard sys.path insertion (only insert if not already present) and optionally cache the speakers/portraits/encodable tuple for the loaded ROM.",
+                "severity": "minor"
+              },
+              {
+                "description": "In +showChoice(...) autocomplete, argument 0 does not suggest speaker units and typing flag: or global: in a choice target argument does not switch completions to chapter/global flag names.",
+                "file": "studio/src/views/rpgscriptLanguage.ts",
+                "required_fix": "In argumentOptions(), return speaker units for showChoice index 0 and return catalog.flags / catalog.globalFlags when the current choice target argument starts with flag: or global:.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1038.4
     },
     {
       "id": "STUDIO-05",

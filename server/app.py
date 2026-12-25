@@ -66,6 +66,16 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_item(m["slug"], int(m["num"]), b, rom_assets.catalog()["items"]))),
     ("DELETE", rf"/api/projects/{SLUG}/items/{NUM}", lambda s, m, q, b: reply(
         s.delete_item(m["slug"], int(m["num"]), rom_assets.catalog()["items"]))),
+    ("GET", rf"/api/projects/{SLUG}/scripts", lambda s, m, q, b: reply(s.list_scripts(m["slug"]))),
+    ("GET", rf"/api/projects/{SLUG}/scripts/catalog", lambda s, m, q, b: reply(
+        s.script_catalog(m["slug"], q.get("name")))),
+    ("POST", rf"/api/projects/{SLUG}/scripts/lint", lambda s, m, q, b: reply(s.lint_script(m["slug"], b))),
+    ("GET", rf"/api/projects/{SLUG}/scripts/{KEY}", lambda s, m, q, b: reply(
+        s.get_script(m["slug"], m["key"]))),
+    ("PUT", rf"/api/projects/{SLUG}/scripts/{KEY}", lambda s, m, q, b: reply(
+        s.put_script(m["slug"], m["key"], b))),
+    ("DELETE", rf"/api/projects/{SLUG}/scripts/{KEY}", lambda s, m, q, b: reply(
+        s.delete_script(m["slug"], m["key"]))),
     ("GET", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.get_terrains(m["slug"]))),
     ("PUT", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.put_terrains(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/terrain-names", lambda s, m, q, b: reply(s.terrain_names(m["slug"]))),

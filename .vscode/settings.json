@@ -1,0 +1,4 @@
+{
+  "rpgscript.sceneCommandsPath": "${workspaceFolder}/tools/fe8-scene-commands.ts",
+  "rpgscript.scriptsRoot": "${workspaceFolder}/projects"
+}

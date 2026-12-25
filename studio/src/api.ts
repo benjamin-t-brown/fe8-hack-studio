@@ -163,6 +163,54 @@ export interface TilesetConfig {
   brushes: Brush[];
 }
 
+export interface ScriptList {
+  /** `chapter` is the chapter a script file belongs to; null for helper files. */
+  scripts: Array<{ name: string; chapter: string | null }>;
+  chapters: Array<{ id: string; script: string }>;
+}
+
+export interface ScriptDiagnostic {
+  line: number;
+  col: number;
+  endCol: number;
+  severity: "error" | "warning";
+  message: string;
+}
+
+export interface StageLine {
+  line: number;
+  speaker: string;
+  emote: string;
+  portrait: number | null;
+  pages: string[];
+  options?: string[];
+}
+
+export interface LintResult {
+  diagnostics: ScriptDiagnostic[];
+  stage: StageLine[];
+  scripts: Array<{
+    name: string;
+    trigger: string | null;
+    line: number;
+    code: Array<{ offset: number; text: string; words: string[] }>;
+  }>;
+}
+
+export interface ScriptCatalog {
+  commands: Array<{ name: string; params: string[]; doc: string }>;
+  conditionals: Array<{ name: string; doc: string }>;
+  triggers: string[];
+  emotes: string[];
+  units: Array<{ name: string; portrait: number | null; project: boolean }>;
+  portraits: number[];
+  waves: string[];
+  flags: string[];
+  globalFlags: string[];
+  chapters: string[];
+  helpers: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -196,6 +244,17 @@ export const api = {
   getProject: (slug: string) => request<Project>("GET", project(slug)),
   getState: (slug: string) => request<WorkspaceState>("GET", `${project(slug)}/state`),
   putState: (slug: string, state: WorkspaceState) => request<WorkspaceState>("PUT", `${project(slug)}/state`, state),
+  listScripts: (slug: string) => request<ScriptList>("GET", `${project(slug)}/scripts`),
+  getScript: (slug: string, name: string) =>
+    request<{ name: string; source: string }>("GET", `${project(slug)}/scripts/${encodeURIComponent(name)}`),
+  putScript: (slug: string, name: string, source: string) =>
+    request<unknown>("PUT", `${project(slug)}/scripts/${encodeURIComponent(name)}`, { source }),
+  deleteScript: (slug: string, name: string) =>
+    request<unknown>("DELETE", `${project(slug)}/scripts/${encodeURIComponent(name)}`),
+  lintScript: (slug: string, name: string, source: string) =>
+    request<LintResult>("POST", `${project(slug)}/scripts/lint`, { name, source }),
+  scriptCatalog: (slug: string, name: string | null) =>
+    request<ScriptCatalog>("GET", `${project(slug)}/scripts/catalog${name ? `?name=${encodeURIComponent(name)}` : ""}`),
   getCatalog: (slug: string) => request<Catalog>("GET", `${project(slug)}/catalog`),
   getFolders: (slug: string) => request<Record<string, FolderNode[]>>("GET", `${project(slug)}/folders`),
   putFolders: (slug: string, folders: Record<string, FolderNode[]>) =>

@@ -1,8 +1,8 @@
 import "./ui/fe-ui.css";
 import { api, ApiError, WorkspaceState } from "./api";
 import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showModal, showToast } from "./ui/components";
-import { renderCutsceneEditor } from "./mockups";
 import { dropCampaignSession, renderCampaign, saveActiveCampaign } from "./views/CampaignView";
+import { dropScriptSession, renderCutsceneEditor, saveActiveScript } from "./views/CutsceneEditorView";
 import { dropItemSession, renderItemEditor } from "./views/ItemEditorView";
 import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap } from "./views/MapEditorView";
 import { renderProjectSelect } from "./views/ProjectSelectView";
@@ -33,7 +33,7 @@ const appBar = el(
     feButton("Save", {
       variant: "gold",
       onClick: () => {
-        if (saveActiveMap() || saveActiveCampaign()) return;
+        if (saveActiveMap() || saveActiveCampaign() || (activeView === "cutscene" && saveActiveScript())) return;
         const auto = activeView === "items" || activeView === "terrains";
         showToast(auto ? "Changes in this view save automatically" : "Nothing to save in this view");
       },
@@ -545,6 +545,7 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
           dropMapSession(slug);
           dropCampaignSession(slug);
           dropItemSession(slug);
+          dropScriptSession(slug);
           if (slug === activeSlug) clearProject();
         },
       }),
@@ -566,7 +567,7 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
     render: () => renderCampaign({ slug: activeSlug, ready: workspaceReady, editMap }),
   },
   { id: "terrains", label: "Terrains & Tilesets", render: () => renderTerrains(activeSlug, workspaceReady) },
-  { id: "cutscene", label: "Cutscene Editor", render: renderCutsceneEditor },
+  { id: "cutscene", label: "Cutscene Editor", render: () => renderCutsceneEditor(activeSlug, workspaceReady) },
   { id: "items", label: "Item Editor", render: () => renderItemEditor(activeSlug, workspaceReady) },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },
 ];

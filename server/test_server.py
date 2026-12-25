@@ -496,6 +496,47 @@ assert.equal(grown.tiles[21], 80);
         self.assertEqual(rom[build_rom.MOVE_LOOP_BOUNDS[0][0]], 0x40)
         self.assertEqual(self.ok("PUT", f"{base}/terrains", {"terrains": {}})["terrains"], {})
 
+    def test_scripts(self):
+        self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
+        base = "/api/projects/s/scripts"
+        self.assertEqual(self.ok("GET", base)["scripts"], [])
+        self.assertEqual(self.ok("GET", base)["chapters"], [{"id": "ch01", "script": "ch01"}])
+
+        source = '#load@opening\n@this\n  Seth&smile: "Hello."\n  +loadUnits(ambush)\n'
+        self.assertEqual(self.ok("PUT", f"{base}/ch01", {"source": source})["source"], source)
+        self.assertEqual(self.ok("GET", f"{base}/ch01")["source"], source)
+        self.assertEqual(self.ok("GET", base)["scripts"], [{"name": "ch01", "chapter": "ch01"}])
+        self.ok("PUT", f"{base}/common", {"source": "@greet\n  +waitMs(10)\n"})
+
+        result = self.ok("POST", f"{base}/lint", {"name": "ch01", "source": source + "  +:greet()\n"})
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(result["stage"][0]["portrait"], 4)
+        self.assertIn("LOAD1 ambush", [c["text"] for c in result["scripts"][0]["code"]])
+
+        bad = '#load@opening\n  +loadUnits(ghosts)\n  Nobody: "Hi"\n  +setFlag(new_one)\n  +oops(\n'
+        found = self.ok("POST", f"{base}/lint", {"name": "ch01", "source": bad})["diagnostics"]
+        self.assertEqual([(d["line"], d["col"], d["severity"]) for d in found],
+                         [(2, 3, "error"), (3, 3, "error"), (4, 3, "warning"), (5, 3, "error")])
+
+        catalog = self.ok("GET", f"{base}/catalog?name=ch01")
+        self.assertIn("showChoice", [c["name"] for c in catalog["commands"]])
+        self.assertEqual((catalog["waves"], catalog["flags"]), (["ambush", "player"], ["ambush"]))
+        self.assertIn({"name": "seth", "portrait": 4, "project": True}, catalog["units"])
+        self.assertEqual(catalog["helpers"], ["greet"])
+        self.assertIn(2, catalog["portraits"])
+
+        self.ok("POST", "/api/projects/s/build", {})
+        self.ok("PUT", f"{base}/ch01", {"source": bad})
+        self.assertIn("ch01.rpgscript", self.ok("POST", "/api/projects/s/build", {}, 400)["error"])
+
+        self.ok("PUT", f"{base}/lint", {"source": ""}, 400)
+        self.ok("PUT", f"{base}/CON", {"source": ""}, 400)
+        self.ok("PUT", f"{base}/x", {"source": 3}, 400)
+        self.ok("POST", f"{base}/lint", {"name": "../x", "source": ""}, 400)
+        self.ok("DELETE", f"{base}/common")
+        self.ok("GET", f"{base}/common", status=404)
+        self.ok("DELETE", f"{base}/common", status=404)
+
     def test_map_sprites(self):
         images = {faction: self.assert_png(f"/api/sprites/map/1.png?faction={faction}", (16, 16))
                   for faction in ("player", "enemy", "npc")}

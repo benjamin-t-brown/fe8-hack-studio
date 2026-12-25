@@ -16,6 +16,9 @@ import sys
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rpgscript_fe8  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASE_ROM = ("C:/progs/msys2/tmp/opencode/rom/"
                     "Fire Emblem - The Sacred Stones (USA, Australia).gba")
@@ -35,7 +38,7 @@ EV_END, EV_EVSET, EV_EVCHECK, EV_LABEL, EV_BRANCH, EV_STALL = 0x01, 0x02, 0x03, 
 EV_CHECKVARIOUS, EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x19, 0x1A, 0x1B, 0x1D
 EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_ENUN = 0x26, 0x2A, 0x2C, 0x30
 # Event list entry kinds.
-LIST_END, LIST_FLAG, LIST_LOCA, LIST_AREA = 0, 1, 5, 11
+LIST_END, LIST_FLAG, LIST_TURN, LIST_LOCA, LIST_AREA = 0, 1, 2, 5, 11
 TILE_COMMAND_VISIT = 0x10
 VISITABLE_TERRAIN = (0x03, 0x05)  # village, house
 EVFLAG_DEFEAT_ALL, EVFLAG_GAMEOVER = 6, 101
@@ -241,7 +244,7 @@ def command(cmd, sub=0, arg=0, words=()):
 
 
 class Chapter:
-    def __init__(self, rom, chapter, units, items, messages):
+    def __init__(self, rom, chapter, units, items, messages, scenes=None):
         self.rom, self.data = rom, chapter
         self.units, self.items, self.messages = units, items, messages
         self.name = chapter["id"]
@@ -251,6 +254,7 @@ class Chapter:
         self.flags = chapter.get("flags", {})
         require(all(7 < f < 40 for f in self.flags.values()), f"{self.name}: flags must be 8..39")
         self.groups = {}
+        self.scenes = scenes  # RPGScript sources of the project, or None
 
     def flag(self, name):
         require(name in self.flags, f"{self.name}: unknown flag {name!r}")
@@ -311,7 +315,9 @@ class Chapter:
         return address
 
     def compile_script(self, name, guard_flag=None):
-        require(name in self.data["scripts"], f"{self.name}: unknown script {name!r}")
+        scene = self.scene_scripts.get(name)
+        require(scene is not None or name in self.data.get("scripts", {}),
+                f"{self.name}: unknown script {name!r}")
         code = []
         if guard_flag is not None:
             # The victory guard. The engine queues every matching event before running
@@ -322,6 +328,11 @@ class Chapter:
             code += command(EV_BRANCH, 0, 0, [0x0C])      # BEQ: flag not set
             code += command(EV_CHECKVARIOUS, 4)
             code += command(EV_BRANCH, 1, 0, [0x0C])      # BNE: enemies alive
+        exit_label = command(EV_LABEL, 0, 0) if guard_flag is not None else []
+        if scene is not None:
+            words, _ = self.compiler.compile(scene, code, exit_label)
+            self.scenes.check(self.compiler)
+            return self.rom.words(words)
         for step in self.data["scripts"][name]:
             require(len(step) == 1, f"{self.name}: script step needs exactly one command: {step}")
             (op, value), = step.items()
@@ -345,13 +356,32 @@ class Chapter:
                 code += command(EV_CHANGECHAPTER, 0, 0)
             else:
                 raise BuildError(f"{self.name}: unknown script command {op!r}")
-        if guard_flag is not None:
-            code += command(EV_LABEL, 0, 0)
+        code += exit_label
         code += command(EV_END)
         return self.rom.words(code)
 
+    def load_scenes(self):
+        """The chapter's own .rpgscript file overrides JSON scripts of the same name."""
+        self.scene_scripts, self.compiler = {}, None
+        if self.scenes is None:
+            return []
+        own, helpers = self.scenes.chapter(self.data)
+        context = self.scenes.context(self.name)
+        context.units.update({k.lower(): v for k, v in self.units.items()})
+        context.flags = dict(self.flags)
+        context.waves = {"player", *self.data.get("waves", {})}
+        context.map_size = (self.data["map"]["width"], self.data["map"]["height"])
+        self.compiler = rpgscript_fe8.Compiler(context, helpers, self)
+        self.scene_scripts = {("opening" if s.trigger == "load" else s.name): s for s in own}
+        require(len(self.scene_scripts) == len(own), f"{self.name}: two #load@ or opening scripts")
+        return own
+
+    def message(self, raw):
+        return self.scenes.message(raw)
+
     def build(self):
         rom = self.rom
+        own_scenes = self.load_scenes()
         map_address = rom.alloc(lz77(self.build_map()))
         scripts = {}
 
@@ -361,7 +391,26 @@ class Chapter:
             return scripts[name]
 
         opening = script("opening")
-        location, misc, triggers = [], [], []
+        turn, location, misc, triggers = [], [], [], []
+        used = {"opening"}
+        for scene in own_scenes:
+            if not scene.trigger or not scene.args:
+                continue
+            kind, number, packed = rpgscript_fe8.check_trigger(self.compiler, scene) or (None, 0, 0)
+            self.scenes.check(self.compiler)
+            address = script(scene.name)
+            used.add(scene.name)
+            head = number << 16
+            if kind == "area":
+                misc += [LIST_AREA | head, address, packed]
+            elif kind == "action":
+                x, y = packed & 0xFF, packed >> 8
+                require(self.terrain(x, y) in VISITABLE_TERRAIN,
+                        f"{self.name}: #action@{scene.name} must be on a house or village tile")
+                location += [LIST_LOCA | head, address, packed | TILE_COMMAND_VISIT << 16]
+            else:
+                turn += [LIST_TURN, address, packed]
+            triggers.append({"type": kind, "script": scene.name, "event": address})
         for trigger in self.data.get("triggers", []):
             head = self.flag(trigger["flag"]) << 16
             address = script(trigger["script"])
@@ -389,9 +438,16 @@ class Chapter:
         ending = script(victory["script"], self.flag(victory["requires_flag"]))
         misc += [LIST_FLAG, ending, EVFLAG_DEFEAT_ALL]
 
+        used |= {victory["script"], *(t["script"] for t in self.data.get("triggers", []))}
+        for scene in own_scenes:
+            if scene.trigger and scene.trigger != "load" and scene.name not in used:
+                self.scenes.warnings.append(
+                    f"{scene.file}:{scene.line}: #{scene.trigger}@{scene.name} has no arguments "
+                    "and no chapter trigger uses it, so it never runs")
+
         empty = rom.words([LIST_END])
         players = self.unit_group("player")
-        lists = {"turn": empty, "character": empty,
+        lists = {"turn": rom.words(turn + [LIST_END]) if turn else empty, "character": empty,
                  "location": rom.words(location + [LIST_END]),
                  "misc": rom.words(misc + [LIST_END])}
         group = rom.words([
@@ -442,6 +498,56 @@ def build_text(rom, text, units):
         raw += b"\x03\x01".join(text_bytes(page) for page in entry["pages"]) + b"\x03"
         dialogue[key] = put(key, entry["msg"], raw)
     return strings, dialogue
+
+
+class Scenes:
+    """The project's .rpgscript files and the message ids their dialogue takes."""
+
+    def __init__(self, rom, project, base_rom, used_messages):
+        self.rom, self.project = rom, project
+        self.codes = huffman_codes(rom)
+        self.free = (m for m in rpgscript_fe8.SCRIPT_MESSAGES if m not in used_messages)
+        self.messages, self.warnings, self.global_flags = {}, [], None
+        self.speakers = rpgscript_fe8.vanilla_speakers(base_rom)
+        self.files = {}
+        for path in rpgscript_fe8.script_files(project):
+            scripts, diagnostics = rpgscript_fe8.parse(rpgscript_fe8.read_script(path), path.name)
+            require(not diagnostics, "\n".join(map(str, diagnostics)))
+            self.files[path.stem] = scripts
+
+    def context(self, chapter_id):
+        context = rpgscript_fe8.project_context(self.project, self.speakers, chapter_id)
+        if self.global_flags is None:  # one allocation shared by every chapter
+            self.global_flags = context.global_flags
+        context.global_flags = self.global_flags
+        return context
+
+    def chapter(self, data):
+        """(the chapter's scripts, {name: script} callable from them)."""
+        stem = rpgscript_fe8.chapter_file(data["id"], data)
+        require("rpgscript" not in data or stem in self.files,
+                f"{data['id']}: no scripts/{stem}.rpgscript")
+        own = self.files.get(stem, [])
+        helpers = {s.name: s for name, scripts in self.files.items() if name != stem
+                   for s in scripts if not s.trigger}
+        helpers.update({s.name: s for s in own})
+        return own, helpers
+
+    def message(self, raw):
+        if raw not in self.messages:
+            msg = next(self.free, None)
+            require(msg is not None, "too much script dialogue (no spare message ids)")
+            self.rom.repoint("gMsgTable", MSG_TABLE, msg,
+                             self.rom.alloc(huffman_encode(self.codes, raw + b"\0")))
+            self.messages[raw] = msg
+        return self.messages[raw]
+
+    def check(self, compiler):
+        errors = [str(d) for d in compiler.diagnostics if d.severity == "error"]
+        require(not errors, "\n".join(errors))
+        for entry in compiler.diagnostics:
+            if str(entry) not in self.warnings:
+                self.warnings.append(str(entry))
 
 
 def bps_number(value):
@@ -656,6 +762,11 @@ def build(base_rom, project, out):
     # Before the chapters: triggers check the terrain under them.
     tileset_configs = build_tileset_configs(rom, project, terrains)
 
+    scenes = None
+    if rpgscript_fe8.script_files(project):
+        scenes = Scenes(rom, project, base_rom,
+                        used_messages | set(terrain_manifest["names"].values()))
+
     chapters, slots, skipped = {}, set(), []
     for chapter_id in campaign["chapters"]:
         data = read_json(project / "chapters" / f"{chapter_id}.json")
@@ -666,7 +777,7 @@ def build(base_rom, project, out):
             continue
         if isinstance(data.get("map"), str):  # Studio projects keep maps separately
             data["map"] = read_json(project / "maps" / f"{data['map']}.json")
-        chapter = Chapter(rom, data, units, items, dialogue)
+        chapter = Chapter(rom, data, units, items, dialogue, scenes)
         require(chapter.slot not in slots, f"{chapter_id}: rom_chapter used twice")
         slots.add(chapter.slot)
         # The slot's own title/objective messages are what both targets display.
@@ -690,6 +801,8 @@ def build(base_rom, project, out):
         "terrains": terrain_manifest,
         "tileset_configs": tileset_configs,
         "messages": {**strings, **dialogue},
+        "script_messages": sorted(scenes.messages.values()) if scenes else [],
+        "script_warnings": scenes.warnings if scenes else [],
         "chapters": chapters,
         "skipped_chapters": skipped,
     }

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "server"))
 import build_rom  # noqa: E402
 import rom_assets  # noqa: E402
 from campaign import CampaignMixin  # noqa: E402
+from scripts import ScriptMixin  # noqa: E402
 from storage import (ID_PATTERN, RESERVED, NotFound, ProjectError, check_id, now,  # noqa: E402
                      read_json, require_object, write_json)
 
@@ -84,7 +85,7 @@ def check_brushes(brushes):
             raise ProjectError("brush tiles must be 16 tile values")
 
 
-class ProjectStore(CampaignMixin):
+class ProjectStore(CampaignMixin, ScriptMixin):
     def __init__(self, root=None):
         self.root = Path(root or os.environ.get("FE8_PROJECTS_DIR") or ROOT / "projects")
         self.lock = threading.RLock()
