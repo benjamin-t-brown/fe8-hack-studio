@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Compile project/ into build/MyHack.gba, build/MyHack.bps and build/hooks.json.
 
-Everything is written into unused (0xFF) space of the clean FE8 US ROM and
-reached by repointing tables the game (and super-sacred-stones) reads from ROM.
-No game code is patched. The output depends only on the base ROM and project/.
+New data is written into unused (0xFF) space of the clean FE8 US ROM and reached
+by repointing tables the game (and super-sacred-stones) reads from ROM. Vanilla
+terrain stat overrides are edited in place. No game code is patched, except that
+net-new terrain ids raise the bound of the four move-cost copy loops.
+The output depends only on the base ROM and the project.
 """
 import argparse
 import hashlib
@@ -37,6 +39,45 @@ LIST_END, LIST_FLAG, LIST_LOCA, LIST_AREA = 0, 1, 5, 11
 TILE_COMMAND_VISIT = 0x10
 VISITABLE_TERRAIN = (0x03, 0x05)  # village, house
 EVFLAG_DEFEAT_ALL, EVFLAG_GAMEOVER = 6, 101
+
+
+# Terrains. Every table indexed by terrain id is TERRAIN_COUNT bytes, and they are
+# contiguous: move costs (normal, rain, snow), Avo/Def/Res, healing, battle ground
+# and battle background tables (src/data_terrains.c).
+TERRAIN_COUNT = 0x41  # vanilla ids 0x00..0x40
+TERRAIN_MAX_ID = 0x7F  # gWorkingTerrainMoveCosts has room for 0xA0 entries
+TERRAIN_TABLES, TERRAIN_TABLES_END = 0x80B808, 0x80D270
+TERRAIN_NAME_TABLE = 0x80D374  # u16 message id per terrain
+# `cmp rN, #0x40` in SetWorkingMoveCosts and the three AI variants of it.
+MOVE_LOOP_BOUNDS = ((0x1A4DE, 2), (0x40DFA, 2), (0x40E1E, 2), (0x40E50, 3))
+# Empty vanilla messages, used for new terrain names.
+SPARE_MESSAGES = (*range(0x404, 0x40B), *range(0x419, 0x41D), *range(0x42A, 0x42D),
+                  *range(0x43B, 0x43E), *range(0x458, 0x45C), 0x45D, *range(0x45F, 0x462),
+                  0x463, 0x465, 0x469, 0x46B, *range(0x46D, 0x470), 0x4DA, 0x52B, 0x52C,
+                  *range(0x534, 0x539), 0x584, 0x66D)
+
+
+def _table(number):
+    return TERRAIN_TABLES + TERRAIN_COUNT * number
+
+
+def _weathers(*numbers):
+    """Normal, rain and snow table offsets of movement classes."""
+    return tuple(_table(n + weather) for n in numbers for weather in (0, 17, 33))
+
+
+# Studio movement groups. The first table of each group supplies the vanilla value.
+MOVE_GROUPS = (
+    ("foot", "Foot", _weathers(1, 0, 3, 5, 7, 9)),   # recruit, lord, fighter, brigand, thief, civilian
+    ("knight", "Knight", _weathers(2)),
+    ("cavalry", "Cavalry", _weathers(10, 11, 12, 13)),  # horses and beasts
+    ("flier", "Flier", _weathers(14)),
+    ("water", "Pirate/Water", _weathers(6, 4)),      # pirate, berserker
+    ("mage", "Mage", _weathers(8)),
+)
+# Class terrain bonuses: (ground units, fliers).
+BONUS_TABLES = {"avo": (0x80C479, 0x80C53C), "def": (0x80C4BA, 0x80C57D), "res": (0x80C4FB, 0x80C5BE)}
+HEAL_TABLES = (0x80C744, 0x80C785)
 
 
 class BuildError(Exception):
@@ -441,6 +482,156 @@ def make_bps(source, target):
     return bytes(patch)
 
 
+def check_terrains(entries):
+    """Validate {terrain id (decimal string): overrides}; returns {int id: overrides}."""
+    require(isinstance(entries, dict), "terrains must be an object")
+    groups = {g[0] for g in MOVE_GROUPS}
+    result = {}
+    for key, entry in entries.items():
+        require(isinstance(key, str) and key.isdigit() and str(int(key)) == key
+                and int(key) <= TERRAIN_MAX_ID, f"bad terrain id {key!r} (0..{TERRAIN_MAX_ID})")
+        number = int(key)
+        label = f"terrain {number:#04x}"
+        require(isinstance(entry, dict), f"{label}: expected an object")
+        allowed = {"name", "def", "avo", "res", "costs"}
+        if number >= TERRAIN_COUNT:
+            allowed.add("base")
+            require("name" in entry, f"{label}: a new terrain needs a name")
+        require(set(entry) <= allowed, f"{label}: unknown fields {sorted(set(entry) - allowed)}")
+        if "name" in entry:
+            name = entry["name"]
+            require(isinstance(name, str) and name.strip() == name and 1 <= len(name) <= 16
+                    and all(" " <= c <= "~" for c in name), f"{label}: name must be 1-16 ASCII characters")
+        for stat in BONUS_TABLES:
+            if stat in entry:
+                require(type(entry[stat]) is int and -100 <= entry[stat] <= 100,
+                        f"{label}: {stat} must be -100..100")
+        if "base" in entry:
+            require(type(entry["base"]) is int and 0 <= entry["base"] < TERRAIN_COUNT,
+                    f"{label}: base must be a vanilla terrain id")
+        costs = entry.get("costs", {})
+        require(isinstance(costs, dict) and set(costs) <= groups, f"{label}: unknown movement group")
+        require(all(type(c) is int and (c == -1 or 1 <= c <= 15) for c in costs.values()),
+                f"{label}: movement cost must be 1..15, or -1 for impassable")
+        result[number] = entry
+    return result
+
+
+def build_terrains(rom, terrains, used_messages):
+    """Compile terrain overrides and net-new terrains. Returns a manifest for hooks.json."""
+    if not terrains:
+        return {"count": TERRAIN_COUNT, "names": {}, "code_patches": []}
+    count = max(TERRAIN_COUNT, max(terrains) + 1)
+
+    # Vanilla terrains: edit the existing tables.
+    for number, entry in terrains.items():
+        if number >= TERRAIN_COUNT:
+            continue
+        for stat, (ground, _) in BONUS_TABLES.items():
+            if stat in entry:
+                struct.pack_into("<b", rom.data, ground + number, entry[stat])
+        for group, _, tables in MOVE_GROUPS:
+            if group in entry.get("costs", {}):
+                for table in tables:
+                    struct.pack_into("<b", rom.data, table + number, entry["costs"][group])
+
+    # Names: give each renamed or new terrain a spare message.
+    spare = (m for m in SPARE_MESSAGES if m not in used_messages)
+    codes = huffman_codes(rom)
+    names = {}
+    for number, entry in sorted(terrains.items()):
+        if "name" not in entry:
+            continue
+        msg = next(spare, None)
+        require(msg is not None, "too many renamed or new terrains (no spare message ids)")
+        rom.repoint("gMsgTable", MSG_TABLE, msg,
+                    rom.alloc(huffman_encode(codes, text_bytes(entry["name"]) + b"\0")))
+        names[number] = msg
+    name_table = list(struct.unpack_from(f"<{TERRAIN_COUNT}H", rom.data, TERRAIN_NAME_TABLE))
+    name_table += [name_table[0]] * (count - TERRAIN_COUNT)
+    for number, msg in names.items():
+        name_table[number] = msg
+    name_blob = struct.pack(f"<{count}H", *name_table)
+    if count == TERRAIN_COUNT:
+        rom.data[TERRAIN_NAME_TABLE:TERRAIN_NAME_TABLE + len(name_blob)] = name_blob
+        return {"count": count, "names": names, "code_patches": []}
+
+    # Net-new ids: move every referenced table to free space, extended to `count`.
+    offsets = [TERRAIN_NAME_TABLE, *range(TERRAIN_TABLES, TERRAIN_TABLES_END, TERRAIN_COUNT)]
+    references = {GBA + offset: [] for offset in offsets}
+    for at, (word,) in enumerate(struct.iter_unpack("<I", rom.base)):
+        if word in references:
+            references[word].append(at * 4)
+
+    def relocate(offset, blob):
+        if references[GBA + offset]:
+            address = rom.alloc(blob)
+            for at in references[GBA + offset]:
+                struct.pack_into("<I", rom.data, at, address)
+
+    relocate(TERRAIN_NAME_TABLE, name_blob)
+    group_of = {table: group for group, _, tables in MOVE_GROUPS for table in tables}
+    ground = {tables[0]: stat for stat, tables in BONUS_TABLES.items()}
+    fliers = {tables[1] for tables in BONUS_TABLES.values()}
+    movement_end = BONUS_TABLES["avo"][0]
+    for offset in offsets[1:]:
+        table = bytearray(rom.data[offset:offset + TERRAIN_COUNT])
+        for number in range(TERRAIN_COUNT, count):
+            entry = terrains.get(number)
+            source = (entry or {}).get("base", 1)  # plains
+            if offset < movement_end:  # tables outside the groups move like foot units
+                cost = (entry or {}).get("costs", {}).get(group_of.get(offset, "foot"), 1)
+                value = (cost if entry else -1) & 0xFF
+            elif offset in ground:
+                value = (entry or {}).get(ground[offset], 0) & 0xFF
+            elif offset in fliers or offset in HEAL_TABLES:
+                value = 0
+            else:  # battle ground and background graphics
+                value = table[source]
+            table.append(value)
+        relocate(offset, bytes(table))
+
+    patches = []
+    for offset, register in MOVE_LOOP_BOUNDS:
+        require(rom.base[offset:offset + 2] == bytes((TERRAIN_COUNT - 1, 0x28 | register)),
+                f"unexpected code at {offset:#x}")
+        rom.data[offset] = count - 1
+        patches.append(GBA + offset)
+    return {"count": count, "names": names, "code_patches": patches}
+
+
+def config_assets(data):
+    """Asset table indexes of the tileset configs used by the chapter table."""
+    return {data[CHAPTER_TABLE + i * CHAPTER_SIZE + 7] for i in range(CHAPTER_COUNT)}
+
+
+def build_tileset_configs(rom, project, terrains):
+    """Apply projects' metatile -> terrain overrides. Returns the changed config asset ids."""
+    merged = {}
+    for path in sorted((project / "tilesets").glob("*.json")):
+        doc = read_json(path)
+        overrides = doc.get("terrain", {})
+        if not overrides:
+            continue
+        config = doc.get("config")
+        require(config in config_assets(rom.base), f"{path.name}: unknown tileset config {config!r}")
+        for key, terrain in overrides.items():
+            metatile = int(key)
+            require(0 <= metatile < 1024, f"{path.name}: bad metatile {key!r}")
+            require(type(terrain) is int and (0 <= terrain < TERRAIN_COUNT or terrain in terrains),
+                    f"{path.name}: metatile {metatile} uses undefined terrain {terrain!r}")
+            require(merged.setdefault(config, {}).setdefault(metatile, terrain) == terrain,
+                    f"{path.name}: metatile {metatile} conflicts with another tileset sharing config {config}")
+    for config, overrides in sorted(merged.items()):
+        offset = rom.u32(ASSET_TABLE + 4 * config) - GBA
+        require(rom.data[offset] == 0x10, f"tileset config {config} is not LZ77 data")
+        blob = bytearray(lz77_decompress(rom.data, offset))
+        for metatile, terrain in overrides.items():
+            blob[0x2000 + metatile] = terrain
+        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, config, rom.alloc(lz77(bytes(blob))))
+    return sorted(merged)
+
+
 def build(base_rom, project, out):
     try:
         base = Path(base_rom).read_bytes()
@@ -458,6 +649,12 @@ def build(base_rom, project, out):
 
     rom = Rom(base)
     strings, dialogue = build_text(rom, text, units)
+    terrain_file = project / "terrains.json"
+    terrains = check_terrains(read_json(terrain_file)["terrains"]) if terrain_file.is_file() else {}
+    used_messages = {entry["msg"] for group in ("strings", "dialogue") for entry in text[group].values()}
+    terrain_manifest = build_terrains(rom, terrains, used_messages)
+    # Before the chapters: triggers check the terrain under them.
+    tileset_configs = build_tileset_configs(rom, project, terrains)
 
     chapters, slots, skipped = {}, set(), []
     for chapter_id in campaign["chapters"]:
@@ -490,6 +687,8 @@ def build(base_rom, project, out):
                        "end": GBA + FREE_END},
         "repointed": rom.repointed,
         "custom_hooks": [],
+        "terrains": terrain_manifest,
+        "tileset_configs": tileset_configs,
         "messages": {**strings, **dialogue},
         "chapters": chapters,
         "skipped_chapters": skipped,

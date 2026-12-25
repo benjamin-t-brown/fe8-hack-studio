@@ -56,6 +56,19 @@ events) and `gMsgTable`. No game code is patched yet, so `hooks.json` has an emp
 `custom_hooks` list. `python tools/test_rom.py` plays the result in libmgba and in the
 `super-sacred-stones` headless engine.
 
+Terrain and tileset edits (STUDIO-03B):
+- `projects/<slug>/terrains.json` holds only differences from vanilla (`0x00..0x40`) plus
+  net-new terrains (`0x41..0x7F`). `projects/<slug>/tilesets/<id>.json` holds metatile ->
+  terrain assignments (shared by tilesets with the same config asset) and custom brushes.
+- Vanilla stat/cost edits are written in place; renames use spare message ids. Cost groups
+  apply to all weathers: Foot (recruit, lord, fighter, brigand, thief, civilian tables),
+  Knight (armor), Cavalry (horses, beasts), Flier, Pirate/Water (pirate, berserker), Mage.
+  Def/Avo/Res apply to ground units; fliers stay at 0.
+- A net-new terrain moves every terrain-indexed table to free space (extended), and raises
+  the bound of the four move-cost copy loops. This is the only game code patched.
+- `super-sacred-stones` compiles the class terrain tables in, so it sees tileset terrain
+  assignments but not stat/cost edits, and does not support net-new terrain ids.
+
 Project format (`"format": 1`):
 - `chapters/chNN.json`: `rom_chapter` (FE8 chapter slot; `ch01` uses slot 0 so New Game
   starts on it), `metadata` (text keys), `map` (`tileset` IDs, a `legend` of 16-bit tile

@@ -6,6 +6,7 @@ import { dropCampaignSession, renderCampaign, saveActiveCampaign } from "./views
 import { dropItemSession, renderItemEditor } from "./views/ItemEditorView";
 import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap } from "./views/MapEditorView";
 import { renderProjectSelect } from "./views/ProjectSelectView";
+import { renderTerrains, terrainsSaved } from "./views/TerrainsView";
 
 const root = document.getElementById("app")!;
 
@@ -33,7 +34,8 @@ const appBar = el(
       variant: "gold",
       onClick: () => {
         if (saveActiveMap() || saveActiveCampaign()) return;
-        showToast(activeView === "items" ? "Item changes save automatically" : "Nothing to save in this view");
+        const auto = activeView === "items" || activeView === "terrains";
+        showToast(auto ? "Changes in this view save automatically" : "Nothing to save in this view");
       },
     }),
     feButton("▶ Test in Browser", {
@@ -550,13 +552,20 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
   {
     id: "map",
     label: "Map Editor",
-    render: () => renderMapEditor({ slug: activeSlug, ready: workspaceReady, workspace: () => workspace, saveState }),
+    render: () =>
+      renderMapEditor({
+        slug: activeSlug,
+        ready: Promise.all([workspaceReady, terrainsSaved()]),
+        workspace: () => workspace,
+        saveState,
+      }),
   },
   {
     id: "campaign",
     label: "Campaign / Chapters",
     render: () => renderCampaign({ slug: activeSlug, ready: workspaceReady, editMap }),
   },
+  { id: "terrains", label: "Terrains & Tilesets", render: () => renderTerrains(activeSlug, workspaceReady) },
   { id: "cutscene", label: "Cutscene Editor", render: renderCutsceneEditor },
   { id: "items", label: "Item Editor", render: () => renderItemEditor(activeSlug, workspaceReady) },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },

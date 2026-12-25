@@ -60,6 +60,30 @@ def check_tree(kind, nodes):
             parent = by_id[parent]["parentId"]
 
 
+def check_brushes(brushes):
+    """Custom auto-tile brushes: 16 tiles indexed by the N/E/S/W neighbour mask."""
+    if not isinstance(brushes, list) or len(brushes) > 64:
+        raise ProjectError("brushes must be a list")
+    seen = set()
+    for brush in brushes:
+        if not (isinstance(brush, dict) and set(brush) == {"id", "name", "paints", "joins", "tiles"}):
+            raise ProjectError("each brush needs exactly id, name, paints, joins and tiles")
+        if not isinstance(brush["id"], str) or check_id(brush["id"]) in seen:
+            raise ProjectError(f"duplicate or bad brush id {brush['id']!r}")
+        seen.add(brush["id"])
+        if not (isinstance(brush["name"], str) and 1 <= len(brush["name"].strip()) <= 24):
+            raise ProjectError("brush name must be 1-24 characters")
+        for key in ("paints", "joins"):
+            ids = brush[key]
+            if not (isinstance(ids, list) and ids and all(
+                    type(i) is int and 0 <= i <= build_rom.TERRAIN_MAX_ID for i in ids)):
+                raise ProjectError(f"brush {key} must be a non-empty list of terrain ids")
+        tiles = brush["tiles"]
+        if not (isinstance(tiles, list) and len(tiles) == 16 and all(
+                type(t) is int and 0 <= t < 4096 and t % 4 == 0 for t in tiles)):
+            raise ProjectError("brush tiles must be 16 tile values")
+
+
 class ProjectStore(CampaignMixin):
     def __init__(self, root=None):
         self.root = Path(root or os.environ.get("FE8_PROJECTS_DIR") or ROOT / "projects")
@@ -280,6 +304,129 @@ class ProjectStore(CampaignMixin):
             write_json(directory / f"{group}.json", data)
             self._touch(directory)
             return data
+
+    # ---------- Terrains ----------
+
+    def _terrain_overrides(self, directory):
+        return read_json(directory / "terrains.json", {}).get("terrains", {})
+
+    def get_terrains(self, slug):
+        with self.lock:
+            overrides = self._terrain_overrides(self.path(slug))
+        return {"format": 1, "terrains": overrides, "vanilla": rom_assets.terrains(),
+                "groups": [{"id": g, "label": label} for g, label, _ in build_rom.MOVE_GROUPS],
+                "firstNewId": build_rom.TERRAIN_COUNT, "maxId": build_rom.TERRAIN_MAX_ID}
+
+    def put_terrains(self, slug, data):
+        """Replace all overrides. Values equal to vanilla are dropped (Reset to Vanilla)."""
+        require_object(data)
+        try:
+            entries = build_rom.check_terrains(data.get("terrains"))
+        except build_rom.BuildError as error:
+            raise ProjectError(str(error))
+        vanilla = rom_assets.terrains()
+        stored = {}
+        for number, entry in sorted(entries.items()):
+            if number < len(vanilla):
+                base = vanilla[number]
+                entry = {k: v for k, v in entry.items() if k != "costs" and v != base[k]}
+                costs = {g: c for g, c in entries[number].get("costs", {}).items() if c != base["costs"][g]}
+                if costs:
+                    entry["costs"] = costs
+                if not entry:
+                    continue
+            stored[str(number)] = entry
+        with self.lock:
+            directory = self.path(slug)
+            for path in sorted((directory / "tilesets").glob("*.json")):
+                for terrain in read_json(path).get("terrain", {}).values():
+                    if terrain >= len(vanilla) and str(terrain) not in stored:
+                        raise ProjectError(f"terrain {terrain:#04x} is still used by tileset {path.stem}")
+            write_json(directory / "terrains.json", {"format": 1, "terrains": stored})
+            self._touch(directory)
+        return self.get_terrains(slug)
+
+    def terrain_names(self, slug):
+        """Display name per terrain id, including the project's renames and additions."""
+        with self.lock:
+            overrides = self._terrain_overrides(self.path(slug))
+        names = list(rom_assets.TERRAIN_NAMES)
+        for key, entry in sorted(overrides.items(), key=lambda pair: int(pair[0])):
+            number = int(key)
+            names += [f"Terrain {i}" for i in range(len(names), number + 1)]
+            names[number] = entry.get("name", names[number])
+        return names
+
+    # ---------- Tileset configs ----------
+
+    @staticmethod
+    def _tileset(tileset_id):
+        entry = next((t for t in rom_assets.tilesets() if t["id"] == tileset_id), None)
+        if entry is None:
+            raise NotFound(f"no tileset {tileset_id}")
+        return entry
+
+    def get_tileset_config(self, slug, tileset_id):
+        entry = self._tileset(tileset_id)
+        with self.lock:
+            stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+        return {"format": 1, "tileset": tileset_id, "config": entry["config"],
+                "shared": [t["id"] for t in rom_assets.tilesets()
+                           if t["config"] == entry["config"] and t["id"] != tileset_id],
+                "terrain": stored.get("terrain", {}), "brushes": stored.get("brushes", [])}
+
+    def put_tileset_config(self, slug, tileset_id, data):
+        """Save one tileset's brushes and the terrain assignments of its config.
+
+        Tilesets sharing a config share its terrain table in the ROM, so the
+        assignments are written to each of them.
+        """
+        require_object(data)
+        entry = self._tileset(tileset_id)
+        current = self.get_tileset_config(slug, tileset_id)
+        terrain = data.get("terrain", current["terrain"])
+        brushes = data.get("brushes", current["brushes"])
+        with self.lock:
+            directory = self.path(slug)
+            known = set(range(build_rom.TERRAIN_COUNT)) | {int(k) for k in self._terrain_overrides(directory)}
+            vanilla = entry["terrain"]
+            if not (isinstance(terrain, dict) and all(
+                    k.isdigit() and str(int(k)) == k and int(k) < 1024 and type(v) is int and v in known
+                    for k, v in terrain.items())):
+                raise ProjectError("terrain must map metatiles 0..1023 to defined terrain ids")
+            terrain = {k: v for k, v in sorted(terrain.items(), key=lambda p: int(p[0]))
+                       if v != vanilla[int(k)]}
+            check_brushes(brushes)
+            for other in rom_assets.tilesets():
+                if other["config"] != entry["config"]:
+                    continue
+                path = directory / "tilesets" / f"{other['id']}.json"
+                kept = brushes if other["id"] == tileset_id else read_json(path, {}).get("brushes", [])
+                if terrain or kept:
+                    write_json(path, {"format": 1, "tileset": other["id"], "config": entry["config"],
+                                      "terrain": terrain, "brushes": kept})
+                else:
+                    path.unlink(missing_ok=True)
+            self._touch(directory)
+        return self.get_tileset_config(slug, tileset_id)
+
+    def tilesets(self, slug):
+        """Vanilla tilesets with the project's terrain assignments applied."""
+        result = []
+        for entry in rom_assets.tilesets():
+            terrain = list(entry["terrain"])
+            for metatile, number in self.get_tileset_config(slug, entry["id"])["terrain"].items():
+                terrain[int(metatile)] = number
+            result.append({**entry, "terrain": terrain})
+        return result
+
+    def brushes(self, slug, tileset_id):
+        """Custom brushes first (they win terrain ownership), then the other vanilla ones."""
+        custom = self.get_tileset_config(slug, tileset_id)["brushes"]
+        replaced = {b["id"] for b in custom}
+        return ([{**b, "source": "project"} for b in custom]
+                + [{**b, "source": "base"} for b in rom_assets.autotile_brushes(tileset_id)
+                   if b["id"] not in replaced])
 
     # ---------- Build ----------
 

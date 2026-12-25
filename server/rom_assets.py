@@ -217,6 +217,25 @@ def tilesets():
     return result
 
 
+@lru_cache(maxsize=1)
+def terrains():
+    """Vanilla terrains 0x00..0x40 with their ground-unit bonuses and movement costs."""
+    rom = load()
+
+    def signed(offset):
+        return struct.unpack_from("<b", rom.data, offset)[0]
+
+    result = []
+    for i in range(build_rom.TERRAIN_COUNT):
+        name = message(rom, rom.u16(build_rom.TERRAIN_NAME_TABLE + 2 * i)).strip()
+        entry = {"id": i, "name": name or TERRAIN_NAMES[i], "label": TERRAIN_NAMES[i]}
+        for stat, (ground, _) in build_rom.BONUS_TABLES.items():
+            entry[stat] = signed(ground + i)
+        entry["costs"] = {group: signed(tables[0] + i) for group, _, tables in build_rom.MOVE_GROUPS}
+        result.append(entry)
+    return result
+
+
 @lru_cache(maxsize=32)
 def autotile_brushes(tileset_id):
     """16 tiles per brush, indexed by the N/E/S/W bitmask of joined neighbours.

@@ -1438,3 +1438,91 @@ body {
   grid-template-columns: repeat(3, 1fr);
   gap: 2px 12px;
 }
+
+/* ---------- Terrains & Tilesets ---------- */
+
+.fe-terrains {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 12px 16px 48px;
+}
+
+.fe-terrains-grid {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+.fe-terrains-grid--tiles { grid-template-columns: minmax(0, 1fr) 360px; }
+
+@media (max-width: 960px) {
+  .fe-terrains-grid { grid-template-columns: 1fr; }
+}
+
+.fe-terrain-list {
+  max-height: 65vh;
+  overflow: auto;
+  margin-top: 8px;
+}
+
+.fe-terrain-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 8px;
+  border: 2px solid transparent;
+  background: none;
+  color: var(--fe-text-light);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fe-terrain-item:hover,
+.fe-terrain-item.is-selected {
+  border-color: var(--fe-gold-bright);
+  background: var(--fe-navy-800);
+}
+
+.fe-terrain-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--fe-navy-border);
+}
+
+.fe-terrain-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.fe-terrain-sheet { max-height: 70vh; }
+
+.fe-brush-slots {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.fe-brush-slot {
+  display: grid;
+  justify-items: center;
+  padding: 4px;
+  border: 2px solid var(--fe-navy-600);
+  background: var(--fe-navy-950);
+  color: var(--fe-text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fe-brush-slot.is-selected { border-color: var(--fe-gold-bright); }
+
+.fe-brush-sample {
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
+}

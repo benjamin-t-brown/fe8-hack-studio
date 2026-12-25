@@ -400,6 +400,102 @@ assert.equal(grown.tiles[21], 80);
         for tileset in tilesets:
             self.assert_png(f"/api/tilesets/{tileset['id']}.png", (512, 512))
 
+    def test_terrains(self):
+        self.ok("POST", "/api/projects", {"name": "S", "template": "starter"}, 201)
+        base = "/api/projects/s"
+        data = self.ok("GET", f"{base}/terrains")
+        vanilla = data["vanilla"]
+        self.assertEqual((len(vanilla), data["terrains"]), (65, {}))
+        plains, forest, river = vanilla[1], vanilla[0x0C], vanilla[0x10]
+        self.assertEqual((plains["def"], plains["avo"], plains["costs"]["foot"]), (0, 0, 1))
+        self.assertEqual((forest["def"], forest["avo"], forest["costs"]["foot"],
+                          forest["costs"]["flier"]), (1, 20, 2, 1))
+        self.assertEqual((river["costs"]["cavalry"], river["costs"]["foot"], river["costs"]["water"]), (-1, -1, 2))
+        self.assertEqual(forest["name"], "Forest")
+
+        new = {"name": "Conveyor", "def": 2, "avo": 5, "res": 1, "costs": {"foot": 3, "cavalry": -1}}
+        saved = self.ok("PUT", f"{base}/terrains", {"terrains": {
+            "12": {"name": "Deep Wood", "def": 3, "avo": 20, "costs": {"foot": 2, "mage": 4}},
+            "1": {"def": 0, "costs": {"foot": 1}},  # all vanilla: dropped
+            "65": new}})["terrains"]
+        self.assertEqual(saved, {"12": {"name": "Deep Wood", "def": 3, "costs": {"mage": 4}}, "65": new})
+        names = self.ok("GET", f"{base}/terrain-names")
+        self.assertEqual((names[12], names[65]), ("Deep Wood", "Conveyor"))
+        for bad in ({"200": new}, {"65": {"def": 1}}, {"1": {"def": 999}}, {"1": {"costs": {"foot": 16}}},
+                    {"1": {"costs": {"boat": 1}}}, {"1": {"base": 2}}):
+            self.ok("PUT", f"{base}/terrains", {"terrains": bad}, 400)
+
+        # Metatile assignments and custom brushes, on the starter map's tileset.
+        game_map = self.ok("GET", f"{base}/maps/ch01")
+        tileset = next(t for t in self.ok("GET", f"{base}/tilesets")
+                       if all(t[k] == v for k, v in game_map["tileset"].items()))
+        url = f"{base}/tileset-configs/{tileset['id']}"
+        tile = game_map["legend"][game_map["rows"][0][0]]
+        brush = {"id": "belt", "name": "Belt", "paints": [65], "joins": [65], "tiles": [tile] * 16}
+        config = self.ok("PUT", url, {"terrain": {str(tile >> 2): 65}, "brushes": [brush]})
+        self.assertEqual((config["terrain"], config["brushes"]), ({str(tile >> 2): 65}, [brush]))
+        for other in config["shared"]:
+            self.assertEqual(self.ok("GET", f"{base}/tileset-configs/{other}")["terrain"], config["terrain"])
+        for bad in ({"terrain": {"0": 66}}, {"terrain": {"1024": 1}}, {"brushes": [{**brush, "tiles": [0]}]},
+                    {"brushes": [brush, brush]}, {"brushes": [{**brush, "paints": []}]}):
+            self.ok("PUT", url, bad, 400)
+        self.assertIn("still used", self.ok("PUT", f"{base}/terrains", {"terrains": {}}, 400)["error"])
+
+        # Every vanilla brush the editor lists can be customised: its five stored fields.
+        stored = ("id", "name", "paints", "joins", "tiles")
+        vanilla_brushes = [b for b in self.ok("GET", f"{base}/tilesets/{tileset['id']}/brushes")
+                           if b["source"] == "base"]
+        self.assertTrue(vanilla_brushes)
+        custom = [{key: b[key] for key in stored} for b in vanilla_brushes]
+        custom[0] = {**custom[0], "name": "Mine", "tiles": [tile] * 16}
+        self.assertEqual(self.ok("PUT", url, {"brushes": [brush, *custom]})["brushes"], [brush, *custom])
+        listed = self.ok("GET", f"{base}/tilesets/{tileset['id']}/brushes")
+        self.assertEqual([(b["id"], b["source"]) for b in listed],
+                         [(b["id"], "project") for b in [brush, *custom]])
+        self.ok("PUT", url, {"brushes": [brush]})
+
+        self.start()  # everything came from disk
+        effective = next(t for t in self.ok("GET", f"{base}/tilesets") if t["id"] == tileset["id"])
+        self.assertEqual(effective["terrain"][tile >> 2], 65)
+        brushes = self.ok("GET", f"{base}/tilesets/{tileset['id']}/brushes")
+        self.assertEqual((brushes[0]["id"], brushes[0]["source"]), ("belt", "project"))
+
+        self.ok("POST", f"{base}/build", {})
+        out = self.dir / "s" / "build"
+        rom = (out / "MyHack.gba").read_bytes()
+        hooks = json.loads((out / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(hooks["terrains"]["count"], 66)
+
+        def pointer(offset):
+            return struct.unpack_from("<I", rom, offset)[0] - build_rom.GBA
+
+        blob = build_rom.lz77_decompress(rom, pointer(build_rom.ASSET_TABLE + 4 * tileset["config"]))
+        self.assertEqual(blob[0x2000 + (tile >> 2)], 65)
+        # Class 1 (a foot lord): relocated movement and bonus tables.
+        record = rom_assets.CLASS_TABLE
+        move, avo, defense = (pointer(record + at) for at in (0x38, 0x44, 0x48))
+        self.assertNotEqual(move, 0x80B808)
+        self.assertEqual((rom[move + 65], rom[move + 12], rom[move + 1]), (3, 2, 1))
+        self.assertEqual((rom[avo + 65], rom[defense + 65], rom[defense + 12]), (5, 2, 3))
+        for offset, _ in build_rom.MOVE_LOOP_BOUNDS:
+            self.assertEqual(rom[offset], 65)
+        names_at = pointer(0x1A254)
+        for terrain, expected in ((12, "Deep Wood"), (65, "Conveyor")):
+            msg = struct.unpack_from("<H", rom, names_at + 2 * terrain)[0]
+            self.assertEqual(rom_assets.message(rom_assets.Rom(rom), msg), expected)
+
+        # Vanilla-only overrides are edited in place; Reset to Vanilla drops them.
+        self.ok("PUT", url, {"terrain": {}, "brushes": []})
+        self.assertEqual(self.ok("PUT", f"{base}/terrains", {"terrains": {
+            "12": {"costs": {"knight": -1}}}})["terrains"], {"12": {"costs": {"knight": -1}}})
+        self.ok("POST", f"{base}/build", {})
+        rom = (out / "MyHack.gba").read_bytes()
+        self.assertEqual(pointer(record + 0x38), 0x80B808)
+        for table in build_rom.MOVE_GROUPS[1][2]:  # knight: normal, rain, snow
+            self.assertEqual(rom[table + 12], 0xFF)
+        self.assertEqual(rom[build_rom.MOVE_LOOP_BOUNDS[0][0]], 0x40)
+        self.assertEqual(self.ok("PUT", f"{base}/terrains", {"terrains": {}})["terrains"], {})
+
     def test_map_sprites(self):
         images = {faction: self.assert_png(f"/api/sprites/map/1.png?faction={faction}", (16, 16))
                   for faction in ("player", "enemy", "npc")}

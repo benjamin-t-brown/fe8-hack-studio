@@ -66,6 +66,16 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_item(m["slug"], int(m["num"]), b, rom_assets.catalog()["items"]))),
     ("DELETE", rf"/api/projects/{SLUG}/items/{NUM}", lambda s, m, q, b: reply(
         s.delete_item(m["slug"], int(m["num"]), rom_assets.catalog()["items"]))),
+    ("GET", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.get_terrains(m["slug"]))),
+    ("PUT", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.put_terrains(m["slug"], b))),
+    ("GET", rf"/api/projects/{SLUG}/terrain-names", lambda s, m, q, b: reply(s.terrain_names(m["slug"]))),
+    ("GET", rf"/api/projects/{SLUG}/tileset-configs/{NUM}", lambda s, m, q, b: reply(
+        s.get_tileset_config(m["slug"], int(m["num"])))),
+    ("PUT", rf"/api/projects/{SLUG}/tileset-configs/{NUM}", lambda s, m, q, b: reply(
+        s.put_tileset_config(m["slug"], int(m["num"]), b))),
+    ("GET", rf"/api/projects/{SLUG}/tilesets", lambda s, m, q, b: reply(s.tilesets(m["slug"]))),
+    ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
+        s.brushes(m["slug"], int(m["num"])))),
     ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(
         s.build(m["slug"], rom_assets.base_rom_path()))),
     ("GET", rf"/api/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(

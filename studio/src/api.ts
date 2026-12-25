@@ -132,6 +132,37 @@ export interface ItemCatalog {
   nextId: number | null;
 }
 
+export interface TerrainStats {
+  name: string;
+  def: number;
+  avo: number;
+  res: number;
+  /** Movement cost per group id; -1 is impassable. */
+  costs: Record<string, number>;
+}
+
+export interface TerrainOverride extends Partial<TerrainStats> {
+  /** New terrains: vanilla terrain whose battle background they borrow. */
+  base?: number;
+}
+
+export interface TerrainsData {
+  terrains: Record<string, TerrainOverride>;
+  vanilla: Array<TerrainStats & { id: number; label: string }>;
+  groups: Array<{ id: string; label: string }>;
+  firstNewId: number;
+  maxId: number;
+}
+
+export interface TilesetConfig {
+  tileset: number;
+  /** Other tilesets that share this one's terrain table. */
+  shared: number[];
+  /** Metatile index -> terrain id, only where it differs from vanilla. */
+  terrain: Record<string, number>;
+  brushes: Brush[];
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -187,9 +218,17 @@ export const api = {
     request<ItemDoc>("PUT", `${project(slug)}/items/${id}`, fields),
   deleteItem: (slug: string, id: number) => request<unknown>("DELETE", `${project(slug)}/items/${id}`),
   build: (slug: string) => request<{ chapters: string[] }>("POST", `${project(slug)}/build`, {}),
-  getTilesets: () => request<Array<TilesetInfo & { terrain: number[] }>>("GET", "/tilesets"),
-  getBrushes: (tileset: number) => request<Brush[]>("GET", `/tilesets/${tileset}/brushes`),
-  getTerrainNames: () => request<string[]>("GET", "/terrain"),
+  getProjectTilesets: (slug: string) =>
+    request<Array<TilesetInfo & { terrain: number[] }>>("GET", `${project(slug)}/tilesets`),
+  getBrushes: (slug: string, tileset: number) => request<Brush[]>("GET", `${project(slug)}/tilesets/${tileset}/brushes`),
+  getTerrainNames: (slug: string) => request<string[]>("GET", `${project(slug)}/terrain-names`),
+  getTerrains: (slug: string) => request<TerrainsData>("GET", `${project(slug)}/terrains`),
+  putTerrains: (slug: string, terrains: TerrainsData["terrains"]) =>
+    request<TerrainsData>("PUT", `${project(slug)}/terrains`, { terrains }),
+  getTilesetConfig: (slug: string, tileset: number) =>
+    request<TilesetConfig>("GET", `${project(slug)}/tileset-configs/${tileset}`),
+  putTilesetConfig: (slug: string, tileset: number, config: Pick<TilesetConfig, "terrain" | "brushes">) =>
+    request<TilesetConfig>("PUT", `${project(slug)}/tileset-configs/${tileset}`, config),
 };
 
 export const assetUrl = {

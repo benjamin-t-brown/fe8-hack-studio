@@ -14,6 +14,8 @@ export interface Brush {
   /** Terrain ids its tiles visually connect to. */
   joins: number[];
   tiles: number[];
+  /** "project" for a custom brush, "base" for one learned from vanilla maps. */
+  source?: "base" | "project";
 }
 
 export interface Grid {

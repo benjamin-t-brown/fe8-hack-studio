@@ -79,7 +79,7 @@ export function drawMetatile(
 }
 
 /** Stable, distinct overlay colour per terrain id. */
-const terrainColour = (id: number) => `hsla(${(id * 67) % 360}, 80%, 50%, 0.45)`;
+export const terrainColour = (id: number) => `hsla(${(id * 67) % 360}, 80%, 50%, 0.45)`;
 
 export class MapCanvas {
   readonly element = document.createElement("canvas");

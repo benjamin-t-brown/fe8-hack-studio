@@ -181,11 +181,14 @@ export function saveActiveMap(): Promise<void> | null {
 
 async function loadProject(slug: string): Promise<ProjectData> {
   const cached = projectsCache.get(slug);
-  if (cached) return cached;
+  if (cached) {
+    await refreshTerrain(cached);
+    return cached;
+  }
   const [catalog, tilesets, terrainNames, units, items, folders] = await Promise.all([
     api.getCatalog(slug),
-    api.getTilesets(),
-    api.getTerrainNames(),
+    api.getProjectTilesets(slug),
+    api.getTerrainNames(slug),
     api.getUnits(slug),
     api.getItems(slug),
     api.getFolders(slug),
@@ -208,6 +211,16 @@ async function loadProject(slug: string): Promise<ProjectData> {
   return data;
 }
 
+/** Pick up terrain and brush edits made in the Terrains & Tilesets app, keeping unsaved map edits. */
+async function refreshTerrain(data: ProjectData): Promise<void> {
+  [data.tilesets, data.terrainNames] = await Promise.all([
+    api.getProjectTilesets(data.slug),
+    api.getTerrainNames(data.slug),
+  ]);
+  data.brushes.clear();
+  if (data.map) await loadBrushes(data, data.map.edit.tileset);
+}
+
 const sameTileset = (a: TilesetIds, b: TilesetIds) =>
   a.obj1 === b.obj1 && a.obj2 === b.obj2 && a.palette === b.palette && a.config === b.config;
 
@@ -221,7 +234,7 @@ async function loadBrushes(data: ProjectData, ids: TilesetIds): Promise<Brush[]>
   const { id } = tilesetOf(data, ids);
   let brushes = data.brushes.get(id);
   if (!brushes) {
-    brushes = await api.getBrushes(id);
+    brushes = await api.getBrushes(data.slug, id);
     data.brushes.set(id, brushes);
   }
   return brushes;

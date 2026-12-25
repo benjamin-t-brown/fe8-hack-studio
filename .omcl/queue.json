@@ -721,10 +721,201 @@
         "rationale": "FE8 terrain cost/bonus table extraction, visual metatile terrain painter, custom auto-tile brush editor, and ROM packing."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-25T22:39:43Z",
+          "finished_at": "2026-12-25T22:53:38Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-03B/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 528.4,
+            "status": "DONE",
+            "summary": "STUDIO-03B is implemented and all three required commands pass.\n\n**Backend**\n- Vanilla Def/Avo/Res and movement costs for the 65 terrains are read from the base ROM.\n- Added GET/PUT `/terrains` and `/tileset-configs/{id}`. Values equal to vanilla are dropped, which is how Reset to Vanilla works.\n- Added project-scoped `/terrain-names`, `/tilesets` and `/tilesets/{id}/brushes`, so the Map Editor sees the edits.\n\n**Build (`tools/build_rom.py`)**\n- Vanilla stat and cost edits are patched in place, and tileset terrain assignments are recompressed and repointed.\n- Net-new terrains (`0x41..0x7F`) move every terrain-indexed table to free space and extend it.\n\n**Frontend**\n- New Terrains & Tilesets app. It saves every change immediately.\n- The Map Editor reloads terrain data and brushes when you return to it, keeping unsaved map edits.\n\n**Verification beyond the required commands**\n- `tools/test_rom.py` passes, including the mGBA and `super-sacred-stones` runs.\n- The mGBA playthrough also passed with every plains tile turned into net-new terrain `0x41`.\n- A headless Edge run covered creating a terrain, painting a metatile, creating a brush and seeing it in the Map Editor, with no page errors. Drag painting and 1x/3x zoom were not exercised.\n\n**Things to know**\n- **Game code is now patched:** net-new terrains need the bound of four move-cost copy loops raised. The design doc previously said no game code is patched, and I updated it.\n- **Native engine:** `super-sacred-stones` compiles the class terrain tables in, so it does not pick up stat or cost edits and does not support net-new terrain IDs.\n- **Shared tilesets:** tilesets that use the same ROM config share terrain assignments. Brushes stay per tileset.\n- **Movement groups:** the six groups map onto the ROM's finer class tables (mapping is in the design doc). A changed cost applies in all weathers. The Foot value shown comes from the unpromoted foot table, where rivers are impassable.\n- **Renames:** new and renamed terrain names use empty vanilla message slots, about 40 in total.\n- **Files outside the expected list:** `MapEditorView.ts`, `MapCanvas.ts`, `api.ts`, `autotile.ts`, `fe-ui.css` and the design doc also changed.",
+            "files_changed": [
+              "server/rom_assets.py",
+              "server/projects.py",
+              "server/app.py",
+              "server/test_server.py",
+              "tools/build_rom.py",
+              "studio/src/views/TerrainsView.ts",
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/main.ts",
+              "studio/src/api.ts",
+              "studio/src/autotile.ts",
+              "studio/src/components/MapCanvas.ts",
+              "studio/src/ui/fe-ui.css",
+              "docs/DESIGN-HACK-STUDIO.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "16 tests OK, including the new test_terrains."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build clean (run as npm from Git Bash)."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "build/MyHack.gba built: 644 bytes of new data, 9 repointed entries."
+              },
+              {
+                "command": "python tools/test_rom.py",
+                "passed": true,
+                "notes": "All mGBA and super-sacred-stones checks passed."
+              },
+              {
+                "command": "mGBA playthrough with all plains metatiles set to net-new terrain 0x41 (temporary script)",
+                "passed": true,
+                "notes": "All 5 mGBA checks passed."
+              },
+              {
+                "command": "headless Edge UI smoke test (temporary script)",
+                "passed": true,
+                "notes": "Terrain, metatile assignment and brush saved; brush listed in Map Editor; no page errors. Spawned processes stopped."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 305.96,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Strong overall implementation of STUDIO-03B: ROM terrain extraction, weather/class table mapping, in-place vanilla overrides, net-new terrain table relocation + Thumb loop bound patching, LZ77 tileset config repointing, Map Editor refresh, and all three verification commands pass. Requesting changes for one major bug in TerrainsView.ts: editing any vanilla auto-tile brush fails with HTTP 400 because putConfig() leaves the \"sampled\" key from rom_assets.autotile_brushes() in the PUT payload, which server/projects.py check_brushes() rejects. Also noted a minor tileset-id capture race in putConfig()/saveTerrain().",
+            "acceptance_checks": [
+              {
+                "criterion": "Vanilla terrain Def/Avo/Res and Movement Cost tables load cleanly from the FE8 US ROM; edits and net-new terrains (0x41+) save cleanly to project JSON with Reset to Vanilla support.",
+                "evidence": "Verified rom_assets.terrains() extracts all 65 vanilla terrains (0x00..0x40) with accurate ground Def/Avo/Res and movement group costs from the FE8 US ROM; verified MOVE_GROUPS weather indices (0/17/33), BONUS_TABLES, SPARE_MESSAGES (42 empty slots), and MOVE_LOOP_BOUNDS against the base ROM; verified PUT /api/projects/{slug}/terrains drops vanilla-equal values (Reset to Vanilla), validates overrides and net-new terrains 0x41..0x7F, and compiles cleanly in tools/build_rom.py (both in-place vanilla edits and relocated/extended tables for net-new IDs).",
+                "passed": true
+              },
+              {
+                "criterion": "Tileset metatile terrain assignments and custom auto-tile brushes edit visually, save to disk, and immediately apply in the Map Editor.",
+                "evidence": "Metatile terrain painting (1x/2x/3x zoom, grid/overlay, shared config syncing), creating brand-new brushes, and MapEditorView refresh (terrainsSaved + refreshTerrain) are implemented. However, editing any vanilla auto-tile brush (the default selection in the Auto-Tile Brushes panel) fails with HTTP 400: GET /api/projects/{slug}/tilesets/{id}/brushes returns vanilla brushes with a \"sampled\" key from rom_assets.autotile_brushes(), TerrainsView.ts putConfig() only strips \"source\" before PUT /api/projects/{slug}/tileset-configs/{id}, and server/projects.py check_brushes() rejects any key outside {\"id\", \"name\", \"paints\", \"joins\", \"tiles\"} (reproduced directly against ProjectStore: ProjectError: each brush needs exactly id, name, paints, joins and tiles).",
+                "passed": false
+              },
+              {
+                "criterion": "python server/test_server.py, npm.cmd --prefix studio run build, and python tools/build_rom.py all pass cleanly.",
+                "evidence": "Ran all three commands directly: python server/test_server.py (16 tests OK in 30.98s), npm.cmd --prefix studio run build (tsc --noEmit + vite build succeeded cleanly), and python tools/build_rom.py (built build/MyHack.gba, exit code 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "Editing any vanilla auto-tile brush in the Tilesets tab (changing its name, paints/joins terrains, or assigning any of its 16 tile slots) always fails with HTTP 400 (\"each brush needs exactly id, name, paints, joins and tiles\"). GET /api/projects/{slug}/tilesets/{id}/brushes returns vanilla brushes containing the extra \"sampled\" field from rom_assets.autotile_brushes(), but putConfig() in TerrainsView.ts only strips \"source\" (`brushes.map(({ source: _, ...brush }) => brush)`), leaving \"sampled\" in the PUT body rejected by check_brushes() in server/projects.py.",
+                "file": "studio/src/views/TerrainsView.ts",
+                "required_fix": "In putConfig(), construct each stored brush with only the five schema fields (`brushes.map(({ id, name, paints, joins, tiles }) => ({ id, name, paints, joins, tiles }))`), and add a test case in server/test_server.py (test_terrains) that customizes a vanilla brush returned by GET /api/projects/{slug}/tilesets/{id}/brushes via PUT /api/projects/{slug}/tileset-configs/{id}.",
+                "severity": "major"
+              },
+              {
+                "description": "In putConfig() and saveTerrain(), `const { id } = tileset()` is evaluated inside the queued async callback instead of when the user triggers the edit. If the user switches tilesets before an earlier queued save runs, the save writes to the newly selected tileset instead of the one that was edited.",
+                "file": "studio/src/views/TerrainsView.ts",
+                "required_fix": "Capture `const { id } = tileset()` synchronously before calling `queue(...)` in both `putConfig` and `saveTerrain`, and only call `loadTileset()` if `tileset().id === id` (or refresh `current` for the active tileset).",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-25T22:53:38Z",
+          "finished_at": "2026-12-25T22:59:10Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-03B/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 140.58,
+            "status": "DONE",
+            "summary": "Fixed both review findings in STUDIO-03B. All three required commands pass.\n\n- **Vanilla brush edits (major):** they no longer fail with HTTP 400. The editor now stores only `id`, `name`, `paints`, `joins` and `tiles`, dropping the `source` and `sampled` fields the brushes endpoint adds. `test_terrains` now customizes every vanilla brush of the starter tileset through the API.\n- **Tileset-switch race (minor):** the tileset id is now captured when the edit is made, not when the queued save runs. Each save also applies its change to the latest server config, so quick back-to-back edits don't overwrite each other.\n\nA headless Edge run against the real server and Vite passed these steps:\n- renaming a vanilla brush and assigning two of its tile slots;\n- adding joined and painted terrains;\n- drag painting at 1x, 2x and 3x;\n- seeing the custom brushes in the Map Editor;\n- resetting a custom brush.\n\nIts \"no page or HTTP errors\" check failed only on a 404 for `/favicon.ico`. Switching tilesets while a save was still pending was not exercised.\n\nLimits carried over from attempt 1:\n- Net-new terrains (`0x41+`) require patching the bounds of four move-cost copy loops in game code; the design doc says so.\n- `super-sacred-stones` uses its compiled-in class terrain tables, so it does not pick up stat or cost edits or support net-new terrain IDs.\n- Tilesets sharing a ROM config share terrain assignments; brushes are per tileset.\n- A changed movement cost applies in all weathers.\n- New and renamed terrain names use empty vanilla message slots, about 40 in total.\n- `tools/test_rom.py` was not re-run in this attempt; the changes here are only in the frontend and tests.",
+            "files_changed": [
+              "server/rom_assets.py",
+              "server/projects.py",
+              "server/app.py",
+              "server/test_server.py",
+              "tools/build_rom.py",
+              "studio/src/views/TerrainsView.ts",
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/components/MapCanvas.ts",
+              "studio/src/main.ts",
+              "studio/src/api.ts",
+              "studio/src/autotile.ts",
+              "studio/src/ui/fe-ui.css",
+              "docs/DESIGN-HACK-STUDIO.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "16 tests OK, including the new vanilla-brush customization case."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Vite production build succeeded."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "build/MyHack.gba built (patch 733 bytes)."
+              },
+              {
+                "command": "headless Edge end-to-end run (temporary script, removed afterwards)",
+                "passed": true,
+                "notes": "All feature steps passed. The only error logged was a 404 for /favicon.ico, which tripped the script's zero-error check. Server, Vite and Edge were stopped."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 190.75,
+            "verdict": "APPROVE",
+            "summary": "Independent review of STUDIO-03B (attempt 2) approves the implementation. Vanilla FE8 US terrain Def/Avo/Res, weather-grouped movement cost tables, spare message slots, table pointer alignment, and move-cost loop bounds were verified directly against the base ROM. Backend CRUD, ROM compilation (in-place vanilla edits, relocated extended tables for net-new 0x41+ terrains, and repointed LZ77 tileset configs), and the zero-React Terrains & Tilesets UI (including Map Editor live refresh) meet all acceptance criteria. Both prior review issues (HTTP 400 when saving customized vanilla brushes due to extra source/sampled keys, and tileset-switch/back-to-back save races) are resolved, and all three verification commands pass cleanly.",
+            "acceptance_checks": [
+              {
+                "criterion": "Vanilla terrain Def/Avo/Res and Movement Cost tables load cleanly from the FE8 US ROM; edits and net-new terrains (0x41+) save cleanly to project JSON with Reset to Vanilla support.",
+                "evidence": "Verified server/rom_assets.py terrains() and tools/build_rom.py MOVE_GROUPS/BONUS_TABLES/TERRAIN_NAME_TABLE/SPARE_MESSAGES/MOVE_LOOP_BOUNDS directly against the FE8 US base ROM (all 16 movement weather triples (n, n+17, n+33), bonus table indices 49..54, 42 empty spare messages, and 4 cmp #0x40 loop bounds match; zero non-4-byte-aligned references). Verified server/projects.py get_terrains/put_terrains drops fields matching vanilla (Reset to Vanilla), enforces in-use checks when deleting net-new terrains, and studio/src/views/TerrainsView.ts exposes all 65 vanilla terrains + New Terrain (0x41..0x7F) with Name, Def/Avo/Res, 6 movement groups (1..15 or Impassable), and Reset to Vanilla / Delete Terrain modals. Covered by server/test_server.py::test_terrains.",
+                "passed": true
+              },
+              {
+                "criterion": "Tileset metatile terrain assignments and custom auto-tile brushes edit visually, save to disk, and immediately apply in the Map Editor.",
+                "evidence": "Verified GET/PUT /api/projects/{slug}/tileset-configs/{id}, project-scoped tilesets/brushes/terrain-names endpoints, and TerrainsView.ts Tilesets tab (feTilesetPicker, 1x/2x/3x zoom, Grid & Terrain overlay, click/drag painting, right-click eyedropper, 16-slot cardinal-bitmask brush editor with live preview). Confirmed Attempt 1 fixes: saveBrush strips response-only source/sampled fields so customizing vanilla brushes succeeds (tested across all vanilla brushes in test_terrains), and saveConfig captures tileset id at edit time and merges onto fresh server state so tileset switches and rapid sequential edits do not clobber each other. Confirmed studio/src/main.ts awaits terrainsSaved() before mounting MapEditorView and MapEditorView.ts refreshTerrain() reloads tilesets, terrain names, and brushes on view entry.",
+                "passed": true
+              },
+              {
+                "criterion": "python server/test_server.py, npm.cmd --prefix studio run build, and python tools/build_rom.py all pass cleanly.",
+                "evidence": "Ran all three verification commands directly: python server/test_server.py passed (Ran 16 tests in 30.375s, OK, exit 0), npm.cmd --prefix studio run build passed (tsc --noEmit && vite build succeeded in 588ms, exit 0), and python tools/build_rom.py passed (built build/MyHack.gba: 644 bytes of new data, 9 repointed entries, patch 733 bytes, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1166.19
     },
     {
       "id": "STUDIO-04",
