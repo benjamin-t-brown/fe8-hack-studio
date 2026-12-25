@@ -384,6 +384,11 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let dragged: Placement | null = null;
   let stroke: string | null = null;
   let sheetScroll = 0;
+  let sheetScrollX = 0;
+  let sheetZoom = 1;
+  let sheetGrid = false;
+  let stamp: { width: number; height: number; tiles: number[] } | null = null;
+  let pickingRect = false;
 
   const session = () => data.map!;
   const edit = () => session().edit;
@@ -449,14 +454,33 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   };
 
   // ----- Painting -----
+  const stampAt = (origin: Cell) => {
+    if (!stamp) return;
+    const grid = floor().grid;
+    for (let dy = 0; dy < stamp.height; dy++) {
+      const y = origin.y + dy;
+      if (y < 0 || y >= grid.height) continue;
+      for (let dx = 0; dx < stamp.width; dx++) {
+        const x = origin.x + dx;
+        if (x < 0 || x >= grid.width) continue;
+        grid.tiles[y * grid.width + x] = stamp.tiles[dy * stamp.width + dx];
+      }
+    }
+  };
+
   const paint = (cells: Array<[number, number]>) => {
     const grid = floor().grid;
+    if (paletteMode === "raw" && stamp && tool === "brush") {
+      for (const [x, y] of cells) stampAt({ x, y });
+      return;
+    }
     const brush = brushes().find((b) => b.id === brushId) ?? brushes()[0];
     if (paletteMode === "terrain" && brush) paintTerrain(grid, cells, brush, brushes(), terrainOf);
     else if (rawTile >= 0) for (const [x, y] of cells) grid.tiles[y * grid.width + x] = rawTile;
   };
 
   const pick = (cell: Cell) => {
+    stamp = null;
     const tile = floor().grid.tiles[cell.y * floor().grid.width + cell.x];
     const brush = brushOfTile(tile, brushes(), terrainOf);
     if (paletteMode === "terrain" && brush) brushId = brush.id;
@@ -466,6 +490,28 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     }
     tool = "brush";
     persist();
+  };
+
+  const captureStamp = (rect: Rect) => {
+    const w = rect.x2 - rect.x1 + 1;
+    const h = rect.y2 - rect.y1 + 1;
+    if (w === 1 && h === 1) {
+      pick({ x: rect.x1, y: rect.y1 });
+      return;
+    }
+    const grid = floor().grid;
+    const tiles: number[] = [];
+    for (let y = rect.y1; y <= rect.y2; y++) {
+      for (let x = rect.x1; x <= rect.x2; x++) {
+        tiles.push(grid.tiles[y * grid.width + x]);
+      }
+    }
+    stamp = { width: w, height: h, tiles };
+    paletteMode = "raw";
+    rawTile = tiles[0];
+    tool = "brush";
+    persist();
+    showToast(`Captured ${w}×${h} tile stamp`);
   };
 
   const placeUnit = (cell: Cell) => {
@@ -512,7 +558,15 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         showToast("Units and triggers live on the first floor until multi-floor support (HACK-02)", "danger");
         return;
       }
-      if (button === 2 && !["unit", "trigger", "portal", "block"].includes(tool)) return;
+      if (button === 2 && !["unit", "trigger", "portal", "block"].includes(tool)) {
+        // Tiled-style right-click: eyedropper on click, multi-tile stamp brush on drag
+        pickingRect = true;
+        anchor = cell;
+        preview = { x1: cell.x, y1: cell.y, x2: cell.x, y2: cell.y };
+        stroke = null;
+        draw();
+        return;
+      }
       if (tool === "select") {
         selected = cell;
         inspector = "Selection";
@@ -586,6 +640,13 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       draw();
     },
     up: () => {
+      if (pickingRect && preview) {
+        captureStamp(preview);
+        pickingRect = false;
+        anchor = preview = null;
+        renderAll();
+        return;
+      }
       if (preview && anchor) {
         if (tool === "trigger") addTrigger(preview);
         else {
@@ -596,6 +657,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           paint(cells);
         }
       }
+      pickingRect = false;
       anchor = preview = null;
       dragged = null;
       if (stroke !== null) commit(stroke);
@@ -671,7 +733,16 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       ],
       blocks: edit().blocks.filter((b) => b.floor === floorIndex),
       selected,
-      preview,
+      preview:
+        preview ??
+        (paletteMode === "raw" && stamp && tool === "brush" && hover
+          ? {
+              x1: hover.x,
+              y1: hover.y,
+              x2: Math.min(grid.width - 1, hover.x + stamp.width - 1),
+              y2: Math.min(grid.height - 1, hover.y + stamp.height - 1),
+            }
+          : null),
       hover,
     });
     const at = hover ?? selected;
@@ -773,28 +844,113 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   const rawPalette = (): Child[] => {
     if (rawTile < 0) rawTile = brushes().find((b) => b.id === "plains")?.tiles[15] ?? 0;
     const image = sheet();
-    const picker = el("canvas", { class: "fe-sprite fe-sheet", width: "512", height: "512", title: "Click a tile to paint it" });
+    const cellPx = 16 * sheetZoom;
+    const dim = 512 * sheetZoom;
+    const picker = el("canvas", {
+      class: "fe-sprite fe-sheet",
+      width: String(dim),
+      height: String(dim),
+      title: "Click a tile (or drag a box) to paint; right-click map to eyedrop/stamp",
+    });
     const paintSheet = () => {
       const context = picker.getContext("2d")!;
       context.imageSmoothingEnabled = false;
-      context.clearRect(0, 0, 512, 512);
-      context.drawImage(image, 0, 0);
-      context.strokeStyle = "#ffffff";
+      context.clearRect(0, 0, dim, dim);
+      context.drawImage(image, 0, 0, dim, dim);
+      if (sheetGrid) {
+        context.strokeStyle = "rgba(255, 255, 255, 0.28)";
+        context.lineWidth = 1;
+        context.beginPath();
+        for (let i = 1; i < 32; i++) {
+          const p = i * cellPx + 0.5;
+          context.moveTo(p, 0);
+          context.lineTo(p, dim);
+          context.moveTo(0, p);
+          context.lineTo(dim, p);
+        }
+        context.stroke();
+      }
+      context.strokeStyle = "#ffe878";
       context.lineWidth = 2;
-      context.strokeRect(((rawTile >> 2) % 32) * 16 + 1, Math.floor((rawTile >> 2) / 32) * 16 + 1, 14, 14);
+      context.strokeRect(((rawTile >> 2) % 32) * cellPx + 1, Math.floor((rawTile >> 2) / 32) * cellPx + 1, cellPx - 2, cellPx - 2);
     };
     if (image.complete) paintSheet();
     else image.addEventListener("load", paintSheet, { once: true });
     const scroller = el("div", { class: "fe-sheet-scroll" }, picker);
-    scroller.addEventListener("scroll", () => (sheetScroll = scroller.scrollTop));
-    picker.addEventListener("click", (e) => {
-      rawTile = (Math.floor(e.offsetY / 16) * 32 + Math.floor(e.offsetX / 16)) * 4;
+    scroller.addEventListener("scroll", () => {
+      sheetScroll = scroller.scrollTop;
+      sheetScrollX = scroller.scrollLeft;
+    });
+    let sheetStart: Cell | null = null;
+    const sheetCell = (e: PointerEvent): Cell => ({
+      x: Math.max(0, Math.min(31, Math.floor(e.offsetX / cellPx))),
+      y: Math.max(0, Math.min(31, Math.floor(e.offsetY / cellPx))),
+    });
+    picker.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      sheetStart = sheetCell(e);
+      picker.setPointerCapture(e.pointerId);
+    });
+    picker.addEventListener("pointerup", (e) => {
+      if (!sheetStart) return;
+      const end = sheetCell(e);
+      const x1 = Math.min(sheetStart.x, end.x);
+      const y1 = Math.min(sheetStart.y, end.y);
+      const x2 = Math.max(sheetStart.x, end.x);
+      const y2 = Math.max(sheetStart.y, end.y);
+      sheetStart = null;
+      const w = x2 - x1 + 1;
+      const h = y2 - y1 + 1;
+      if (w === 1 && h === 1) {
+        stamp = null;
+        rawTile = (y1 * 32 + x1) * 4;
+      } else {
+        const tiles: number[] = [];
+        for (let y = y1; y <= y2; y++) {
+          for (let x = x1; x <= x2; x++) tiles.push((y * 32 + x) * 4);
+        }
+        stamp = { width: w, height: h, tiles };
+        rawTile = tiles[0];
+        showToast(`Selected ${w}×${h} tileset stamp`);
+      }
       if (tool !== "rect" && tool !== "fill") tool = "brush";
       persist();
       renderAll();
     });
-    queueMicrotask(() => (scroller.scrollTop = sheetScroll));
-    return [scroller, row(metatile(image, rawTile), note(terminology(rawTile)))];
+    queueMicrotask(() => {
+      scroller.scrollTop = sheetScroll;
+      scroller.scrollLeft = sheetScrollX;
+    });
+    const controls = row(
+      ...[1, 2, 3].map((z) =>
+        feButton(`${z}x`, {
+          variant: "icon",
+          active: z === sheetZoom,
+          title: `Tileset zoom ${z}x`,
+          onClick: () => {
+            sheetZoom = z;
+            renderPalette();
+          },
+        }),
+      ),
+      el(
+        "label",
+        { class: "fe-check-row", style: "margin-left: 4px; font-size: 13px;" },
+        el("input", {
+          type: "checkbox",
+          checked: sheetGrid,
+          onChange: () => {
+            sheetGrid = !sheetGrid;
+            renderPalette();
+          },
+        }),
+        "Grid",
+      ),
+    );
+    const info = stamp
+      ? row(feBadge(`${stamp.width}×${stamp.height} STAMP`, "saphryn"), feButton("1×1", { variant: "icon", title: "Clear multi-tile stamp", onClick: () => ((stamp = null), renderAll()) }))
+      : row(metatile(image, rawTile), note(terminology(rawTile)));
+    return [controls, scroller, info, note("Right-click map to eyedrop; right-click drag to copy a multi-tile stamp.")];
   };
 
   const renderPalette = () => {
@@ -802,6 +958,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     const mode = (id: typeof paletteMode, label: string) =>
       tab(label, paletteMode === id, () => {
         paletteMode = id;
+        if (id === "terrain") stamp = null;
         renderPalette();
       });
     const body: Child[] =
@@ -816,6 +973,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
                   class: b.id === brushId ? "fe-unit-card fe-brush is-selected" : "fe-unit-card fe-brush",
                   onClick: () => {
                     brushId = b.id;
+                    stamp = null;
                     if (tool !== "rect" && tool !== "fill") tool = "brush";
                     persist();
                     renderAll();
