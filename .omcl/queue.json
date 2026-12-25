@@ -500,12 +500,50 @@
       "history": []
     },
     {
+      "id": "STUDIO-03B",
+      "phase": "Phase 2: Web-Based FE8 Hack Studio",
+      "title": "Terrains & Tilesets Editor (metatile terrain painter, movement cost/bonus tables, net-new terrains, and custom auto-tile brushes)",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3. Keep zero-React Vite + TypeScript + `fe-ui`.\n\n1. **Backend (`server/rom_assets.py`, `server/projects.py`, `server/app.py`):**\n   - Extract vanilla FE8 terrain Def/Avo/Res bonus tables and class-group Movement Cost tables from the base FE8 US ROM.\n   - Add `GET/PUT /api/projects/{slug}/terrains` (overrides to vanilla terrains `0x00..0x40` + net-new terrains `0x41+`) and `GET/PUT /api/projects/{slug}/tileset-configs/{id}` (per-tileset metatile->terrain overrides + custom 16-tile auto-tile brush definitions).\n   - Extend `tools/build_rom.py` so modified tileset config terrain tables and terrain cost/bonus overrides compile cleanly into `build/MyHack.gba`.\n2. **Frontend (`studio/src/views/TerrainsView.ts`):**\n   - **Terrains Tab:** Browse/edit all 65 vanilla terrains (`Reset to Vanilla`) + `+ New Terrain (0x41+)` editing Name, Defense, Avoid, Resistance, and per-movement-group costs (Foot, Knight, Cavalry, Flier, Pirate/Water, Mage, `1..15` or `Impassable`).\n   - **Tilesets Tab:** Pick any tileset (reusing `feTilesetPicker`), view its metatile sheet at `1x`/`2x`/`3x` zoom with Grid & Terrain color overlay, click/drag metatiles to reassign their Terrain ID, and visually edit custom 16-entry cardinal-bitmask Auto-Tile Brushes (immediately reflected in the Map Editor!).\n3. Add backend tests in `server/test_server.py` and verify `npm.cmd --prefix studio run build` + `python tools/build_rom.py`.",
+      "depends_on": [
+        "STUDIO-03"
+      ],
+      "target_files": [
+        "server/rom_assets.py",
+        "server/projects.py",
+        "server/app.py",
+        "server/test_server.py",
+        "tools/build_rom.py",
+        "studio/src/views/TerrainsView.ts",
+        "studio/src/main.ts"
+      ],
+      "acceptance_criteria": [
+        "Vanilla terrain Def/Avo/Res and Movement Cost tables load cleanly from the FE8 US ROM; edits and net-new terrains (`0x41+`) save cleanly to project JSON with `Reset to Vanilla` support.",
+        "Tileset metatile terrain assignments and custom auto-tile brushes edit visually, save to disk, and immediately apply in the Map Editor.",
+        "`python server/test_server.py`, `npm.cmd --prefix studio run build`, and `python tools/build_rom.py` all pass cleanly."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build",
+        "python tools/build_rom.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 terrain cost/bonus table extraction, visual metatile terrain painter, custom auto-tile brush editor, and ROM packing."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
       "id": "STUDIO-04",
       "phase": "Phase 2: Web-Based FE8 Hack Studio",
       "title": "RPGScript Cutscene Editor (CodeMirror 6, linter/autocomplete, live Sacred Stones stage, and FE8 compiler)",
       "description": "Follow docs/DESIGN-HACK-STUDIO.md section 3.\n\n1. **FE8 RPGScript Compiler & Linter (`tools/rpgscript_fe8.py` + `tools/fe8-scene-commands.ts`):**\n   - Parse and compile the FE8-targeted subset of `rpgscript` (`#load@`, `#area@`, `#action@`, `#turn@`, `@helper`, `Speaker: \"Text\"`, `Speaker&emote: \"Text\"`, `+loadUnits`, `+moveUnit`, `+camera`, `+waitMs`, `+fadeIn`, `+fadeOut`, `+playBgm`, `+setFlag`, `+setGlobalFlag`, `+showChoice`, `+nextChapter`, `+?once(flag):{...}`, `+?is(flag):{...}`, `+?else:{...}`, `+:helper()`) 1:1 into FE8 event bytecode + text entries in `tools/build_rom.py`.\n   - Provide rich diagnostics (line/column errors & warnings for syntax errors, unknown commands/units/waves/flags/portraits, GBA-incompatible constructs like dynamic arrays/timers, and GBA dialogue line-width overflows).\n   - Generate `fe8-scene-commands.ts` compatible with `rpgscript-vs` so `.rpgscript` files in `projects/<slug>/scripts/` also get full LSP support in Cursor/VS Code.\n2. **CodeMirror 6 Cutscene Editor (`studio/src/views/CutsceneEditorView.ts`):**\n   - Use **CodeMirror 6** (zero-React, permitted editor dependency) with custom RPGScript syntax highlighting, live inline red/yellow lint squiggles via `POST /api/projects/{slug}/scripts/lint`, hover docs, and autocomplete for commands, units, waves, flags, and portraits.\n   - Script picker via `Load Script...` (`feAssetTree()` Virtual Folder Explorer).\n   - Live **Sacred Stones speech-bubble stage preview** (real extracted 80x72 portraits `/api/portraits/{id}.png`, warm stone bubble, inline turquoise caret) synced to the active cursor line + read-only compiled bytecode preview tab.\n3. Add compiler/linter tests in `tools/test_rpgscript.py` and server lint endpoint tests in `server/test_server.py`.",
       "depends_on": [
-        "STUDIO-03"
+        "STUDIO-03B"
       ],
       "target_files": [
         "tools/rpgscript_fe8.py",
