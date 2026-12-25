@@ -30,6 +30,7 @@ MAP_SPRITE_TABLE = 0x8AF880
 MAP_SPRITE_PALETTES = {"player": 0x59EE20, "enemy": 0x59EE40, "npc": 0x59EE60}
 AFFINITIES = ("fire", "thunder", "wind", "ice", "dark", "light", "anima")
 AFFINITY_ICON_BASE = 0x79
+FIRST_FREE_ITEM = 0xBD
 FRAME_SIZES = ((16, 16), (16, 32), (32, 32))  # UNIT_ICON_SIZE_*
 
 # include/constants/terrains.h, by terrain id.
@@ -169,8 +170,8 @@ def load():
 
 # ---------- Text ----------
 
-def message(rom, msg_id):
-    """Decode a game message to plain text (control codes dropped)."""
+def message(rom, msg_id, newline=""):
+    """Decode a game message to plain text (control codes dropped, 0x01 -> newline)."""
     pointer = rom.pointer(build_rom.MSG_TABLE + 4 * msg_id)
     if pointer is None or not msg_id:
         return ""
@@ -187,11 +188,10 @@ def message(rom, msg_id):
             if not low:
                 break
             out.append(low)
-            if not high:
-                break
-            out.append(high)
+            if high:  # single-byte leaves (e.g. newline) do not end the message
+                out.append(high)
             node = root
-    return "".join(chr(c) for c in out if 0x20 <= c <= 0x7E)
+    return "".join(newline if c == 1 else chr(c) for c in out if c == 1 or 0x20 <= c <= 0x7E)
 
 
 # ---------- Tables ----------
@@ -296,8 +296,16 @@ def items():
         record = ITEM_TABLE + i * ITEM_SIZE
         if rom.data[record + 6] != i:
             break
+        # struct ItemData (include/bmitem.h).
+        uses, might, hit, weight, crit, reach = rom.data[record + 0x14:record + 0x1A]
         result.append({"id": i, "name": message(rom, rom.u16(record)),
-                       "weaponType": rom.data[record + 7], "iconId": rom.data[record + 0x1D]})
+                       "description": message(rom, rom.u16(record + 2), "\n").strip(),
+                       "weaponType": rom.data[record + 7], "iconId": rom.data[record + 0x1D],
+                       "isWeapon": bool(rom.u32(record + 8) & 1),
+                       "uses": uses, "might": might, "hit": hit, "weight": weight, "crit": crit,
+                       "minRange": reach >> 4, "maxRange": reach & 15,
+                       "price": rom.u16(record + 0x1A), "rank": rom.data[record + 0x1C],
+                       "wexp": rom.data[record + 0x20]})
     return result
 
 
@@ -539,7 +547,8 @@ def vanilla_map_document(map_id):
 def catalog():
     """Read-only vanilla catalog; callers must copy before modifying."""
     return {
-        "items": items(),
+        # 0xBD and up are unnamed "Dummy" records: free slots for net-new items.
+        "items": [i for i in items() if i["id"] < FIRST_FREE_ITEM],
         "characters": characters(),
         "classes": classes(),
         "portraits": [{"id": i} for i in portrait_ids()],

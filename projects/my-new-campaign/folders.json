@@ -1,0 +1,501 @@
+{
+  "maps": [
+    {
+      "id": "dir_vanilla_fe8",
+      "name": "Vanilla Sacred Stones",
+      "kind": "folder",
+      "parentId": null
+    },
+    {
+      "id": "fe8_ch00",
+      "name": "Ch00 \u2014 The Fall of Renais",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch01",
+      "name": "Ch01 \u2014 Escape!",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch02",
+      "name": "Ch02 \u2014 The Protected",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch03",
+      "name": "Ch03 \u2014 The Bandits of Borgo",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch04",
+      "name": "Ch04 \u2014 Ancient Horrors",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch05",
+      "name": "Ch05 \u2014 Unbroken Heart",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch06",
+      "name": "Ch06 \u2014 The Empire's Reach",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch07",
+      "name": "Ch07 \u2014 Victims of War",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch08",
+      "name": "Ch08 \u2014 Waterside Renvall",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch09",
+      "name": "Ch09 \u2014 It's a Trap!",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch10",
+      "name": "Ch10 \u2014 Distant Blade",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch11",
+      "name": "Ch11 \u2014 Revolt at Carcino",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch12",
+      "name": "Ch12 \u2014 Village of Silence",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch13",
+      "name": "Ch13 \u2014 Hamill Canyon",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch14",
+      "name": "Ch14 \u2014 Queen of White Dunes",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch15",
+      "name": "Ch15 \u2014 Scorched Sand",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch16",
+      "name": "Ch16 \u2014 Ruled by Madness",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch17",
+      "name": "Ch17 \u2014 River of Regrets",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch18",
+      "name": "Ch18 \u2014 Two Faces of Evil",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch19",
+      "name": "Ch19 \u2014 Last Hope",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch20",
+      "name": "Ch20 \u2014 Darkling Woods",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch21",
+      "name": "Ch21 \u2014 Sacred Stone",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch22",
+      "name": "Ch22 \u2014 Sacred Stone",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch23",
+      "name": "Ch23 \u2014 Fort Rigwald",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch24",
+      "name": "Ch24 \u2014 Turning Traitor",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch25",
+      "name": "Ch25 \u2014 Landing at Taizel",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch26",
+      "name": "Ch26 \u2014 Fluorspar's Oath",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch27",
+      "name": "Ch27 \u2014 Father and Son",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch28",
+      "name": "Ch28 \u2014 Scorched Sand",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch29",
+      "name": "Ch29 \u2014 Ruled by Madness",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch30",
+      "name": "Ch30 \u2014 River of Regrets",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch31",
+      "name": "Ch31 \u2014 Two Faces of Evil",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch32",
+      "name": "Ch32 \u2014 Last Hope",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch33",
+      "name": "Ch33 \u2014 Darkling Woods",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch34",
+      "name": "Ch34 \u2014 Sacred Stone",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch35",
+      "name": "Ch35 \u2014 Sacred Stone",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch36",
+      "name": "Ch36 \u2014 Tower of Valni 1",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch37",
+      "name": "Ch37 \u2014 Tower of Valni 2",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch38",
+      "name": "Ch38 \u2014 Tower of Valni 3",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch39",
+      "name": "Ch39 \u2014 Tower of Valni 4",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch40",
+      "name": "Ch40 \u2014 Tower of Valni 5",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch41",
+      "name": "Ch41 \u2014 Tower of Valni 6",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch42",
+      "name": "Ch42 \u2014 Tower of Valni 7",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch43",
+      "name": "Ch43 \u2014 Tower of Valni 8",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch44",
+      "name": "Ch44 \u2014 Chapter 44",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch45",
+      "name": "Ch45 \u2014 Chapter 45",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch46",
+      "name": "Ch46 \u2014 Lagdou Ruins 1",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch47",
+      "name": "Ch47 \u2014 Lagdou Ruins 2",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch48",
+      "name": "Ch48 \u2014 Lagdou Ruins 3",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch49",
+      "name": "Ch49 \u2014 Lagdou Ruins 4",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch50",
+      "name": "Ch50 \u2014 Lagdou Ruins 5",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch51",
+      "name": "Ch51 \u2014 Lagdou Ruins 6",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch52",
+      "name": "Ch52 \u2014 Lagdou Ruins 7",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch53",
+      "name": "Ch53 \u2014 Lagdou Ruins 8",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch54",
+      "name": "Ch54 \u2014 Lagdou Ruins 9",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch55",
+      "name": "Ch55 \u2014 Lagdou Ruins 10",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch56",
+      "name": "Ch56 \u2014 Castle Frelia",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch57",
+      "name": "Ch57 \u2014 Melkaen Coast",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch58",
+      "name": "Ch58 \u2014 Chapter 58",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch59",
+      "name": "Ch59 \u2014 Chapter 59",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch60",
+      "name": "Ch60 \u2014 Chapter 60",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch61",
+      "name": "Ch61 \u2014 Creeping Darkness",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch62",
+      "name": "Ch62 \u2014 Phantom Ship",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch63",
+      "name": "Ch63 \u2014 Chapter 63",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch64",
+      "name": "Ch64 \u2014 Chapter 64",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch65",
+      "name": "Ch65 \u2014 Chapter 65",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch66",
+      "name": "Ch66 \u2014 Chapter 66",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch67",
+      "name": "Ch67 \u2014 Chapter 67",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch68",
+      "name": "Ch68 \u2014 Chapter 68",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch69",
+      "name": "Ch69 \u2014 Chapter 69",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch70",
+      "name": "Ch70 \u2014 Chapter 70",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch71",
+      "name": "Ch71 \u2014 Chapter 71",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch72",
+      "name": "Ch72 \u2014 Chapter 72",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch73",
+      "name": "Ch73 \u2014 Chapter 73",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch74",
+      "name": "Ch74 \u2014 Chapter 74",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch75",
+      "name": "Ch75 \u2014 Chapter 75",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch76",
+      "name": "Ch76 \u2014 Chapter 76",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch77",
+      "name": "Ch77 \u2014 Chapter 77",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "fe8_ch78",
+      "name": "Ch78 \u2014 Chapter 78",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "map_my3dymvu",
+      "name": "test1",
+      "kind": "asset",
+      "parentId": "dir_vanilla_fe8"
+    },
+    {
+      "id": "map_my3e8utl",
+      "name": "New Map",
+      "kind": "asset",
+      "parentId": null
+    }
+  ],
+  "scripts": [],
+  "items": [],
+  "units": [],
+  "portraits": [],
+  "sprites": []
+}

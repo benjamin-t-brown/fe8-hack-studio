@@ -256,6 +256,8 @@ class Chapter:
             unit = self.units[place["unit"]]
             self.check_tile(place["x"], place["y"])
             items = [self.items[i]["id"] for i in unit.get("items", [])]
+            require(all(i < 0xBD for i in items),
+                    f"{self.name}: unit {place['unit']!r} carries a net-new item, which is not compiled yet")
             ai = unit.get("ai", [0, 0, 0, 0])
             require(len(items) <= 4 and len(ai) == 4, f"{self.name}: bad items or ai")
             flags = allegiance << 1 | unit["level"] << 3
@@ -457,10 +459,14 @@ def build(base_rom, project, out):
     rom = Rom(base)
     strings, dialogue = build_text(rom, text, units)
 
-    chapters, slots = {}, set()
+    chapters, slots, skipped = {}, set(), []
     for chapter_id in campaign["chapters"]:
         data = read_json(project / "chapters" / f"{chapter_id}.json")
         require(data["id"] == chapter_id, f"{chapter_id}.json: id mismatch")
+        # Studio chapters without a ROM slot, and cutscene-only chapters, are not compiled yet.
+        if "rom_chapter" not in data or data.get("kind") == "cutscene":
+            skipped.append(chapter_id)
+            continue
         if isinstance(data.get("map"), str):  # Studio projects keep maps separately
             data["map"] = read_json(project / "maps" / f"{data['map']}.json")
         chapter = Chapter(rom, data, units, items, dialogue)
@@ -486,6 +492,7 @@ def build(base_rom, project, out):
         "custom_hooks": [],
         "messages": {**strings, **dialogue},
         "chapters": chapters,
+        "skipped_chapters": skipped,
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "MyHack.gba").write_bytes(target)

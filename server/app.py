@@ -56,6 +56,16 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.get_data(m["slug"], m["group"]))),
     ("PUT", rf"/api/projects/{SLUG}/(?P<group>units|items)", lambda s, m, q, b: reply(
         s.put_data(m["slug"], m["group"], b))),
+    ("GET", rf"/api/projects/{SLUG}/campaign", lambda s, m, q, b: reply(s.get_campaign(m["slug"]))),
+    ("PUT", rf"/api/projects/{SLUG}/campaign", lambda s, m, q, b: reply(s.put_campaign(m["slug"], b))),
+    ("GET", rf"/api/projects/{SLUG}/item-catalog", lambda s, m, q, b: reply(
+        s.item_catalog(m["slug"], rom_assets.catalog()["items"]))),
+    ("POST", rf"/api/projects/{SLUG}/items", lambda s, m, q, b: reply(
+        s.create_item(m["slug"], b, rom_assets.catalog()["items"]), 201)),
+    ("PUT", rf"/api/projects/{SLUG}/items/{NUM}", lambda s, m, q, b: reply(
+        s.put_item(m["slug"], int(m["num"]), b, rom_assets.catalog()["items"]))),
+    ("DELETE", rf"/api/projects/{SLUG}/items/{NUM}", lambda s, m, q, b: reply(
+        s.delete_item(m["slug"], int(m["num"]), rom_assets.catalog()["items"]))),
     ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(
         s.build(m["slug"], rom_assets.base_rom_path()))),
     ("GET", rf"/api/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(

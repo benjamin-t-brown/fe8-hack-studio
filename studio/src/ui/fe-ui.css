@@ -1386,3 +1386,55 @@ body {
   width: 58px;
   padding: 2px 4px;
 }
+
+/* ---------- Campaign & Item Editor ---------- */
+.mockup-2pane.fe-campaign,
+.mockup-2pane.fe-itemeditor {
+  max-width: 1400px;
+  grid-template-columns: 360px minmax(0, 1fr);
+}
+
+@media (max-width: 960px) {
+  .mockup-2pane.fe-campaign,
+  .mockup-2pane.fe-itemeditor { grid-template-columns: 1fr; }
+}
+
+.fe-unit-card.fe-chapter {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  cursor: pointer;
+}
+
+.fe-formgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.fe-gameicon {
+  image-rendering: pixelated;
+  flex: none;
+}
+
+.fe-itemeditor .fe-tree {
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+.fe-itemtitle {
+  font-family: var(--fe-font-hud);
+  font-size: 15px;
+  color: var(--fe-gold-bright);
+}
+
+.fe-rinfo {
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fe-rinfo__stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px 12px;
+}

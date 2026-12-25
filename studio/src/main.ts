@@ -1,8 +1,10 @@
 import "./ui/fe-ui.css";
 import { api, ApiError, WorkspaceState } from "./api";
 import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showModal, showToast } from "./ui/components";
-import { renderCutsceneEditor, renderItemEditor } from "./mockups";
-import { dropMapSession, renderMapEditor, saveActiveMap } from "./views/MapEditorView";
+import { renderCutsceneEditor } from "./mockups";
+import { dropCampaignSession, renderCampaign, saveActiveCampaign } from "./views/CampaignView";
+import { dropItemSession, renderItemEditor } from "./views/ItemEditorView";
+import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap } from "./views/MapEditorView";
 import { renderProjectSelect } from "./views/ProjectSelectView";
 
 const root = document.getElementById("app")!;
@@ -30,7 +32,8 @@ const appBar = el(
     feButton("Save", {
       variant: "gold",
       onClick: () => {
-        if (!saveActiveMap()) showToast("Open the Map Editor to save a map");
+        if (saveActiveMap() || saveActiveCampaign()) return;
+        showToast(activeView === "items" ? "Item changes save automatically" : "Nothing to save in this view");
       },
     }),
     feButton("▶ Test in Browser", {
@@ -538,6 +541,8 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
         },
         onDeleted: (slug) => {
           dropMapSession(slug);
+          dropCampaignSession(slug);
+          dropItemSession(slug);
           if (slug === activeSlug) clearProject();
         },
       }),
@@ -547,10 +552,36 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
     label: "Map Editor",
     render: () => renderMapEditor({ slug: activeSlug, ready: workspaceReady, workspace: () => workspace, saveState }),
   },
+  {
+    id: "campaign",
+    label: "Campaign / Chapters",
+    render: () => renderCampaign({ slug: activeSlug, ready: workspaceReady, editMap }),
+  },
   { id: "cutscene", label: "Cutscene Editor", render: renderCutsceneEditor },
-  { id: "items", label: "Item Editor", render: renderItemEditor },
+  { id: "items", label: "Item Editor", render: () => renderItemEditor(activeSlug, workspaceReady) },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },
 ];
+
+/** Jump from another view to the Map Editor with `mapId` open. */
+function editMap(mapId: string): void {
+  const slug = activeSlug;
+  if (!slug) return;
+  const go = () => {
+    closeOtherMap(slug, mapId);
+    activeView = "map";
+    if (workspace) {
+      Object.assign(workspace, { activeApp: "map", map: mapId, floor: 0, pan: { x: 0, y: 0 } });
+      saveState();
+    }
+    renderView();
+  };
+  // Unsaved edits can only belong to the open map; keep them unless the user agrees.
+  if (mapIsDirty(slug) && workspace?.map !== mapId) {
+    showConfirmModal("Discard Unsaved Changes?", [el("p", {}, "The Map Editor has unsaved edits to another map.")], { onOkay: go });
+  } else {
+    go();
+  }
+}
 
 const navBar = el("nav", { class: "mockup-nav-bar" });
 const viewport = el("div", {});

@@ -1,9 +1,9 @@
 {
-  "activeApp": "projects",
+  "activeApp": "map",
   "chapter": null,
-  "map": null,
+  "map": "map_my3e8utl",
   "floor": 0,
-  "zoom": 1,
+  "zoom": 2,
   "pan": {
     "x": 0,
     "y": 0

@@ -207,6 +207,10 @@ export interface AssetTreeNode {
   parentId: string | null;
   badge?: string;
   meta?: string;
+  /** Game art (e.g. an item icon) shown instead of the generic asset icon. */
+  iconUrl?: string;
+  /** Hides the rename pencil for assets named by their own editor. */
+  fixedName?: boolean;
 }
 
 export function feAssetTree(opts: {
@@ -219,8 +223,12 @@ export function feAssetTree(opts: {
   /** "+ New" creates a real asset; without it the button is hidden. */
   onCreateAsset?: (parentId: string | null) => Promise<AssetTreeNode>;
   createLabel?: string;
+  /** Pass a set to keep folders collapsed across re-mounts. */
+  collapsed?: Set<string>;
+  /** Receives a redraw function for callers that change `nodes` or the selection themselves. */
+  onReady?: (refresh: (selectedId?: string) => void) => void;
 }): HTMLElement {
-  const collapsed = new Set<string>();
+  const collapsed = opts.collapsed ?? new Set<string>();
   let selectedId = opts.selectedId;
   let renamingId: string | null = null;
   let filterText = "";
@@ -317,7 +325,9 @@ export function feAssetTree(opts: {
       const main = el("div", { class: "fe-tree-row__main" });
       main.append(
         el("span", { class: "fe-tree-row__caret" }, isFolder ? (isCollapsed ? "▸" : "▾") : ""),
-        feIcon(isFolder ? (isCollapsed ? "folder" : "folderOpen") : "map", 16),
+        node.iconUrl
+          ? el("img", { class: "fe-gameicon", src: node.iconUrl, alt: "", width: "16", height: "16", loading: "lazy", draggable: "false" })
+          : feIcon(isFolder ? (isCollapsed ? "folder" : "folderOpen") : "map", 16),
       );
 
       if (renamingId === node.id) {
@@ -355,7 +365,7 @@ export function feAssetTree(opts: {
 
       const actions = el("div", { class: "fe-tree-row__actions" });
       if (node.badge) actions.append(feBadge(node.badge, "flag"));
-      actions.append(
+      if (!node.fixedName) actions.append(
         el(
           "button",
           {
@@ -398,6 +408,10 @@ export function feAssetTree(opts: {
     renderBranch(null, 0);
   };
   render();
+  opts.onReady?.((id) => {
+    if (id !== undefined) selectedId = id;
+    render();
+  });
 
   const toolbar = el(
     "div",

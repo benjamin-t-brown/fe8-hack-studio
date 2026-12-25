@@ -73,6 +73,65 @@ export interface ItemsFile {
   items: Record<string, { id: number }>;
 }
 
+export interface CampaignChapter {
+  id: string;
+  kind: "playable" | "cutscene";
+  title: string;
+  objective: string;
+  goal: string;
+  map: string | null;
+  bgm: number;
+  fog: boolean;
+  prepScreen: boolean;
+  saveScreen: boolean;
+  victory: string;
+  /** Null follows the campaign order; "end" finishes the campaign. */
+  next: string | null;
+  branches: Array<{ flag: string; next: string }>;
+  opening: Array<Record<string, unknown>>;
+}
+
+export interface Campaign {
+  name: string;
+  chapters: CampaignChapter[];
+}
+
+export interface ItemFields {
+  name: string;
+  description: string;
+  weaponType: number;
+  might: number;
+  hit: number;
+  crit: number;
+  weight: number;
+  uses: number;
+  minRange: number;
+  maxRange: number;
+  rank: number;
+  price: number;
+  wexp: number;
+  /** Vanilla item whose 16x16 icon this item shows. */
+  iconSource: number;
+  counter: boolean;
+  rankless: boolean;
+  aoe: string;
+  element: string;
+  split: number;
+  saphryn: string;
+}
+
+export interface ItemDoc extends ItemFields {
+  id: number;
+  key: string | null;
+  status: "vanilla" | "edited" | "new";
+}
+
+export interface ItemCatalog {
+  items: ItemDoc[];
+  freeSlots: number;
+  nextId: number | null;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -118,6 +177,15 @@ export const api = {
   putUnits: (slug: string, data: UnitsFile) => request<UnitsFile>("PUT", `${project(slug)}/units`, data),
   getItems: (slug: string) => request<ItemsFile>("GET", `${project(slug)}/items`),
   putItems: (slug: string, data: ItemsFile) => request<ItemsFile>("PUT", `${project(slug)}/items`, data),
+  getCampaign: (slug: string) => request<Campaign>("GET", `${project(slug)}/campaign`),
+  putCampaign: (slug: string, chapters: CampaignChapter[]) =>
+    request<Campaign>("PUT", `${project(slug)}/campaign`, { chapters }),
+  getItemCatalog: (slug: string) => request<ItemCatalog>("GET", `${project(slug)}/item-catalog`),
+  createItem: (slug: string, fields: Partial<ItemFields> & { template: number }) =>
+    request<ItemDoc>("POST", `${project(slug)}/items`, fields),
+  putItem: (slug: string, id: number, fields: Partial<ItemFields>) =>
+    request<ItemDoc>("PUT", `${project(slug)}/items/${id}`, fields),
+  deleteItem: (slug: string, id: number) => request<unknown>("DELETE", `${project(slug)}/items/${id}`),
   build: (slug: string) => request<{ chapters: string[] }>("POST", `${project(slug)}/build`, {}),
   getTilesets: () => request<Array<TilesetInfo & { terrain: number[] }>>("GET", "/tilesets"),
   getBrushes: (tileset: number) => request<Brush[]>("GET", `/tilesets/${tileset}/brushes`),

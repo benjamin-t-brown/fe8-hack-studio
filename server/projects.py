@@ -1,13 +1,10 @@
 """Multi-project storage: each projects/<slug>/ is an overlay over the vanilla FE8 catalog."""
-import json
 import os
 import re
 import shutil
 import struct
 import sys
-import tempfile
 import threading
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +12,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "server"))
 import build_rom  # noqa: E402
 import rom_assets  # noqa: E402
+from campaign import CampaignMixin  # noqa: E402
+from storage import (ID_PATTERN, RESERVED, NotFound, ProjectError, check_id, now,  # noqa: E402
+                     read_json, require_object, write_json)
 
 STARTER_DIR = ROOT / "project"
 
@@ -22,52 +22,6 @@ TEMPLATES = ("vanilla", "starter")
 FOLDER_KINDS = ("maps", "scripts", "items", "units", "portraits", "sprites")
 DEFAULT_STATE = {"activeApp": "projects", "chapter": None, "map": None, "floor": 0,
                  "zoom": 1, "pan": {"x": 0, "y": 0}, "tool": "brush"}
-ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
-
-
-class ProjectError(Exception):
-    status = 400
-
-
-class NotFound(ProjectError):
-    status = 404
-
-
-def check_id(value):
-    if not ID_PATTERN.fullmatch(value) or value in RESERVED:
-        raise ProjectError(f"invalid id {value!r} (use a-z, 0-9, - and _)")
-    return value
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def read_json(path, default=None):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        if default is not None:
-            return default
-        raise NotFound(f"{path.name} not found")
-    except ValueError as error:
-        raise ProjectError(f"{path.name} is not valid JSON: {error}")
-
-
-def write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
-        json.dump(data, stream, indent=2)
-        stream.write("\n")
-    os.replace(temp, path)
-
-
-def require_object(data):
-    if not isinstance(data, dict):
-        raise ProjectError("expected a JSON object")
-    return data
 
 
 def check_grid(grid, label):
@@ -106,7 +60,7 @@ def check_tree(kind, nodes):
             parent = by_id[parent]["parentId"]
 
 
-class ProjectStore:
+class ProjectStore(CampaignMixin):
     def __init__(self, root=None):
         self.root = Path(root or os.environ.get("FE8_PROJECTS_DIR") or ROOT / "projects")
         self.lock = threading.RLock()

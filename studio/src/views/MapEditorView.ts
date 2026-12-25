@@ -156,6 +156,22 @@ export function dropMapSession(slug: string): void {
   projectsCache.delete(slug);
 }
 
+export function mapIsDirty(slug: string): boolean {
+  return isDirty(projectsCache.get(slug)?.map ?? null);
+}
+
+/** Close the cached map (if it is a different one) so the editor opens `id` next. */
+export function closeOtherMap(slug: string, id: string): void {
+  const data = projectsCache.get(slug);
+  if (data?.map && data.map.id !== id) data.map = null;
+}
+
+/** Another view reorganized the map folders. */
+export function setMapFolders(slug: string, folders: FolderNode[]): void {
+  const data = projectsCache.get(slug);
+  if (data) data.folders = folders;
+}
+
 /** Save from outside the view (app bar). Null when the Map Editor is not showing. */
 export function saveActiveMap(): Promise<void> | null {
   return activeSave ? activeSave() : null;

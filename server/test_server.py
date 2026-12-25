@@ -16,6 +16,7 @@ SERVER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SERVER))
 import app  # noqa: E402
 import build_rom  # noqa: E402
+import campaign  # noqa: E402
 import rom_assets  # noqa: E402
 
 
@@ -283,6 +284,104 @@ assert.equal(grown.tiles[21], 80);
         chapter["waves"]["ambush"][0]["unit"] = "nobody"
         self.ok("PUT", f"{base}/chapters/ch01", chapter)
         self.assertIn("nobody", self.ok("POST", f"{base}/build", {}, 400)["error"])
+
+    def test_campaign(self):
+        self.ok("POST", "/api/projects", {"name": "S", "template": "starter"}, 201)
+        base = "/api/projects/s"
+        campaign = self.ok("GET", f"{base}/campaign")
+        first = campaign["chapters"][0]
+        self.assertEqual((first["id"], first["kind"], first["map"]), ("ch01", "playable", "ch01"))
+        self.assertTrue(first["title"])
+        before = self.ok("GET", f"{base}/chapters/ch01")
+        intro = {"id": "ch02", "kind": "cutscene", "title": "Intro", "saveScreen": True,
+                 "next": "ch01", "opening": [{"say": "ch01_opening"}]}
+        first.update(title="Renamed Road", fog=True, prepScreen=True, bgm=7,
+                     branches=[{"flag": "spared", "next": "ch02"}])
+        saved = self.ok("PUT", f"{base}/campaign", {"chapters": [intro, first]})
+        self.assertEqual([c["id"] for c in saved["chapters"]], ["ch02", "ch01"])
+
+        self.start()  # everything came from disk
+        stored = self.ok("GET", f"{base}/campaign")
+        self.assertEqual(stored, saved)
+        self.assertEqual((stored["chapters"][0]["saveScreen"], stored["chapters"][0]["map"]), (True, None))
+        after = self.ok("GET", f"{base}/chapters/ch01")
+        for key in ("units", "waves", "triggers", "flags", "scripts", "rom_chapter", "metadata"):
+            self.assertEqual(after[key], before[key], key)
+        built = self.ok("POST", f"{base}/build", {})
+        self.assertEqual(built["chapters"], ["ch01"])  # the cutscene is skipped
+
+        for bad in ({"next": "nope"}, {"map": "missing"}, {"kind": "x"}, {"bgm": -1},
+                    {"title": "caf\u00e9"}, {"branches": [{"flag": "", "next": "ch01"}]}):
+            self.ok("PUT", f"{base}/campaign", {"chapters": [{**first, "next": None, "branches": [], **bad}]}, 400)
+        self.assertEqual(self.ok("GET", f"{base}/campaign"), saved)
+
+        # Units follow the map: released to the map file, adopted by the next chapter.
+        loose = {**first, "map": None, "next": None, "branches": []}
+        self.ok("PUT", f"{base}/campaign", {"chapters": [loose]})
+        self.ok("GET", f"{base}/chapters/ch02", status=404)
+        self.assertEqual(self.ok("GET", f"{base}/maps/ch01")["waves"], before["waves"])
+        self.assertNotIn("waves", self.ok("GET", f"{base}/chapters/ch01"))
+        self.ok("PUT", f"{base}/campaign", {"chapters": [{**loose, "map": "ch01"}]})
+        self.assertEqual(self.ok("GET", f"{base}/chapters/ch01")["waves"], before["waves"])
+        self.assertNotIn("waves", self.ok("GET", f"{base}/maps/ch01"))
+
+        # A vanilla map can be assigned without copying it into the project.
+        self.ok("PUT", f"{base}/campaign", {"chapters": [{"id": "ch09", "map": "fe8_ch00"}]})
+        self.assertEqual(self.ok("GET", f"{base}/campaign")["chapters"][0]["map"], "fe8_ch00")
+
+    def test_items(self):
+        self.ok("POST", "/api/projects", {"name": "S", "template": "starter"}, 201)
+        base = "/api/projects/s"
+        catalog = self.ok("GET", f"{base}/item-catalog")
+        self.assertEqual((len(catalog["items"]), catalog["freeSlots"], catalog["nextId"]), (188, 66, 0xBD))
+        items = {i["id"]: i for i in catalog["items"]}
+        rapier = items[9]
+        self.assertEqual((rapier["name"], rapier["status"], rapier["might"], rapier["hit"], rapier["uses"]),
+                         ("Rapier", "vanilla", 7, 95, 40))
+        self.assertEqual((items[1]["minRange"], items[1]["maxRange"], items[1]["counter"]), (1, 1, True))
+        self.assertTrue(items[1]["description"] is not None)
+
+        edited = self.ok("PUT", f"{base}/items/9", {"might": 12, "element": "fire", "split": 50})
+        self.assertEqual((edited["status"], edited["might"], edited["key"]), ("edited", 12, "rapier"))
+        stored = self.ok("GET", f"{base}/items")["items"]["rapier"]
+        self.assertEqual(stored, {"id": 9, "might": 12, "element": "fire", "split": 50})
+        for bad in ({"might": 999}, {"aoe": "x"}, {"bogus": 1}, {"minRange": 9}, {"counter": 1}):
+            self.ok("PUT", f"{base}/items/9", bad, 400)
+        self.ok("DELETE", f"{base}/items/9")  # Eirika carries it, so the alias stays
+        self.assertEqual(self.ok("GET", f"{base}/items")["items"]["rapier"], {"id": 9})
+
+        first = self.ok("POST", f"{base}/items", {"name": "Ember Halberd", "template": 20}, 201)
+        second = self.ok("POST", f"{base}/items", {"name": "Ember Halberd"}, 201)
+        self.assertEqual((first["id"], second["id"], first["iconSource"]), (0xBD, 0xBE, 20))
+        self.assertNotEqual(first["key"], second["key"])
+        self.assertEqual(self.ok("PUT", f"{base}/items/189", {"might": 20})["might"], 20)
+        self.start()
+        catalog = self.ok("GET", f"{base}/item-catalog")
+        self.assertEqual((catalog["freeSlots"], catalog["nextId"]), (64, 0xBF))
+        self.ok("DELETE", f"{base}/items/189")
+        self.assertEqual(self.ok("GET", f"{base}/item-catalog")["nextId"], 0xBD)
+        self.ok("DELETE", f"{base}/items/189", status=404)
+        self.ok("PUT", f"{base}/items/250", {"might": 1}, 404)
+
+    def test_vanilla_item_round_trip(self):
+        records = rom_assets.catalog()["items"]
+        for record in records:
+            campaign.check_item(campaign.vanilla_item(record))  # every base item is editable
+
+        self.ok("POST", "/api/projects", {"name": "S"}, 201)
+        base = "/api/projects/s"
+        items = {i["id"]: i for i in self.ok("GET", f"{base}/item-catalog")["items"]}
+        for staff in (78, 79, 81, 82, 83, 85, 86):  # Mag/2 range staves
+            self.assertEqual((items[staff]["minRange"], items[staff]["maxRange"]), (1, 0), staff)
+        vulnerary = items[108]["description"].split("\n")
+        self.assertEqual(len(vulnerary), 2, vulnerary)
+        self.assertTrue(all(line.strip() for line in vulnerary), vulnerary)
+
+        physic = self.ok("PUT", f"{base}/items/78", {"price": 500})
+        self.assertEqual((physic["status"], physic["price"], physic["maxRange"]), ("edited", 500, 0))
+        copy = self.ok("POST", f"{base}/items", {"template": 78}, 201)
+        self.assertEqual((copy["minRange"], copy["maxRange"]), (1, 0))
+        self.ok("PUT", f"{base}/items/78", {"minRange": 2}, 400)
 
     def test_map_validation(self):
         self.ok("POST", "/api/projects", {"name": "P"}, 201)

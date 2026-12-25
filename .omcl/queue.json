@@ -494,10 +494,199 @@
         "rationale": "Campaign chapter flow manager and Base-ROM overlay Item Editor with real extracted FE8 icons."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-25T19:46:40Z",
+          "finished_at": "2026-12-25T19:58:55Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-03/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 425.26,
+            "status": "DONE",
+            "summary": "Added the Campaign / Chapters view and replaced the Item Editor mockup with a working one. The server tests (14) and the studio build pass, and a headless Edge run against a temporary project exercised both views. If a Studio API server is already running, restart it to get the new routes.\n\n**Campaign / Chapters**\n- Ordered chapters with drag or ▲▼ reorder, add, and delete behind an OKAY/CANCEL modal.\n- Playable and Cutscene-Only chapters, with every setting in the spec. Map assignment uses the folder-tree `Load Map...` modal, and `Edit Map ->` jumps to the Map Editor.\n- Edits are a draft until `Save Campaign`. Saving is refused while the Map Editor has unsaved changes.\n- Saving keeps units, waves, triggers and flags, and moves them between chapter and map files when a map is assigned or released.\n- The opening script is edited as raw JSON; the script editor is a separate task.\n\n**Item Editor**\n- Lists the 188 vanilla items (0x01–0xBC) with real 16x16 icons, organised in virtual folders.\n- Supports core stats, the mechanics profile, an R-Info preview, `Reset to Vanilla`, and new items allocated from 0xBD to 0xFE (66 slots). Changes save immediately.\n- ROM records 0xBD–0xCD are unnamed \"Dummy\" placeholders, so they are treated as free and left out of the base catalog.\n- New items show a vanilla item's icon, chosen in the inspector.\n\n**Not compiled into the ROM yet**\n- Item stats and mechanics, cutscene chapters, progression, BGM, fog, prep and save screen settings are saved to project JSON only.\n- `tools/build_rom.py` now skips cutscene chapters and chapters with no ROM slot, listing them under `skipped_chapters` in `hooks.json`. This stops them breaking the Map Editor's save-and-build.\n- The build now fails with a clear message if a unit carries a new item.\n\nThe changes under `projects/my-new-campaign/` and `.omcl/` in git status were there before this task. Nothing was committed.",
+            "files_changed": [
+              "server/app.py",
+              "server/campaign.py",
+              "server/storage.py",
+              "server/projects.py",
+              "server/rom_assets.py",
+              "server/test_server.py",
+              "studio/src/views/CampaignView.ts",
+              "studio/src/views/ItemEditorView.ts",
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/api.ts",
+              "studio/src/main.ts",
+              "studio/src/mockups.ts",
+              "studio/src/ui/components.ts",
+              "studio/src/ui/fe-ui.css",
+              "tools/build_rom.py"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "14 tests OK, including the new test_campaign and test_items."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build completed cleanly."
+              },
+              {
+                "command": "headless Edge smoke test (temporary script and projects directory, since removed)",
+                "passed": true,
+                "notes": "Added a chapter, assigned a map, saved, checked the delete modal, used Edit Map, edited Rapier, created item 0xBD and added a folder. No broken images; the only console error was a missing favicon. Its processes were stopped."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 309.57,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Campaign / Chapters is well-structured and passes verification, and all 14 server tests plus the studio build pass. However, independent verification against all 188 vanilla FE8 ROM items uncovered two major defects in the Item Editor backend: (1) check_item rejects FE8's Mag/2 range encoding (minRange=1, maxRange=0), making 7 vanilla staves (Physic, Fortify, Silence, Sleep, Berserk, Rescue, Torch) uneditable and unusable as new-item templates; (2) rom_assets.message() breaks on 1-byte Huffman leaves (high==0, including newline 0x0001), truncating 61/188 vanilla item descriptions mid-sentence. Two minor frontend sync/race issues were also noted.",
+            "acceptance_checks": [
+              {
+                "criterion": "Campaign / Chapters view manages ordered chapters (including Cutscene-Only chapters, Save Screen & Prep Screen toggles, and map assignment via Virtual Folder modal) and saves cleanly to project JSON.",
+                "evidence": "Verified studio/src/views/CampaignView.ts, server/campaign.py, server/app.py, and server/test_server.py (test_campaign passes). Supports drag/button reordering, add/delete with OKAY/CANCEL confirm modal, Playable & Cutscene-Only chapters, title/objective/goal/BGM/fog/prepScreen/saveScreen/victory/next/branches/opening editing, Virtual Folder Load Map modal with Edit Map -> jump, and clean entity preservation across chapter/map JSON files.",
+                "passed": true
+              },
+              {
+                "criterion": "Item Editor displays real 16x16 FE8 item icons, supports editing vanilla items (Reset to Vanilla), and allocates free IDs (0xBD+) for net-new items.",
+                "evidence": "Icon rendering (/api/icons/item/{id}.png, pixelated 16x16), virtual folders, mechanics profile, Reset to Vanilla, and 0xBD..0xFE allocation work for most items, and test_items passes. However, direct validation against all 188 vanilla ROM items revealed two major defects: (1) 7 vanilla staves (Physic #78, Fortify #79, Silence #81, Sleep #82, Berserk #83, Rescue #85, Torch #86) have FE8 Mag/2 encoded range (minRange=1, maxRange=0) and fail check_item with HTTP 400 'minRange cannot exceed maxRange' on ANY edit or when selected as the template for + New Item; (2) rom_assets.message() breaks on high==0 (including 1-byte newline leaf 0x0001), truncating 61/188 vanilla item descriptions mid-sentence in the inspector and R-Info preview.",
+                "passed": false
+              },
+              {
+                "criterion": "python server/test_server.py and npm.cmd --prefix studio run build pass cleanly.",
+                "evidence": "Ran both commands directly: python server/test_server.py passed all 14 tests in 20.94s (exit 0); npm.cmd --prefix studio run build (tsc --noEmit && vite build) built cleanly in 477ms (exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "check_item rejects minRange > maxRange unconditionally, but 7 vanilla FE8 staves (Physic 78, Fortify 79, Silence 81, Sleep 82, Berserk 83, Rescue 85, Torch 86) use FE8's Mag/2 encoded range (0x10 -> minRange=1, maxRange=0). Because put_item validates the merged item and create_item validates the template copy, every edit to those 7 vanilla items and every '+ New Item' click while one of them is selected fails with HTTP 400 'minRange cannot exceed maxRange'.",
+                "file": "server/campaign.py",
+                "required_fix": "Allow FE8's Mag/2 max-range sentinel (maxRange == 0) in check_item (e.g., reject only when maxRange > 0 and minRange > maxRange, or allow (minRange, maxRange) == (1, 0) specifically), add API test coverage in server/test_server.py for editing Physic (id 78) and templating a new item from it, and optionally render maxRange == 0 as 'Mag/2' in ItemEditorView.ts R-Info preview.",
+                "severity": "major"
+              },
+              {
+                "description": "message() terminates Huffman decoding when high == 0 ('if not high: break'). In FE8 US Huffman text, 0x0001 ([NL]) is a single-byte leaf (low=1, high=0) and only low == 0 (0x0000) is the string terminator. As a result, 61 of the 188 vanilla FE8 item descriptions (including Heal, Mend, Recover, Physic, Vulnerary, Elixir, Black Gem, Gold Gem) are truncated mid-sentence at the first newline in the Item Inspector and R-Info HelpBox preview, defeating the newline='\\n' support added in this task.",
+                "file": "server/rom_assets.py",
+                "required_fix": "In message(), only break on 'if not low:' and append high conditionally ('if high: out.append(high)') instead of breaking when high == 0. Add an assertion in server/test_server.py verifying a multi-line vanilla item description (e.g. Vulnerary id 108 contains '\\n' and its second line).",
+                "severity": "major"
+              },
+              {
+                "description": "feAssetTree stores selectedId in private closure state, so after ItemEditorView.ts calls reload(item.id) on '+ New Item' or reload(1) on 'Delete Item', refreshTree() redraws with the stale selectedId and the tree highlight no longer matches the open item in the inspector. Also, deleting a net-new item deletes it from in-memory placement without calling saveFolders(), leaving stale folder placement in folders.json if the freed ID is later reused.",
+                "file": "studio/src/views/ItemEditorView.ts",
+                "required_fix": "Allow the feAssetTree refresh callback (in studio/src/ui/components.ts) to accept an updated selectedId (or expose setSelected) and pass `item_${view.selected}` from reload(); call saveFolders() after removing a deleted net-new item from placement.",
+                "severity": "minor"
+              },
+              {
+                "description": "renderCampaign does not guard against a disconnected root after awaiting ctx.ready and API calls, so switching tabs quickly during initial load could let a stale mount overwrite module-level activeSave with a disconnected root.",
+                "file": "studio/src/views/CampaignView.ts",
+                "required_fix": "Add 'if (!root.isConnected) return;' immediately before calling mount(...) in renderCampaign.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-25T19:58:55Z",
+          "finished_at": "2026-12-25T20:02:43Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-03/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 65.47,
+            "status": "DONE",
+            "summary": "Fixed all four reviewer findings on top of attempt 1's Campaign / Chapters view and Item Editor. The 15 server tests and the studio build pass.\n\n- **Mag/2 staves:** `check_item` now accepts the range pair (1, 0), so Physic, Fortify, Silence, Sleep, Berserk, Rescue and Torch can be edited and used as new-item templates. The R-Info preview shows `1-Mag/2`, and the Max Range field notes that 0 means Mag/2.\n- **Truncated descriptions:** the message decoder now stops only at the real terminator, so descriptions are no longer cut off at the first newline.\n- **Item tree:** the highlight now follows the open item after New or Delete. Deleting a new item also removes its folder placement from `folders.json`.\n- **Campaign tab switching:** a load that finishes after you leave the tab is now ignored.\n\nA new test checks that all 188 vanilla items pass validation, that Vulnerary's description has both lines, and that Physic can be edited and copied. The tree highlight, delete cleanup, tab-switch guard and `1-Mag/2` preview were only type-checked and built, not exercised in a browser this attempt.\n\nItem stats and mechanics, cutscene chapters, progression and the other new chapter settings are still saved to project JSON only, not compiled into the ROM. If a Studio API server is already running, restart it. The changes under `projects/my-new-campaign/` and `.omcl/` were there before this task. Nothing was committed.",
+            "files_changed": [
+              "server/app.py",
+              "server/campaign.py",
+              "server/storage.py",
+              "server/projects.py",
+              "server/rom_assets.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/main.ts",
+              "studio/src/mockups.ts",
+              "studio/src/ui/components.ts",
+              "studio/src/ui/fe-ui.css",
+              "studio/src/views/CampaignView.ts",
+              "studio/src/views/ItemEditorView.ts",
+              "studio/src/views/MapEditorView.ts",
+              "tools/build_rom.py"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "15 tests OK, including the new test_vanilla_item_round_trip."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeeded."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 162.45,
+            "verdict": "APPROVE",
+            "summary": "Approved STUDIO-03 (Attempt 2). All four attempt-1 findings are cleanly resolved (Mag/2 staff range (1, 0) validation & 1-Mag/2 R-Info preview, multi-line Huffman message decoding without premature truncation, item tree selection highlight sync & deleted-item folder cleanup, and CampaignView tab-switch load guard). Campaign / Chapters and Item Editor meet all design and acceptance criteria with zero-React TypeScript + fe-ui, real extracted 16x16 FE8 icons, and full API persistence. All 15 server tests and the studio TypeScript/Vite build pass cleanly. One minor defensive note on copying cached vanilla map dicts in server/campaign.py.",
+            "acceptance_checks": [
+              {
+                "criterion": "Campaign / Chapters view manages ordered chapters (including Cutscene-Only chapters, Save Screen & Prep Screen toggles, and map assignment via Virtual Folder modal) and saves cleanly to project JSON.",
+                "evidence": "Verified studio/src/views/CampaignView.ts (reorder via drag-and-drop and up/down buttons, + Add Chapter, OKAY/CANCEL confirm delete, playable vs cutscene-only mode, title/objective/goal/BGM/fog/Prep Screen/Save Screen/victory/next/route-branches/opening script fields, Load Map... via feAssetTree in showConfirmModal, Edit Map -> jump via studio/src/main.ts, and root.isConnected load guard) and server/campaign.py + server/app.py (GET/PUT /api/projects/{slug}/campaign). test_campaign in python server/test_server.py verifies persistence across server restart, validation, entity migration, vanilla map assignment, and cutscene skipping during build.",
+                "passed": true
+              },
+              {
+                "criterion": "Item Editor displays real 16x16 FE8 item icons, supports editing vanilla items (`Reset to Vanilla`), and allocates free IDs (`0xBD+`) for net-new items.",
+                "evidence": "Verified studio/src/views/ItemEditorView.ts, studio/src/ui/components.ts, server/campaign.py, and server/rom_assets.py. Displays pixelated 16x16 /api/icons/item/{id}.png and /api/icons/affinity/{id}.png across feAssetTree, inspector header, and live R-Info HelpBox preview (including 1-Mag/2 range and multi-line descriptions), supports virtual folders, ALL/EDITED/NEW filters, core stats + custom mechanics editing, Reset to Vanilla (OKAY/CANCEL confirm modal), and 0xBD..0xFE allocation (66 slots) with tree highlight sync and folder placement cleanup on delete. Verified by test_items, test_vanilla_item_round_trip (all 188 vanilla items + Mag/2 staves + multi-line Vulnerary description), test_portraits_and_icons, and direct ROM text inspection.",
+                "passed": true
+              },
+              {
+                "criterion": "`python server/test_server.py` and `npm.cmd --prefix studio run build` pass cleanly.",
+                "evidence": "Executed both commands directly: `python server/test_server.py` passed 15/15 tests in 21.464s (exit code 0); `npm.cmd --prefix studio run build` ran `tsc --noEmit && vite build` cleanly with 30 modules transformed in 461ms (exit code 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "In _move_entities (release path), game_map = self.get_document(slug, \"maps\", mapped) is mutated in place via game_map.update(...). If a chapter ever holds entities while pointing at a vanilla map (fe8_chNN) that has not yet been written to maps/<id>.json, get_document returns the cached dict from rom_assets.vanilla_map_document's @lru_cache, which would mutate the shared in-memory cache. (Not reachable through the normal Map Editor UI because saving units writes maps/<id>.json first, only via direct API manipulation.)",
+                "file": "server/campaign.py",
+                "required_fix": "Copy the returned document before mutating (e.g., `game_map = dict(self.get_document(slug, \"maps\", mapped))`) or return a copy from `ProjectStore.get_document` when falling back to `rom_assets.vanilla_map_document`.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 963.2
     },
     {
       "id": "STUDIO-03B",

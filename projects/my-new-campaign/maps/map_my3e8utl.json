@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "id": "map_my3e8utl",
+  "name": "New Map",
+  "tileset": {
+    "obj1": 121,
+    "obj2": 0,
+    "palette": 230,
+    "config": 123
+  },
+  "width": 15,
+  "height": 12,
+  "legend": {
+    ".": 0,
+    "A": 20
+  },
+  "rows": [
+    "AAAAAAAA.......",
+    "A......A.......",
+    "A......A.......",
+    "A......A.......",
+    "AAA...AAA......",
+    ".......AA......",
+    ".......AA......",
+    "...............",
+    "...............",
+    "...............",
+    "...............",
+    "..............."
+  ],
+  "floorName": "Floor 0",
+  "floors": [],
+  "teleporters": [],
+  "pushBlocks": [],
+  "units": {
+    "player": []
+  },
+  "waves": {},
+  "triggers": [],
+  "flags": {},
+  "scripts": {}
+}
