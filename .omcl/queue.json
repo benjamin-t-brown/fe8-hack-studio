@@ -1113,10 +1113,135 @@
         "rationale": "Incremental ROM build API, mGBA-WASM browser integration, and native engine launcher."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-26T02:59:50Z",
+          "finished_at": "2026-12-26T03:29:16Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/STUDIO-05/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "claude-sonnet-5-6",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1521.37,
+            "status": "DONE",
+            "summary": "Both playtest buttons are wired up, and all four acceptance criteria are met. The native button will not launch on this machine yet: the default `C:/progs/super-sacred-stones/build-windows/fe8.exe` is an EU build, which rejects the US ROM and segfaults with `FE8_DEV_SKIP_ROM_CHECK=1`. The launcher now says so instead of starting it. Rebuild that repo with `-DFE8_REGION=us` or set `FE8_NATIVE_EXE`.\n\nWhat was built:\n- **Build API:** `POST /api/projects/{slug}/build?chapter=` returns status, timing, warnings, errors and a ROM download URL. A direct build took under 0.2 s for a two-chapter test project.\n- **Quick boot:** a playtest-only patch in `MyHack.gba`; `MyHack.bps` never contains it.\n- **Browser player:** mGBA-WASM served locally, with keyboard and gamepad input, fast-forward, mute, reset, rebuild and a chapter picker. It saves pending edits first and presses through the title screens for you.\n- **Native launcher:** `POST /api/projects/{slug}/launch-native`, with a `dryRun` option and an isolated test save.\n- **Startup:** `tools/run_studio.py` and a new `README.md`.\n\nChecked in headless Edge: a ch02 in ROM slot 2 reached its opening dialogue and the keyboard advanced it. Reset, reload and close/reopen worked (run before the last fast-forward tweak), and typing in the Studio still worked after closing the player.\n\nLimits:\n- **Slots 2 and up:** after a direct jump these slots hang or show Game Over, so the browser ROM copies the chapter into slot 1 and runs it there.\n- **Native quick boot:** it only works for slots 0 and 1; later slots start from New Game with a warning. It has not been run in a native engine.\n- **Fresh party:** quick boot starts with no units, so a chapter's opening must load its own.\n- **Not tested:** real gamepad hardware, audible sound and mute, and browsers other than Edge.\n- **Possible follow-up:** I did not test whether custom chapters in slots 2 and up work during normal campaign progression. The hangs above make it worth checking.\n\nI did not edit `.omcl` or commit. A stray `C:\\msys64\\tmp\\dis.py`, not created by me, breaks Python scripts run from `/tmp`; I left it in place.",
+            "files_changed": [
+              "server/app.py",
+              "server/projects.py",
+              "server/storage.py",
+              "server/test_server.py",
+              "tools/build_rom.py",
+              "tools/run_studio.py",
+              "studio/src/components/BrowserPlayer.ts",
+              "studio/src/main.ts",
+              "studio/src/api.ts",
+              "studio/src/ui/fe-ui.css",
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/views/CampaignView.ts",
+              "studio/src/views/CutsceneEditorView.ts",
+              "studio/src/views/ItemEditorView.ts",
+              "studio/vite.config.ts",
+              "studio/package.json",
+              "studio/package-lock.json",
+              ".gitignore",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "20 tests OK on the final code, including new build/ROM, quick-boot and launch-native (mocked) tests."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc and vite build clean on the final code."
+              },
+              {
+                "command": "python tools/test_rom.py",
+                "passed": true,
+                "notes": "All libmgba and super-sacred-stones headless checks passed after the last build_rom.py change."
+              },
+              {
+                "command": "libmgba probe of quick-boot ROMs (temporary script)",
+                "passed": true,
+                "notes": "Custom chapters in slots 1, 2 and 4 reach their map after 21 fixed presses; slots 2 and 4 were checked through dialogue and units with the slot-1 copy."
+              },
+              {
+                "command": "Headless Edge run of the Studio via tools/run_studio.py (temporary script)",
+                "passed": true,
+                "notes": "Player boots, keyboard input advances dialogue, pending script edit is saved, native button shows the EU-build error."
+              },
+              {
+                "command": "fe8.exe --skip-intro --rom <us rom> --save <test save> (headless smoke run of the default native exe)",
+                "passed": false,
+                "notes": "Environment issue: this build is EU. It rejects the vanilla US ROM and segfaults on MyHack.gba with the ROM check skipped."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 243.86,
+            "verdict": "APPROVE",
+            "summary": "Independent review of STUDIO-05 approves the implementation. All four acceptance criteria and specification requirements are met and verified directly: `POST /api/projects/{slug}/build` and `GET /api/projects/{slug}/rom/MyHack.gba` rebuild and serve `MyHack.gba` in well under 5s with quick-boot excluded from `MyHack.bps`; `BrowserPlayer.ts` embeds local `@thenick775/mgba-wasm` assets in a Sacred Stones modal (no backdrop dismissal, no external CDN) and was independently verified in headless Edge via `tools/run_studio.py` to boot `MyHack.gba`, respond to keyboard input, toggle fast-forward/mute, reset, rebuild/reload, and close on Escape; `POST /api/projects/{slug}/launch-native` validates and launches `fe8.exe` with `--skip-intro`, isolated test save, and `FE8_DEV_SKIP_ROM_CHECK=1` (and cleanly guards against the local EU build); `README.md` documents `tools/run_studio.py`; and `python server/test_server.py` (20 tests), `npm.cmd --prefix studio run build`, and `python tools/test_rom.py` all pass cleanly. Three minor non-blocking edge cases are noted for future polish.",
+            "acceptance_checks": [
+              {
+                "criterion": "POST /api/projects/{slug}/build rebuilds build/MyHack.gba in < 5s and serves it cleanly.",
+                "evidence": "Verified via `python server/test_server.py` (`test_build_endpoint_and_rom`, `test_quick_boot_patch` passed; 20/20 OK), `python tools/test_rom.py` (build finished in 0.33s, all 11 checks passed), and live E2E test against `tools/run_studio.py`. Endpoint returns status, elapsedMs, warnings, errors, quickBoot, romSha1, and romUrl (`/api/projects/{slug}/rom/MyHack.gba`), and GET serves the 16 MB ROM with `application/octet-stream`, `Content-Disposition: attachment; filename=\"MyHack.gba\"`, `Cache-Control: no-store`, and matching SHA-1. MyHack.bps is generated before quick_boot so the distributable patch never includes quick-boot.",
+                "passed": true
+              },
+              {
+                "criterion": "Embedded mGBA-WASM player loads and boots MyHack.gba inside the Studio UI with keyboard controls and reload.",
+                "evidence": "Verified `studio/src/components/BrowserPlayer.ts` and `studio/vite.config.ts` serve local `/mgba/mgba.{js,wasm,data}` (zero external CDN requests, COOP `same-origin` + COEP `require-corp`) inside `.fe-modal-frame` without backdrop dismissal. Independent headless Edge E2E test via `tools/run_studio.py` verified: `crossOriginIsolated === true`, modal opens and backdrop click does not dismiss it, `MyHack.gba` quick-boots to `Running ch01`, canvas renders non-blank frames and visually updates after `KeyX` input, Fast-Forward 4x and Mute toggles update state, `Reset` and `Rebuild & Reload` both return to `Running ch01`, `Escape` closes the modal, and zero console errors occurred.",
+                "passed": true
+              },
+              {
+                "criterion": "POST /api/projects/{slug}/launch-native validates the native fe8.exe launch command (tested via dry-run/mock in server/test_server.py).",
+                "evidence": "Verified `server/projects.py` (`launch_native`) builds `MyHack.gba`, constructs `[exe, \"--skip-intro\", \"--rom\", \"<abs>/MyHack.gba\", \"--save\", \"<abs>/native-test.sav\"]` with `FE8_DEV_SKIP_ROM_CHECK=1`, supports `dryRun`, and guards against missing exe or non-US `CMakeCache.txt` builds (confirmed local `C:/progs/super-sacred-stones/build-windows/CMakeCache.txt` has `FE8_REGION:STRING=eu`). `test_launch_native` in `server/test_server.py` passed, covering missing exe (503), dryRun, EU build rejection (503), and mocked `Popen` command/env/cwd verification.",
+                "passed": true
+              },
+              {
+                "criterion": "npm.cmd --prefix studio run build and python server/test_server.py pass cleanly.",
+                "evidence": "Ran both commands directly: `python server/test_server.py` passed 20 tests in 36.279s (exit code 0); `npm.cmd --prefix studio run build` ran `tsc --noEmit && vite build` cleanly in 1.90s (exit code 0). `README.md` and `tools/run_studio.py` are also present and verified.",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "`testInBrowser()` and `testNative()` call `playtestTarget(slug)` (which fetches `api.getCampaign(slug)`) before `savePending(slug)` runs. If the user added or deleted a chapter in Campaign View without manually saving first, `playtestTarget` sees stale server chapters (a newly added chapter is omitted from the picker/selection, and a deleted chapter could be requested for build after `savePending` deletes it).",
+                "file": "studio/src/main.ts",
+                "required_fix": "Await `savePending(slug)` (and refresh the view) before calling `playtestTarget(slug)` in both `testInBrowser()` and `testNative()`, or refresh the chapter list after `savePending()` completes.",
+                "severity": "minor"
+              },
+              {
+                "description": "The chapter `<select>` (`picker`) is not disabled while `busy` is true during a build; changing the chapter mid-build updates `chapter` while `rebuild()` returns early on `if (busy) return;`, leaving the selector out of sync with the running ROM.",
+                "file": "studio/src/components/BrowserPlayer.ts",
+                "required_fix": "Disable `picker` alongside `rebuildButton` while `busy` is true (or queue the rebuild when `chapter` changes during a build).",
+                "severity": "minor"
+              },
+              {
+                "description": "`test_quick_boot_patch` checks `MyHack.bps` invariance using `ch01` (`rom_chapter == 0`), where `quick_boot()` is not invoked, so the test does not directly verify that `MyHack.bps` excludes the quick-boot patch for non-zero slots.",
+                "file": "server/test_server.py",
+                "required_fix": "Test `MyHack.bps` invariance with a chapter in `rom_chapter >= 1` so `quick_boot()` actually patches `MyHack.gba` while `MyHack.bps` remains identical to a non-quick-boot build.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1765.55
     },
     {
       "id": "HACK-06",

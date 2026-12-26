@@ -8,3 +8,4 @@ __pycache__/
 *.pyc
 .omcl/runs/
 *.bps
+studio/public/mgba/

@@ -21,6 +21,8 @@ const SAPHRYN: Array<[string, string]> = [["none", "None"], ["jump", "Jump"], ["
 /** What survives switching tabs. */
 const views = new Map<string, { selected: number; filter: Filter; collapsed: Set<string> }>();
 let saving: Promise<unknown> = Promise.resolve();
+/** Resolves once every item autosave has reached the server. */
+export const itemsSaved = (): Promise<unknown> => saving;
 
 export function dropItemSession(slug: string): void {
   views.delete(slug);

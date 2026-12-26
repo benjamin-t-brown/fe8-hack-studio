@@ -177,6 +177,12 @@ export function saveActiveMap(): Promise<void> | null {
   return activeSave ? activeSave() : null;
 }
 
+/** Save this project's unsaved map edits, whichever view is showing. */
+export async function savePendingMap(slug: string): Promise<void> {
+  const data = projectsCache.get(slug);
+  if (data && isDirty(data.map)) await saveMap(data);
+}
+
 // ---------- Loading ----------
 
 async function loadProject(slug: string): Promise<ProjectData> {

@@ -15,6 +15,7 @@ import rom_assets  # noqa: E402
 HOST, PORT = "127.0.0.1", 8765
 MAX_BODY = 4 * 1024 * 1024
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+ROM_TYPE = "application/octet-stream"
 
 SLUG = r"(?P<slug>[^/]+)"
 KEY = r"(?P<key>[^/]+)"
@@ -86,8 +87,13 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("GET", rf"/api/projects/{SLUG}/tilesets", lambda s, m, q, b: reply(s.tilesets(m["slug"]))),
     ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
         s.brushes(m["slug"], int(m["num"])))),
-    ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(
-        s.build(m["slug"], rom_assets.base_rom_path()))),
+    ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(s.build(
+        m["slug"], rom_assets.base_rom_path(), q.get("chapter", fields(b).get("chapter"))))),
+    ("GET", rf"/api/projects/{SLUG}/rom/MyHack\.gba", lambda s, m, q, b: (
+        200, ROM_TYPE, s.rom_bytes(m["slug"]))),
+    ("POST", rf"/api/projects/{SLUG}/launch-native", lambda s, m, q, b: reply(s.launch_native(
+        m["slug"], rom_assets.base_rom_path(), q.get("chapter", fields(b).get("chapter")),
+        b.get("dryRun") is True))),
     ("GET", rf"/api/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
         rom_assets.autotile_brushes(int(m["num"])))),
     ("GET", r"/api/terrain", lambda s, m, q, b: reply(rom_assets.TERRAIN_NAMES)),
@@ -112,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             status, content_type, data = self.route()
         except projects.ProjectError as error:
-            status, content_type, data = reply({"error": str(error)}, error.status)
+            status, content_type, data = reply(
+                {"error": str(error), **getattr(error, "details", {})}, error.status)
         except rom_assets.AssetNotFound as error:
             status, content_type, data = reply({"error": str(error)}, 404)
         except rom_assets.AssetError as error:
@@ -123,6 +130,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        if content_type == ROM_TYPE:
+            self.send_header("Content-Disposition", 'attachment; filename="MyHack.gba"')
         self.send_header("Cache-Control", "max-age=3600" if content_type == "image/png" else "no-store")
         self.end_headers()
         self.wfile.write(data)

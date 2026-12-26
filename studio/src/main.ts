@@ -1,10 +1,11 @@
 import "./ui/fe-ui.css";
 import { api, ApiError, WorkspaceState } from "./api";
-import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showModal, showToast } from "./ui/components";
-import { dropCampaignSession, renderCampaign, saveActiveCampaign } from "./views/CampaignView";
-import { dropScriptSession, renderCutsceneEditor, saveActiveScript } from "./views/CutsceneEditorView";
-import { dropItemSession, renderItemEditor } from "./views/ItemEditorView";
-import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap } from "./views/MapEditorView";
+import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showToast } from "./ui/components";
+import { openBrowserPlayer } from "./components/BrowserPlayer";
+import { dropCampaignSession, renderCampaign, saveActiveCampaign, savePendingCampaign, selectedChapter } from "./views/CampaignView";
+import { dropScriptSession, openScriptName, renderCutsceneEditor, saveActiveScript, savePendingScript } from "./views/CutsceneEditorView";
+import { dropItemSession, itemsSaved, renderItemEditor } from "./views/ItemEditorView";
+import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap, savePendingMap } from "./views/MapEditorView";
 import { renderProjectSelect } from "./views/ProjectSelectView";
 import { renderTerrains, terrainsSaved } from "./views/TerrainsView";
 
@@ -38,32 +39,8 @@ const appBar = el(
         showToast(auto ? "Changes in this view save automatically" : "Nothing to save in this view");
       },
     }),
-    feButton("▶ Test in Browser", {
-      variant: "primary",
-      onClick: () =>
-        showModal("mGBA-WASM Browser Player (Preview)", [
-          el(
-            "div",
-            {
-              class: "fe-window fe-window--inset",
-              style: "height: 220px; display: grid; place-items: center; text-align: center; margin-top: 8px;",
-            },
-            el(
-              "div",
-              {},
-              el("div", { style: "font-family: var(--fe-font-hud); color: var(--fe-gold-bright);" }, "240 × 160 GBA VIEWPORT"),
-              el("div", { style: "font-size: 14px; color: var(--fe-text-dim); margin-top: 6px;" }, "MyHack.gba boots here in ~0.3s via POST /api/build"),
-            ),
-          ),
-          el(
-            "div",
-            { class: "showcase-row", style: "margin-top: 12px;" },
-            feButton("Fast-Forward 4×", { variant: "saphryn", onClick: () => showToast("Fast-forward toggled") }),
-            feButton("Reload ROM", { variant: "default", onClick: () => showToast("Rebuilt & reloaded MyHack.gba", "success") }),
-          ),
-        ]),
-    }),
-    feButton("Test Native", { variant: "saphryn", onClick: () => showToast("Launching super-sacred-stones (fe8.exe --skip-intro)...") }),
+    feButton("▶ Test in Browser", { variant: "primary", onClick: () => void testInBrowser().catch(reportError) }),
+    feButton("Test in Native Engine", { variant: "saphryn", onClick: () => void testNative().catch(reportError) }),
   ),
 );
 
@@ -528,6 +505,77 @@ async function openProject(slug: string, restore: boolean): Promise<void> {
     if (mine !== opening) return;
     if (error instanceof ApiError && error.status === 404) clearProject();
     else reportError(error);
+  }
+}
+
+// --- Playtesting ---
+
+/** Save every unsaved edit of the project. The map goes first: the campaign save builds on it. */
+async function savePending(slug: string): Promise<void> {
+  await savePendingMap(slug);
+  await savePendingCampaign(slug);
+  await savePendingScript(slug);
+  await Promise.all([terrainsSaved(), itemsSaved()]);
+}
+
+/** The project's chapters and the one the user is working on. */
+async function playtestTarget(slug: string) {
+  const [{ chapters }, scripts] = await Promise.all([api.getCampaign(slug), api.listScripts(slug)]);
+  const ids = new Set(chapters.map((c) => c.id));
+  const candidates = [
+    activeView === "campaign" ? selectedChapter(slug) : null,
+    activeView === "cutscene" ? scripts.scripts.find((s) => s.name === openScriptName(slug))?.chapter : null,
+    activeView === "map" ? chapters.find((c) => c.map === workspace?.map)?.id : null,
+    workspace?.chapter,
+    chapters.find((c) => c.map === workspace?.map)?.id,
+  ];
+  const chapter = candidates.find((id): id is string => !!id && ids.has(id)) ?? chapters[0]?.id ?? null;
+  return { chapters, chapter };
+}
+
+function rememberChapter(chapter: string | null): void {
+  if (!workspace || workspace.chapter === chapter) return;
+  workspace.chapter = chapter;
+  saveState();
+}
+
+async function testInBrowser(): Promise<void> {
+  const slug = activeSlug;
+  if (!slug) return showToast("Open a project in Project Select first");
+  await workspaceReady;
+  const { chapters, chapter } = await playtestTarget(slug);
+  rememberChapter(chapter);
+  openBrowserPlayer({
+    slug,
+    chapters,
+    chapter,
+    onChapter: rememberChapter,
+    savePending: async () => {
+      await savePending(slug);
+      renderView(); // refresh the "unsaved" badges behind the player
+    },
+  });
+}
+
+let launching = false;
+
+async function testNative(): Promise<void> {
+  const slug = activeSlug;
+  if (!slug) return showToast("Open a project in Project Select first");
+  if (launching) return;
+  launching = true;
+  try {
+    await workspaceReady;
+    const { chapter } = await playtestTarget(slug);
+    rememberChapter(chapter);
+    showToast("Saving, building and launching super-sacred-stones…");
+    await savePending(slug);
+    renderView();
+    const result = await api.launchNative(slug, chapter);
+    for (const warning of result.build.warnings.slice(0, 3)) showToast(warning);
+    showToast(result.build.quickBoot ? `Launched: pick New Game to start ${chapter}` : "Launched super-sacred-stones", "success");
+  } finally {
+    launching = false;
   }
 }
 

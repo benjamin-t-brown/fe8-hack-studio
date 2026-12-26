@@ -3,8 +3,10 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,14 +17,26 @@ import rom_assets  # noqa: E402
 from campaign import CampaignMixin  # noqa: E402
 from scripts import ScriptMixin  # noqa: E402
 from storage import (ID_PATTERN, RESERVED, NotFound, ProjectError, check_id, now,  # noqa: E402
-                     read_json, require_object, write_json)
+                     Unavailable, read_json, require_object, write_json)
 
 STARTER_DIR = ROOT / "project"
+ROM_NAME = "MyHack.gba"
+DEFAULT_NATIVE_EXE = "C:/progs/super-sacred-stones/build-windows/fe8.exe"
 
 TEMPLATES = ("vanilla", "starter")
 FOLDER_KINDS = ("maps", "scripts", "items", "units", "portraits", "sprites")
 DEFAULT_STATE = {"activeApp": "projects", "chapter": None, "map": None, "floor": 0,
                  "zoom": 1, "pan": {"x": 0, "y": 0}, "tool": "brush"}
+
+
+def native_region(exe):
+    """FE8_REGION the engine was configured with, or None when its CMake cache is not beside it."""
+    try:
+        cache = (exe.parent / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = re.search(r"^FE8_REGION:\w+=(\w+)", cache, re.MULTILINE)
+    return found[1].lower() if found else None
 
 
 def check_grid(grid, label):
@@ -431,18 +445,79 @@ class ProjectStore(CampaignMixin, ScriptMixin):
 
     # ---------- Build ----------
 
-    def build(self, slug, base_rom):
-        """Compile the project into projects/<slug>/build/ with tools/build_rom.py."""
+    def build(self, slug, base_rom, chapter=None, native=False):
+        """Compile the project into projects/<slug>/build/ with tools/build_rom.py.
+
+        With `chapter`, MyHack.gba quick-boots: New Game jumps straight to it.
+        """
+        if chapter is not None:
+            if not isinstance(chapter, str):
+                raise ProjectError("chapter must be a chapter id")
+            check_id(chapter)
+        started = time.monotonic()
         with self.lock:
             directory = self.path(slug)
             try:
-                hooks, patch_size = build_rom.build(base_rom, directory, directory / "build")
+                hooks, patch_size = build_rom.build(base_rom, directory, directory / "build", chapter, native)
             except build_rom.BuildError as error:
-                raise ProjectError(str(error))
+                raise self._build_error(str(error), started)
             except (KeyError, TypeError, ValueError, struct.error) as error:
-                raise ProjectError(f"invalid project data: {type(error).__name__}: {error}")
-            return {"chapters": sorted(hooks["chapters"]), "patchSize": patch_size,
-                    "romSha1": hooks["rom_sha1"]}
+                raise self._build_error(f"invalid project data: {type(error).__name__}: {error}", started)
+        warnings = list(hooks["script_warnings"])
+        if chapter is not None and hooks["quick_boot"] is None:
+            reason = ("is past ROM chapter slot 1, which the native engine cannot quick-boot"
+                      if native and chapter in hooks["chapters"]
+                      else "has no ROM chapter slot (or is cutscene-only)")
+            warnings.append(f"{chapter} {reason}, so the ROM boots from New Game")
+        return {"status": "ok", "elapsedMs": round((time.monotonic() - started) * 1000),
+                "chapters": sorted(hooks["chapters"]), "patchSize": patch_size,
+                "romSha1": hooks["rom_sha1"], "quickBoot": hooks["quick_boot"],
+                "warnings": warnings, "errors": [],
+                "romUrl": f"/api/projects/{slug}/rom/{ROM_NAME}"}
+
+    @staticmethod
+    def _build_error(text, started):
+        error = ProjectError(text)
+        error.details = {"status": "error", "errors": text.splitlines(), "warnings": [],
+                         "elapsedMs": round((time.monotonic() - started) * 1000)}
+        return error
+
+    def rom_bytes(self, slug):
+        with self.lock:
+            path = self.path(slug) / "build" / ROM_NAME
+            if not path.is_file():
+                raise NotFound("the project has not been built yet")
+            return path.read_bytes()
+
+    # ---------- Native engine playtest ----------
+
+    def launch_native(self, slug, base_rom, chapter=None, dry_run=False):
+        """Build, then start super-sacred-stones on the ROM with its own test save."""
+        exe = Path(os.environ.get("FE8_NATIVE_EXE") or DEFAULT_NATIVE_EXE)
+        if not dry_run and not exe.is_file():
+            raise Unavailable(f"native engine not found: {exe} (build super-sacred-stones "
+                              "or set FE8_NATIVE_EXE)")
+        region = None if dry_run else native_region(exe)
+        if region not in (None, "us"):
+            raise Unavailable(f"{exe} is built for the {region.upper()} ROM and cannot run a US hack; "
+                              "rebuild super-sacred-stones with -DFE8_REGION=us or set FE8_NATIVE_EXE")
+        result = self.build(slug, base_rom, chapter, native=True)
+        output = (self.path(slug) / "build").resolve()
+        command = [str(exe), "--skip-intro", "--rom", str(output / ROM_NAME),
+                   "--save", str(output / "native-test.sav")]
+        # The patched ROM intentionally fails the port's clean-ROM SHA-1 check.
+        env = {"FE8_DEV_SKIP_ROM_CHECK": "1"}
+        pid = None
+        if not dry_run:
+            try:
+                with open(output / "native.log", "wb") as log:
+                    process = subprocess.Popen(command, cwd=exe.parent, env={**os.environ, **env},
+                                               stdin=subprocess.DEVNULL, stdout=log,
+                                               stderr=subprocess.STDOUT)
+            except OSError as error:
+                raise Unavailable(f"cannot launch {exe}: {error}")
+            pid = process.pid
+        return {"launched": not dry_run, "pid": pid, "command": command, "env": env, "build": result}
 
     # ---------- Catalog overlay ----------
 

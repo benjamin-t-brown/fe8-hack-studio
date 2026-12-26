@@ -1582,3 +1582,34 @@ body {
 .fe-stage-face figcaption { font-family: var(--fe-font-hud); font-size: 10px; color: var(--fe-gold-bright); padding: 3px 0; }
 .fe-portrait-thumb { display: block; image-rendering: pixelated; }
 .fe-script-hover { padding: 6px 8px; max-width: 320px; font-size: 13px; }
+
+/* ---------- In-browser player ---------- */
+.fe-player {
+  display: grid;
+  gap: 8px;
+}
+
+.fe-player__screen {
+  background: #000;
+  border: 2px solid #281810;
+}
+
+.fe-player__canvas {
+  display: block;
+  width: 100%;
+  max-width: 480px;
+  aspect-ratio: 3 / 2;
+  margin: 0 auto;
+  image-rendering: pixelated;
+}
+
+.fe-player__warnings {
+  max-height: 60px;
+  overflow: auto;
+  font-size: 13px;
+  color: #ffe878;
+}
+
+.fe-player__keys {
+  font-size: 12px;
+}

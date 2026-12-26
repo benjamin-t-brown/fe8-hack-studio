@@ -39,6 +39,20 @@ export function saveActiveScript(): Promise<boolean> | null {
   return editor?.dom.isConnected && activeSave ? activeSave() : null;
 }
 
+/** Save this project's unsaved script, whichever view is showing. */
+export async function savePendingScript(slug: string): Promise<void> {
+  const session = sessions.get(slug);
+  if (!session?.name || !isDirty(session)) return;
+  const sent = session.source;
+  await api.putScript(slug, session.name, sent);
+  session.saved = sent;
+}
+
+/** The script file open in the editor. */
+export function openScriptName(slug: string): string | null {
+  return sessions.get(slug)?.name ?? null;
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const fail = (error: unknown) => showToast(message(error), "danger");
 const lastKey = (slug: string) => `fe-studio-script:${slug}`;

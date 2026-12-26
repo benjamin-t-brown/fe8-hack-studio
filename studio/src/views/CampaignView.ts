@@ -31,6 +31,22 @@ export function saveActiveCampaign(): Promise<boolean> | null {
   return activeSave ? activeSave() : null;
 }
 
+/** Save this project's unsaved campaign edits, whichever view is showing. */
+export async function savePendingCampaign(slug: string): Promise<void> {
+  const draft = drafts.get(slug);
+  if (!draft || !isDirty(draft)) return;
+  const sent = JSON.stringify(draft.chapters);
+  const result = await api.putCampaign(slug, JSON.parse(sent) as CampaignChapter[]);
+  if (JSON.stringify(draft.chapters) === sent) draft.chapters = result.chapters;
+  draft.saved = JSON.stringify(result.chapters);
+  dropMapSession(slug);
+}
+
+/** The chapter selected in the Campaign view. */
+export function selectedChapter(slug: string): string | null {
+  return drafts.get(slug)?.selected ?? null;
+}
+
 const VICTORY: Array<[string, string]> = [
   ["defeat_all", "Rout (defeat all)"],
   ["defeat_boss", "Defeat boss"],

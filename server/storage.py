@@ -17,6 +17,11 @@ class NotFound(ProjectError):
     status = 404
 
 
+class Unavailable(ProjectError):
+    """Something outside the project (the native engine) is missing or broken."""
+    status = 503
+
+
 def check_id(value):
     if not ID_PATTERN.fullmatch(value) or value in RESERVED:
         raise ProjectError(f"invalid id {value!r} (use a-z, 0-9, - and _)")

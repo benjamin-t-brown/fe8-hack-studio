@@ -37,6 +37,7 @@ EVENT_SCRIPT_GAME_OVER = 0x08592104
 EV_END, EV_EVSET, EV_EVCHECK, EV_LABEL, EV_BRANCH, EV_STALL = 0x01, 0x02, 0x03, 0x08, 0x0C, 0x0E
 EV_CHECKVARIOUS, EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x19, 0x1A, 0x1B, 0x1D
 EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_ENUN = 0x26, 0x2A, 0x2C, 0x30
+EV_CALL, EV_FADE = 0x0A, 0x17
 # Event list entry kinds.
 LIST_END, LIST_FLAG, LIST_TURN, LIST_LOCA, LIST_AREA = 0, 1, 2, 5, 11
 TILE_COMMAND_VISIT = 0x10
@@ -738,7 +739,40 @@ def build_tileset_configs(rom, project, terrains):
     return sorted(merged)
 
 
-def build(base_rom, project, out):
+def quick_boot(rom, slot):
+    """Playtest only: make New Game jump from chapter slot 0 straight to `slot`.
+
+    Slot 0's opening event is replaced by MNC3 (change chapter without a save
+    prompt). That leaves the screen black, so the target's opening is wrapped in
+    a fade-in. Only slots 0 and 1 are always story maps; later slots depend on
+    world map progress and would run skirmish events after a jump, so their
+    chapter record is copied over slot 1 first. super-sacred-stones compiles the
+    chapter table in and does not see that copy.
+    """
+    def replace_opening(chapter_slot, script):
+        events_id = rom.data[CHAPTER_TABLE + chapter_slot * CHAPTER_SIZE + 0x74]
+        group_at = rom.u32(ASSET_TABLE + 4 * events_id) - GBA
+        group = list(struct.unpack_from("<20I", rom.data, group_at))
+        group[18] = rom.words(script(group[18]))  # beginning scene
+        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, events_id, rom.words(group))
+
+    replace_opening(slot, lambda original: (command(EV_FADE, 0, 16) + command(EV_CALL, 0, 0, [original])
+                                            + command(EV_END)))
+    if slot > 1:
+        source = CHAPTER_TABLE + slot * CHAPTER_SIZE
+        target = CHAPTER_TABLE + CHAPTER_SIZE
+        rom.data[target:target + CHAPTER_SIZE] = rom.data[source:source + CHAPTER_SIZE]
+        slot = 1
+    replace_opening(0, lambda _: command(EV_CHANGECHAPTER, 3, slot) + command(EV_END))
+
+
+def build(base_rom, project, out, chapter=None, native=False):
+    """Compile the project. `chapter` makes MyHack.gba boot New Game into that chapter.
+
+    MyHack.bps never contains the quick-boot patch, so it stays distributable.
+    `native` skips a quick boot that super-sacred-stones could not follow.
+    """
+    boot_chapter = chapter
     try:
         base = Path(base_rom).read_bytes()
     except OSError as error:
@@ -787,8 +821,16 @@ def build(base_rom, project, out):
                     f"{chapter_id}: {field} string must use msg {rom.u16(chapter.record + offset)}")
         chapters[chapter_id] = chapter.build()
 
+    patch = make_bps(base, bytes(rom.data))
+    boot = None
+    if boot_chapter is not None:
+        require(boot_chapter in campaign["chapters"], f"unknown chapter {boot_chapter!r}")
+        slot = chapters.get(boot_chapter, {}).get("rom_chapter")
+        if slot is not None and not (native and slot > 1):
+            if slot:
+                quick_boot(rom, slot)
+            boot = {"chapter": boot_chapter, "rom_chapter": slot}
     target = bytes(rom.data)
-    patch = make_bps(base, target)
     hooks = {
         "format": 1,
         "campaign": campaign["name"],
@@ -805,6 +847,7 @@ def build(base_rom, project, out):
         "script_warnings": scenes.warnings if scenes else [],
         "chapters": chapters,
         "skipped_chapters": skipped,
+        "quick_boot": boot,
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "MyHack.gba").write_bytes(target)
@@ -818,9 +861,10 @@ def main():
     parser.add_argument("--base-rom", default=os.environ.get("FE8_US_ROM") or DEFAULT_BASE_ROM)
     parser.add_argument("--project", type=Path, default=ROOT / "project")
     parser.add_argument("--out", type=Path, default=ROOT / "build")
+    parser.add_argument("--chapter", help="playtest only: New Game jumps straight to this chapter id")
     args = parser.parse_args()
     try:
-        hooks, patch_size = build(args.base_rom, args.project, args.out)
+        hooks, patch_size = build(args.base_rom, args.project, args.out, args.chapter)
     except BuildError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

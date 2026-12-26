@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 """API tests: python server/test_server.py (needs the clean FE8 US ROM, see FE8_US_ROM)."""
+import hashlib
 import http.client
 import json
+import os
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 SERVER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SERVER))
 import app  # noqa: E402
 import build_rom  # noqa: E402
 import campaign  # noqa: E402
+import projects  # noqa: E402
 import rom_assets  # noqa: E402
 
 
@@ -536,6 +541,91 @@ assert.equal(grown.tiles[21], 80);
         self.ok("DELETE", f"{base}/common")
         self.ok("GET", f"{base}/common", status=404)
         self.ok("DELETE", f"{base}/common", status=404)
+
+    def test_build_endpoint_and_rom(self):
+        self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
+        base = "/api/projects/s"
+        self.ok("GET", f"{base}/rom/MyHack.gba", status=404)
+        started = time.monotonic()
+        result = self.ok("POST", f"{base}/build?chapter=ch01", {})
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual((result["status"], result["errors"], result["romUrl"]),
+                         ("ok", [], f"{base}/rom/MyHack.gba"))
+        self.assertEqual(result["quickBoot"], {"chapter": "ch01", "rom_chapter": 0})
+        self.assertIsInstance(result["elapsedMs"], int)
+        rom = self.ok("GET", result["romUrl"])
+        self.assertEqual(len(rom), 0x1000000)
+        self.assertEqual(hashlib.sha1(rom).hexdigest(), result["romSha1"])
+
+        self.assertIn("unknown chapter", self.ok("POST", f"{base}/build?chapter=ch09", {}, 400)["error"])
+        self.ok("POST", f"{base}/build?chapter=..", {}, 400)
+        self.ok("POST", f"{base}/build", {"chapter": 3}, 400)
+        self.ok("PUT", f"{base}/scripts/ch01", {"source": "#load@opening\n  +oops(\n"})
+        failed = self.ok("POST", f"{base}/build", {}, 400)
+        self.assertEqual(failed["status"], "error")
+        self.assertIn("ch01.rpgscript", failed["errors"][0])
+
+    def test_quick_boot_patch(self):
+        """A later slot is copied over slot 1, and only MyHack.gba carries the patch."""
+        base_rom = rom_assets.base_rom_path()
+        original = Path(base_rom).read_bytes()
+        rom = build_rom.Rom(original)
+        build_rom.quick_boot(rom, 4)
+
+        def record(data, slot):
+            start = build_rom.CHAPTER_TABLE + slot * build_rom.CHAPTER_SIZE
+            return data[start:start + build_rom.CHAPTER_SIZE]
+
+        def opening(slot):
+            events = record(rom.data, slot)[0x74]
+            group = rom.u32(build_rom.ASSET_TABLE + 4 * events) - build_rom.GBA
+            at = rom.u32(group + 4 * 18) - build_rom.GBA
+            return [rom.u32(at + 4 * i) for i in range(3)]
+
+        self.assertEqual(record(rom.data, 1), record(original, 4))
+        self.assertEqual(opening(0)[:2], build_rom.command(build_rom.EV_CHANGECHAPTER, 3, 1)
+                         + build_rom.command(build_rom.EV_END))
+        self.assertEqual(opening(1)[0], build_rom.command(build_rom.EV_FADE, 0, 16)[0])
+
+        self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
+        out = self.dir / "s" / "build"
+        self.ok("POST", "/api/projects/s/build", {})
+        clean = (out / "MyHack.bps").read_bytes()
+        chapter = self.ok("GET", "/api/projects/s/chapters/ch01")
+        self.assertEqual(chapter["rom_chapter"], 0)  # slot 0 needs no patch
+        self.ok("POST", "/api/projects/s/build?chapter=ch01", {})
+        self.assertEqual((out / "MyHack.bps").read_bytes(), clean)
+
+    def test_launch_native(self):
+        self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
+        url = "/api/projects/s/launch-native"
+        exe = self.dir / "fe8.exe"
+        with mock.patch.dict(os.environ, {"FE8_NATIVE_EXE": str(exe)}), \
+                mock.patch.object(projects.subprocess, "Popen") as popen:
+            popen.return_value.pid = 1234
+            self.assertIn("not found", self.ok("POST", url, {}, 503)["error"])
+            dry = self.ok("POST", url, {"chapter": "ch01", "dryRun": True})
+            self.assertFalse(dry["launched"])
+            popen.assert_not_called()
+
+            exe.write_bytes(b"")
+            cache = self.dir / "CMakeCache.txt"
+            cache.write_text("FE8_REGION:STRING=eu\n", encoding="utf-8")
+            self.assertIn("EU ROM", self.ok("POST", url, {}, 503)["error"])
+            popen.assert_not_called()
+            cache.write_text("FE8_REGION:STRING=us\n", encoding="utf-8")
+            result = self.ok("POST", url, {"chapter": "ch01"})
+            self.assertEqual((result["launched"], result["pid"]), (True, 1234))
+            output = (self.dir / "s" / "build").resolve()
+            command = [str(exe), "--skip-intro", "--rom", str(output / "MyHack.gba"),
+                       "--save", str(output / "native-test.sav")]
+            self.assertEqual(result["command"], command)
+            self.assertEqual(dry["command"], command)
+            self.assertTrue((output / "MyHack.gba").is_file())
+            (args, kwargs), = popen.call_args_list
+            self.assertEqual(args[0], command)
+            self.assertEqual(kwargs["env"]["FE8_DEV_SKIP_ROM_CHECK"], "1")
+            self.assertEqual(kwargs["cwd"], exe.parent)
 
     def test_map_sprites(self):
         images = {faction: self.assert_png(f"/api/sprites/map/1.png?faction={faction}", (16, 16))

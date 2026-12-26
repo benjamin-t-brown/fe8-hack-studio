@@ -211,6 +211,21 @@ export interface ScriptCatalog {
   helpers: string[];
 }
 
+export interface BuildResult {
+  chapters: string[];
+  elapsedMs: number;
+  romUrl: string;
+  romSha1: string;
+  quickBoot: { chapter: string; rom_chapter: number } | null;
+  warnings: string[];
+}
+
+export interface NativeLaunch {
+  launched: boolean;
+  command: string[];
+  build: BuildResult;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -276,7 +291,10 @@ export const api = {
   putItem: (slug: string, id: number, fields: Partial<ItemFields>) =>
     request<ItemDoc>("PUT", `${project(slug)}/items/${id}`, fields),
   deleteItem: (slug: string, id: number) => request<unknown>("DELETE", `${project(slug)}/items/${id}`),
-  build: (slug: string) => request<{ chapters: string[] }>("POST", `${project(slug)}/build`, {}),
+  build: (slug: string, chapter?: string | null) =>
+    request<BuildResult>("POST", `${project(slug)}/build${chapter ? `?chapter=${encodeURIComponent(chapter)}` : ""}`, {}),
+  launchNative: (slug: string, chapter?: string | null) =>
+    request<NativeLaunch>("POST", `${project(slug)}/launch-native`, chapter ? { chapter } : {}),
   getProjectTilesets: (slug: string) =>
     request<Array<TilesetInfo & { terrain: number[] }>>("GET", `${project(slug)}/tilesets`),
   getBrushes: (slug: string, tileset: number) => request<Brush[]>("GET", `${project(slug)}/tilesets/${tileset}/brushes`),
