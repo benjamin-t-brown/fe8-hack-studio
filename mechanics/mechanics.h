@@ -15,6 +15,7 @@
 #define MECH_MAX_TELEPORTERS 32
 #define MECH_MAX_BLOCKS 32
 #define MECH_MAX_PLATES 32
+#define MECH_MAX_INTERCEPTS 32
 #define MECH_NAME_SIZE 16
 #define MECH_RANKLESS_TYPE 0x0D /* first FE8 item type with no vanilla item */
 #define MECH_COUNTER_ANY 0xFFFFFFFFu
@@ -27,6 +28,8 @@
 struct MechTeleporter { uint8_t chapter, ax, ay, bx, by; };
 struct MechBlock { uint8_t chapter, x, y, pad; uint16_t tile, floorTile; };
 struct MechPlate { uint8_t chapter, x, y, flag; };
+/* A stopOnEntry AREA trigger: inclusive rectangle, active while `flag` is unset. */
+struct MechIntercept { uint8_t chapter, x1, y1, x2, y2, flag; };
 
 /* Byte layout is shared with tools/build_rom.py (pack_mech_config). */
 struct MechConfig {
@@ -39,6 +42,22 @@ struct MechConfig {
     struct MechBlock blocks[MECH_MAX_BLOCKS];
     struct MechPlate plates[MECH_MAX_PLATES];
     char ranklessName[MECH_NAME_SIZE];
+    uint8_t interceptCount;
+    struct MechIntercept intercepts[MECH_MAX_INTERCEPTS];
+};
+
+struct MechTile { uint8_t x, y; };
+
+/* What the intercept rule asks the host engine. */
+struct MechInterceptHost {
+    int (*flagSet)(void *ctx, int flag);
+    int (*blocked)(void *ctx, int x, int y); /* the mover cannot stop on this tile */
+    void *ctx;
+};
+
+struct MechStop {
+    int step; /* index into the path */
+    int x, y;
 };
 
 /* A map as the rules see it. Callbacks are only asked about in-bounds tiles. */
@@ -84,6 +103,10 @@ int Mech_TeleportDestination(const struct MechConfig *cfg, int chapter, int x, i
                              int *outX, int *outY);
 int Mech_Teleport(const struct MechConfig *cfg, int chapter, const struct MechGrid *grid,
                   int x, int y, int *outX, int *outY);
+
+/* intercept_trigger.c */
+int Mech_FindIntercept(const struct MechConfig *cfg, int chapter, const struct MechTile *path,
+                       int length, const struct MechInterceptHost *host, struct MechStop *out);
 
 /* push_blocks.c */
 int Mech_BlockAt(const struct MechBlockState *blocks, int count, int x, int y);
@@ -139,6 +162,7 @@ struct BattleUnit {
 struct Trap { u8 xPos, yPos, type, extra; s8 data[4]; };
 
 #define TRAP_MAX 64
+#define MOVE_SCRIPT_MAX 0x40
 #define TRAP_MECH_BLOCK 0x42 /* unused by the game; saved with the other traps */
 #define UNIT_STATUS_SILENCED 3
 #define US_HAS_MOVED (1u << 6)
@@ -148,6 +172,7 @@ struct Trap { u8 xPos, yPos, type, extra; s8 data[4]; };
 #define gBattleActor ((struct BattleUnit *)0x0203A4EC)
 #define gBattleTarget ((struct BattleUnit *)0x0203A56C)
 #define gActiveUnit (*(struct Unit **)0x03004E50)
+#define gWorkingMoveScr ((u8 *)0x02033EFC) /* gWorkingMovementScript */
 #define gChapterIndex (*(volatile s8 *)0x0202BCFE)
 #define gMapWidth (*(volatile s16 *)0x0202E4D4)
 #define gMapHeight (*(volatile s16 *)0x0202E4D6)
@@ -176,6 +201,13 @@ struct Trap { u8 xPos, yPos, type, extra; s8 data[4]; };
 #define Proc_Break ROM_FN(void, 0x08002E94, void *)
 #define AddTrap ROM_FN(struct Trap *, 0x0802E2B8, int, int, int, int)
 #define SetFlag ROM_FN(void, 0x08083D80, int)
+#define CheckFlag ROM_FN(int, 0x08083DA8, int)
+#define GetMovementScriptFromPath ROM_FN(void, 0x08032C88, void)
+#define UnitApplyWorkingMovementScript ROM_FN(void, 0x0801A82C, struct Unit *, int, int)
+#define SetAutoMuMoveScript ROM_FN(void, 0x08078700, const u8 *)
+#define UnitFinalizeMovement ROM_FN(void, 0x0801849C, struct Unit *)
+#define ResetTextFont ROM_FN(void, 0x08003D20, void)
+#define PlayerPhase_ApplyUnitMovement ROM_FN(void, 0x0801D470, void *)
 #define GetItemType ROM_FN(int, 0x08017548, int)
 #define GetItemAttributes ROM_FN(u32, 0x0801756C, int)
 #define PlaySoundSong ROM_FN(void, 0x080D01FC, int)

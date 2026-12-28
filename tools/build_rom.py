@@ -302,11 +302,13 @@ def command(cmd, sub=0, arg=0, words=()):
 # ---- custom mechanics (mechanics/*.c) -----------------------------------------
 
 MECH_DIR = ROOT / "mechanics"
-MECH_SOURCES = ("counter_rule.c", "rankless_weapon.c", "teleporter.c", "push_blocks.c")
+MECH_SOURCES = ("counter_rule.c", "rankless_weapon.c", "teleporter.c", "push_blocks.c",
+                "intercept_trigger.c")
 MECH_CFLAGS = ("-std=gnu99", "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork", "-mfloat-abi=soft",
                "-Os", "-ffreestanding", "-fno-builtin", "-fno-jump-tables", "-fno-common",
                "-fno-tree-loop-distribute-patterns", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror")
 MECH_MAX_TELEPORTERS = MECH_MAX_BLOCKS = MECH_MAX_PLATES = 32
+MECH_MAX_INTERCEPTS = 32
 MECH_NO_CHAPTER = 0xFF
 MECH_COUNTER_ANY = 0xFFFFFFFF
 RANKLESS_TYPE = 0x0D  # no vanilla item has it
@@ -325,6 +327,12 @@ MECH_HOOKS = (
     ("Hook_GetWeaponTypeDisplayString", 0x16E20, "30b58bb06a460949"),
     ("Hook_GetBattleAnimationId", 0x58848, "f0b557464e464546e0b483b00c1c9946"),
     ("Hook_RefreshTerrainBmMap", 0x19A64, "f0b557464e464546"),
+)
+# stopOnEntry triggers: (hook, pointer slot in gProcScr_PlayerPhase, vanilla function it replaces).
+# Installed only when a chapter has one.
+INTERCEPT_HOOKS = (
+    ("Hook_PlayerPhaseDisplayUnitMovement", 0x59ABA4, 0x1D624),
+    ("Hook_PlayerPhaseApplyUnitMovement", 0x59ABBC, 0x1D470),
 )
 UNIT_MENU_ITEMS, UNIT_MENU_DEF, MENU_ITEM_SIZE = 0x59CA34, 0x59D1F0, 0x24
 MENU_COMMANDS = (("Portal", "Mech_Warp"), ("Push N", "Mech_PushNorth"), ("Push E", "Mech_PushEast"),
@@ -418,6 +426,11 @@ def pack_mech_config(config):
                            else struct.pack(layout, c, x, y, *rest) for c, x, y, *rest in config[name])
         out += entries + bytes(maximum * size - len(entries))
     out += config["rankless_name"].encode("ascii").ljust(16, b"\0")
+    intercepts = config.get("intercepts", [])
+    require(len(intercepts) <= MECH_MAX_INTERCEPTS,
+            f"at most {MECH_MAX_INTERCEPTS} stopOnEntry triggers per campaign")
+    out += bytes([len(intercepts)]) + b"".join(struct.pack("<6B", *entry) for entry in intercepts)
+    out += bytes(6 * (MECH_MAX_INTERCEPTS - len(intercepts)))
     out += bytes(-len(out) % 4)
     return bytes(out)
 
@@ -432,7 +445,8 @@ class Mechanics:
         self.address = rom.alloc(code)
         self.size = len(code)
         self.config = {"counter_types": MECH_COUNTER_ANY, "counter_items": [], "rankless_type": RANKLESS_TYPE,
-                       "rankless_name": "Arcane", "teleporters": [], "blocks": [], "plates": []}
+                       "rankless_name": "Arcane", "teleporters": [], "blocks": [], "plates": [],
+                       "intercepts": []}
         self.rankless_items = []
         self.destructibles = []
         self.hooks = []
@@ -530,9 +544,21 @@ class Mechanics:
         for name in ("Mech_TeleportASMC", "Mech_SpawnBlocksASMC"):
             self.hooks.append({"name": name, "kind": "asmc", "target": self.thumb(name)})
 
+    def install_intercept(self):
+        """Replace the player phase's movement steps, once the chapters are known."""
+        if not self.config["intercepts"]:
+            return
+        for name, slot, function in INTERCEPT_HOOKS:
+            original = GBA + function + 1
+            require(self.rom.u32(slot) == original, f"{name}: unexpected pointer at {slot:#x}")
+            target = self.thumb(name)
+            struct.pack_into("<I", self.rom.data, slot, target)
+            self.hooks.append({"name": name, "kind": "proc", "address": GBA + slot,
+                               "target": target, "original": original})
+
     def remap_chapter(self, source, target):
         """quick_boot copied chapter slot `source` over `target`."""
-        for name in ("teleporters", "blocks", "plates"):
+        for name in ("teleporters", "blocks", "plates", "intercepts"):
             self.config[name] = [(target if e[0] == source else e[0], *e[1:])
                                  for e in self.config[name] if e[0] != target]
 
@@ -556,7 +582,9 @@ class Mechanics:
                                 for e in self.config["blocks"]],
                 "pressure_plates": [dict(zip(("rom_chapter", "x", "y", "flag"), e))
                                     for e in self.config["plates"]],
-                "destructibles": self.destructibles}
+                "destructibles": self.destructibles,
+                "intercepts": [dict(zip(("rom_chapter", "x1", "y1", "x2", "y2", "flag"), e))
+                               for e in self.config["intercepts"]]}
 
 
 class Chapter:
@@ -923,6 +951,13 @@ class Chapter:
                 self.check_tile(x1, y1)
                 self.check_tile(x2, y2)
                 misc += [LIST_AREA | head, address, x1 | y1 << 8 | x2 << 16 | y2 << 24]
+                stop = trigger.get("stopOnEntry", False)
+                require(isinstance(stop, bool), f"{self.name}: stopOnEntry must be true or false")
+                if stop:
+                    require(x1 <= x2 and y1 <= y2, f"{self.name}: a stopOnEntry rect is [x1, y1, x2, y2]")
+                    require(self.mechanics is not None, f"{self.name}: no mechanics")
+                    self.mechanics.config["intercepts"].append(
+                        (self.slot, x1, y1, x2, y2, self.flag(trigger["flag"])))
             elif trigger["type"] == "switch":
                 self.check_tile(trigger["x"], trigger["y"])
                 # The unit menu only offers Visit on these terrains.
@@ -1982,6 +2017,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
             rom.repoint("chap_title_data", CHAP_TITLE_TABLE, title_id * 3, rom.alloc(gfx))
         chapters[chapter_id] = chapter.build()
 
+    mechanics.install_intercept()
     enabled_features = build_features(rom, campaign)
     mechanics.write_config()
     patch = make_bps(base, bytes(rom.data))

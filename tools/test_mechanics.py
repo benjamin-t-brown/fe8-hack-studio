@@ -60,6 +60,46 @@ static uint32_t Attributes(void *ctx, uint16_t item)
 static const char *MAP[] = { "......", "......", "....#.", "..u...", "......" };
 static int Occupied(void *ctx, int x, int y) { (void)ctx; return MAP[y][x] == 'u'; }
 static int Passable(void *ctx, int x, int y) { (void)ctx; return MAP[y][x] != '#'; }
+/* ctx: the one set flag. An ally stands on (3,2). */
+static int FlagSet(void *ctx, int flag) { return flag == *(const int *)ctx; }
+static int Ally(void *ctx, int x, int y) { (void)ctx; return x == 3 && y == 2; }
+
+/* A straight walk of `length` tiles (with the start) from (x,y). */
+static int Walk(const struct MechConfig *cfg, int chapter, int setFlag, int x, int y, int dx, int dy,
+                int length, struct MechStop *stop)
+{
+    struct MechInterceptHost host = { FlagSet, Ally, 0 };
+    struct MechTile path[16];
+    int i;
+
+    host.ctx = &setFlag;
+    for (i = 0; i < length; i++) {
+        path[i].x = (uint8_t)(x + dx * i);
+        path[i].y = (uint8_t)(y + dy * i);
+    }
+    return Mech_FindIntercept(cfg, chapter, path, length, &host, stop);
+}
+
+static int TestIntercept(const struct MechConfig *cfg)
+{
+    struct MechStop s;
+
+    /* rect (4,4)-(6,6), flag 9, entered from all four directions */
+    CHECK(Walk(cfg, 0, 0, 2, 5, 1, 0, 7, &s) && s.step == 2 && s.x == 4 && s.y == 5);
+    CHECK(Walk(cfg, 0, 0, 9, 5, -1, 0, 7, &s) && s.step == 3 && s.x == 6 && s.y == 5);
+    CHECK(Walk(cfg, 0, 0, 5, 1, 0, 1, 7, &s) && s.step == 3 && s.x == 5 && s.y == 4);
+    CHECK(Walk(cfg, 0, 0, 5, 8, 0, -1, 7, &s) && s.step == 2 && s.x == 5 && s.y == 6);
+    /* flag already set, other chapter, and a path that misses the rect */
+    CHECK(!Walk(cfg, 0, 9, 2, 5, 1, 0, 7, &s));
+    CHECK(!Walk(cfg, 1, 0, 2, 5, 1, 0, 7, &s));
+    CHECK(!Walk(cfg, 0, 0, 2, 7, 1, 0, 7, &s));
+    CHECK(!Walk(cfg, 0, 0, 2, 5, 1, 0, 2, &s)); /* stops short of it */
+    CHECK(!Walk(cfg, 0, 0, 5, 5, 1, 0, 1, &s)); /* standing still inside */
+    /* rect (3,2)-(4,2): the ally's tile is walked through to the next one */
+    CHECK(Walk(cfg, 0, 0, 1, 2, 1, 0, 6, &s) && s.step == 3 && s.x == 4 && s.y == 2);
+    CHECK(!Walk(cfg, 0, 0, 3, 0, 0, 1, 4, &s));
+    return 0;
+}
 
 int main(int argc, char **argv)
 {
@@ -76,6 +116,8 @@ int main(int argc, char **argv)
     CHECK(fread(&cfg, 1, sizeof(cfg), f) == sizeof(cfg) && fgetc(f) == EOF);
     fclose(f);
     CHECK(cfg.magic == MECH_CONFIG_MAGIC);
+    CHECK(cfg.interceptCount == 2);
+    CHECK(!TestIntercept(&cfg));
 
     /* inventory-gated retaliation: config allows swords and item 20 */
     CHECK(!Mech_CanCounter(&cfg, axe, 2, &db));
@@ -135,7 +177,8 @@ def host_compiler():
 def test_host():
     config = {"counter_types": 1 << 0, "counter_items": [20], "rankless_type": build_rom.RANKLESS_TYPE,
               "rankless_name": "Void", "teleporters": [(0, 1, 1, 4, 4), (0, 0, 4, 2, 3)],
-              "blocks": [(0, 2, 1, 4, 8)], "plates": [(0, 2, 0, 9)]}
+              "blocks": [(0, 2, 1, 4, 8)], "plates": [(0, 2, 0, 9)],
+              "intercepts": [(0, 4, 4, 6, 6, 9), (0, 3, 2, 4, 2, 10)]}
     (WORK / "config.bin").write_bytes(build_rom.pack_mech_config(config))
     (WORK / "host_test.c").write_text(HOST_TEST, encoding="utf-8")
     exe = WORK / "host_test.exe"
@@ -144,9 +187,9 @@ def test_host():
         result = run([cc, standard, "-Wall", "-Wextra", "-Werror", "-pedantic", "-I", MECH, "-o", exe,
                       WORK / "host_test.c", *(MECH / name for name in build_rom.MECH_SOURCES)], 120)
         check(not result.stderr.strip(), f"host compiler warnings:\n{result.stderr}")
-    passed("host: all four mechanics compile as C99 and C11 with no warnings")
+    passed("host: all five mechanics compile as C99 and C11 with no warnings")
     check("host ok" in run([exe, WORK / "config.bin"], 30).stdout, "host unit tests failed")
-    passed("host: counter gating, rankless weapon, teleporter, push/plate and obstacle rules")
+    passed("host: counter gating, rankless weapon, teleporter, push/plate, obstacle and intercept rules")
 
 
 def test_thumb():
@@ -158,7 +201,7 @@ def test_thumb():
         check(not result.stderr.strip(), f"{name}: ARM compiler warnings:\n{result.stderr}")
         attributes = run([prefix + "readelf", "-A", obj], 30).stdout
         check("Tag_CPU_arch: v4T" in attributes and "Thumb-1" in attributes, f"{name} is not ARMv4T Thumb")
-    passed("GBA: all four mechanics compile to ARM7TDMI Thumb with no warnings")
+    passed("GBA: all five mechanics compile to ARM7TDMI Thumb with no warnings")
 
 
 def make_project():
@@ -232,8 +275,99 @@ def test_rom_build(base_rom):
     check(mech["teleporters"] == [{"rom_chapter": 0, "ax": 6, "ay": 9, "bx": 13, "by": 9}], "teleporters")
     check(len(mech["push_blocks"]) == 1 and len(mech["pressure_plates"]) == 1
           and len(mech["destructibles"]) == 1, "map features missing from hooks.json")
+    check(mech["intercepts"] == [] and not any(h["kind"] == "proc" for h in hooks["custom_hooks"]),
+          "a project without stopOnEntry must keep the vanilla player phase")
+    for _, slot, function in build_rom.INTERCEPT_HOOKS:
+        check(rom[slot:slot + 4] == struct.pack("<I", GBA + function + 1), "player phase was patched")
     passed("ROM: hooks injected, data patched, hooks.json updated, deterministic, BPS round trip")
     return out / "MyHack.gba"
+
+
+def test_intercept_build(base_rom):
+    """The demo project with its ambush area marked stopOnEntry."""
+    project = WORK / "intercept-project"
+    shutil.rmtree(project, ignore_errors=True)
+    shutil.copytree(ROOT / "project", project)
+    path = project / "chapters/ch01.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    area = next(t for t in data["triggers"] if t["type"] == "area")
+    area["stopOnEntry"] = True
+    path.write_text(json.dumps(data), encoding="utf-8")
+    out = WORK / "intercept-build"
+    run([sys.executable, ROOT / "tools/build_rom.py", "--base-rom", base_rom, "--project", project,
+         "--out", out], 120)
+    rom = (out / "MyHack.gba").read_bytes()
+    hooks = json.loads((out / "hooks.json").read_text(encoding="utf-8"))
+    x1, y1, x2, y2 = area["rect"]
+    check(hooks["mechanics"]["intercepts"] ==
+          [{"rom_chapter": 0, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "flag": data["flags"][area["flag"]]}],
+          f"intercept table: {hooks['mechanics']['intercepts']}")
+    procs = {h["name"]: h for h in hooks["custom_hooks"] if h["kind"] == "proc"}
+    check(set(procs) == {name for name, *_ in build_rom.INTERCEPT_HOOKS}, f"proc hooks: {set(procs)}")
+    for hook in procs.values():
+        offset = hook["address"] - GBA
+        check(rom[offset:offset + 4] == struct.pack("<I", hook["target"]), f"bad hook {hook['name']}")
+    check(apply_bps_matches(base_rom, out), "BPS does not reproduce the intercept ROM")
+    passed("ROM: stopOnEntry triggers are packed and the player phase hooks recorded")
+    return out / "MyHack.gba"
+
+
+def apply_bps_matches(base_rom, out):
+    return test_rom.apply_bps(Path(base_rom).read_bytes(),
+                              (out / "MyHack.bps").read_bytes()) == (out / "MyHack.gba").read_bytes()
+
+
+def test_intercept_mgba(rom):
+    """Seth, mounted, is ordered along the road from (1,8) to (9,8), through the area at x = 7."""
+    emu = Game(rom)
+    try:
+        for i in range(300):
+            if emu.read(test_rom.MAP_SIZE, 2) == 15:
+                break
+            emu.tap(START if i < 6 else A, 60)
+        check(emu.read(test_rom.MAP_SIZE, 2) == 15, "custom map did not load")
+        emu.advance_until(lambda: emu.cursor() == (2, 8), "the first player phase")
+        emu.wait(200)
+        seth = emu.unit(test_rom.BLUE, 2)
+        check(emu.enemies() == [], "map must start without enemies")
+        emu.command("save")
+
+        # A move that stays outside the area is vanilla: the menu waits for input.
+        emu.move_cursor(1, 8)
+        emu.tap(A, 40)
+        emu.move_cursor(5, 8)
+        emu.tap(A, 90)
+        emu.wait(300)
+        check(not emu.read(seth + 0x0C, 4) & 2 and emu.enemies() == [], "a move outside the area ended the turn")
+        emu.tap(UP, 12)   # Wait
+        emu.tap(A, 90)
+        check(emu.read(seth + 0x0C, 4) & 2 and emu.position(2) == (5, 8), f"vanilla wait: {emu.position(2)}")
+        passed("mGBA: a move outside a stopOnEntry area opens the unit menu as usual")
+
+        emu.command("load")
+        emu.move_cursor(1, 8)
+        emu.tap(A, 40)
+        emu.move_cursor(9, 8)
+        emu.tap(A, 0)
+        # No further input: with a unit menu open the AREA event could not run.
+        for _ in range(60):
+            if len(emu.enemies()) == 3:
+                break
+            emu.wait(30)
+        emu.shot("mech-intercept")
+        check(len(emu.enemies()) == 3, "the AREA script did not fire on its own")
+        check(emu.position(2) == (7, 8), f"Seth stopped at {emu.position(2)}, not the entry tile")
+        emu.advance_until(lambda: b"ambush" in emu.message(), "the ambush dialogue")
+        # The turn is closed once the event ends. Seth could Canto after any other action.
+        emu.advance_until(lambda: emu.read(seth + 0x0C, 4) & 2, "the end of Seth's turn")
+        emu.wait(120)
+        check(emu.position(2) == (7, 8), f"Seth moved on to {emu.position(2)}")
+        check(emu.tile(0x0202E4D8, 7, 8, 1) == emu.read(seth + 0x0B)
+              and emu.tile(0x0202E4D8, 9, 8, 1) == 0, "unit map not updated")
+        emu.shot("mech-intercept-after")
+        passed("mGBA: walking past a stopOnEntry area stops on its entry tile, ends the turn and fires it")
+    finally:
+        emu.close()
 
 
 class Game(test_rom.Emulator):
@@ -433,6 +567,7 @@ def main():
         rom = test_rom_build(base_rom)
         test_rom.TEST = WORK
         test_mgba(rom)
+        test_intercept_mgba(test_intercept_build(base_rom))
     except (AssertionError, build_rom.BuildError, subprocess.TimeoutExpired) as error:
         print(f"FAIL  {error}", file=sys.stderr)
         return 1
