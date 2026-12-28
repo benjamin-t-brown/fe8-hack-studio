@@ -363,6 +363,8 @@ export interface BattleAnimDoc {
   sourceAnimId: number;
   file: string;
   path: string;
+  /** Mode name -> per-mode PNG; empty for older animations with a single sheet.png. */
+  sheets: Record<string, string>;
   modes: Record<string, BattleAnimModeTiming>;
 }
 
@@ -585,8 +587,8 @@ export const api = {
   getBattleAnimFrames: (slug: string, animId: number, faction: "player" | "enemy" | "npc", mode: number) =>
     request<BattleAnimFrames>("GET", `${project(slug)}/battle-anims/${animId}/frames?faction=${faction}&mode=${mode}`),
   listBattleAnims: (slug: string) => request<{ anims: BattleAnimDoc[] }>("GET", `${project(slug)}/battle-anims`),
-  exportBattleAnim: (slug: string, animId: number) =>
-    request<BattleAnimDoc>("POST", `${project(slug)}/battle-anims/${animId}/export`, {}),
+  exportBattleAnim: (slug: string, animId: number, mode?: string) =>
+    request<BattleAnimDoc>("POST", `${project(slug)}/battle-anims/${animId}/export`, { mode }),
   newBattleAnim: (slug: string, sourceAnimId: number) =>
     request<BattleAnimDoc>("POST", `${project(slug)}/battle-anims`, { sourceAnimId }),
   putBattleAnim: (

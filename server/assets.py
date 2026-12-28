@@ -922,8 +922,16 @@ class AssetsMixin:
             modes[name] = {"frames": [{"frame": s["frame"], "duration": s.get("duration")} for s in frames],
                            "strikeFrame": fe8_banim.hit_frame(steps)}
         rel = f"battle_anims/{anim_id}"
+        try:
+            files = fe8_banim.sheet_files(info)
+        except fe8_banim.BanimError as error:
+            raise ProjectError(str(error))
+        # "sheets" is empty for an older animation that shares one sheet.png.
+        main = next((files[n] for n in ("melee_attack", "stand") if n in files), next(iter(files.values()))) \
+            if files else "sheet.png"
         return {"id": anim_id, "name": info.get("name", ""), "sourceAnimId": info.get("sourceAnimId"),
-                "file": f"{rel}/sheet.png", "path": str((directory / "sheet.png").resolve()),
+                "file": f"{rel}/{main}", "path": str((directory / main).resolve()),
+                "sheets": {n: f"{rel}/{f}" for n, f in (files or {}).items()},
                 "modes": modes}
 
     def list_battle_anims(self, slug):
@@ -936,8 +944,15 @@ class AssetsMixin:
             return self._banim_summary(slug, anim_id)
 
     def export_battle_anim(self, slug, anim_id, data=None, source_id=None):
-        """Export a vanilla animation for editing. Existing edits are kept unless overwrite."""
-        overwrite = require_object(data or {}).get("overwrite") is True
+        """Export a vanilla animation for editing. Existing edits are kept unless overwrite.
+
+        With "mode", "file" in the result is the spritesheet that holds that mode.
+        """
+        body = require_object(data or {})
+        overwrite = body.get("overwrite") is True
+        mode = body.get("mode")
+        if mode is not None and mode not in fe8_banim.MODE_NAMES:
+            raise ProjectError(f"mode must be one of {', '.join(fe8_banim.MODE_NAMES)}")
         with self.lock:
             directory = self._banim_dir(slug, anim_id)
             exists = (directory / "anim.json").is_file()
@@ -950,7 +965,13 @@ class AssetsMixin:
                 except fe8_banim.BanimError as error:
                     raise ProjectError(str(error))
                 self._touch(self.path(slug))
-            return self._banim_summary(slug, anim_id)
+            summary = self._banim_summary(slug, anim_id)
+            if mode is not None and summary["sheets"]:
+                if mode not in summary["sheets"]:
+                    raise ProjectError(f"battle animation {anim_id} has no {mode} spritesheet (nothing is drawn)")
+                summary["file"] = summary["sheets"][mode]
+                summary["path"] = str((self.path(slug) / summary["file"]).resolve())
+            return summary
 
     def new_battle_anim(self, slug, data):
         """Create the next free battle animation id as a copy of a vanilla one."""

@@ -42,15 +42,21 @@ up, the chapter runs in slot 1 of the browser playtest ROM.
 
 ## Battle animations
 
-In the Class Editor, pick a battle view and use **Export Battle Anim** (edit a vanilla
+In the Class Editor, use **Export / Edit Attack** or **Export / Edit Crit** (edit a vanilla
 animation) or **New Battle Anim** (copy it under a new id and assign it to the class).
-Both write `projects/<slug>/battle_anims/<id>/`:
+They write `projects/<slug>/battle_anims/<id>/`:
 
-- `sheet.png`: indexed 16-colour grid of frames (248x160 unless the art is larger). Keep it
-  indexed in Aseprite. Add rows or columns to add frames.
-- `palette.pal`: 4 factions x 16 colours. Colours edited in `sheet.png` replace the player row.
+- One PNG per mode (`melee_attack.png`, `melee_crit.png`, `stand.png`, `dodge.png`, ...,
+  plus `*_back.png` when something is drawn in it): indexed 16-colour grid of frames
+  (248x160 unless the art is larger). Keep it indexed in Aseprite. Add rows or columns to add
+  frames. Each mode is edited on its own; redrawing `stand.png` does not change the
+  standing pose inside the attack sheets.
+- `palette.pal`: 4 factions x 16 colours. Colours edited in a PNG replace the player row for
+  the whole animation.
 - `anim.json`: per-mode steps (`frame`, `duration`, `strike` for the C01 hitstop, and FE8
-  commands). Cells are numbered left to right, top to bottom.
+  commands). `frame` numbers the cells of that mode's PNG, left to right, top to bottom.
+
+Animations exported earlier with a single `sheet.png` shared by all modes still build.
 
 `melee_attack_back` and `melee_crit_back` are the layers drawn alongside the attacker.
 Edit timing in `melee_attack` / `melee_crit` only: once you do, the back layer takes its

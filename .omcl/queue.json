@@ -2743,6 +2743,234 @@
         }
       ],
       "total_duration_sec": 606.22
+    },
+    {
+      "id": "HACK-14",
+      "phase": "Phase 3: Sprite & Asset Pipelines",
+      "title": "Battle Anim Back-Layer Preview Compositing, Separate Attack/Crit Exports & Class Editor Layout Cleanup",
+      "description": "Improve the Battle Animation Aseprite workflow and clean up the Class Editor preview layout:\n\n1. **Composite Back Layers in Battle Animation Preview (`server/rom_assets.py`, `tools/fe8_banim.py`):**\n   - In FE8, `melee_attack` (mode 0) plays simultaneously with `melee_attack_back` (mode 1) and `melee_crit` (mode 2) plays with `melee_crit_back` (mode 3) for sword arcs, slash trails, and behind-character effects.\n   - Update both `rom_assets.battle_anim_frames` (vanilla) and `fe8_banim.preview` (custom) so when rendering mode 0 or mode 2, the paired back-layer frame (mode 1 or mode 3) is composited behind the front-layer frame at each step, showing the sword/slash effects live in the Class Editor preview.\n2. **Separate Per-Mode Battle Anim Exports (`tools/fe8_banim.py`, `server/assets.py`, `server/app.py`, `studio/src/api.ts`):**\n   - Export battle animation modes into separate indexed 16-color PNGs inside `projects/<slug>/battle_anims/<id>/` (e.g. `melee_attack.png`, `melee_crit.png`, `stand.png`, `dodge.png`, `ranged_attack.png`, etc., plus `*_back.png` when non-empty) so Attack and Crit can be edited independently in Aseprite.\n   - Keep `tools/fe8_banim.py` compiler backward-compatible with existing single-file `sheet.png` animations while preferring per-mode sheets when present in `anim.json`.\n   - Expose API support to export/open a specific mode sheet (e.g. Attack vs Crit) in Aseprite.\n3. **Class Editor UI Layout Cleanup (`studio/src/views/ClassEditorView.ts`):**\n   - Move the **Class Card** to the top right below **Change Map Sprite**, and show the **Map Sprite** horizontally next to the Class Card, vertically aligned.\n   - Move all **sprite/animation mode buttons** directly **below the preview** window.\n   - Put **Hit Frame**, **Hit Pause (ticks)**, and **Preview Hit** into a **separate inset section** colocated with the preview window so they are clearly preview-only controls.\n   - Move the **Strike frame (saved to anim.json)** and **frames (cell:ticks)** controls into an **inline section**.\n   - Group all **Export / Edit in Aseprite** buttons (Edit Standing, Edit Moving, Export/Edit Attack, Export/Edit Crit, New Battle Anim) together at the **bottom**, with only **one** shared **Reload Preview** button.\n   - Preserve the exported sprite size caption (`248x160 px per frame`) near the battle anim export buttons.",
+      "depends_on": [
+        "HACK-09"
+      ],
+      "target_files": [
+        "tools/fe8_banim.py",
+        "tools/test_banim.py",
+        "server/rom_assets.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/ClassEditorView.ts"
+      ],
+      "acceptance_criteria": [
+        "Vanilla and custom battle animation previews composite the paired `_back` layer (mode 1 behind mode 0; mode 3 behind mode 2) so sword/slash frames are visible in the Class Editor preview.",
+        "Exporting a battle animation produces separate per-mode indexed PNGs (including separate `melee_attack.png` and `melee_crit.png`) that can be edited independently in Aseprite and re-compiled cleanly into `MyHack.gba` and `MyHack.bps` (existing `sheet.png` format remains supported).",
+        "Class Editor layout matches all 5 UI requirements: Class Card top-right below Change Map Sprite with Map Sprite horizontally beside it and vertically aligned; animation mode buttons below the preview; Hit Frame + Hit Pause in a separate preview-colocated section; Strike frame + cell:ticks in an inline section; all Export/Aseprite buttons at the bottom with a single Reload Preview button.",
+        "python tools/test_banim.py, python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python tools/test_banim.py",
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Battle animation front+back compositing, per-mode spritesheet export/compile, and Class Editor UI reorganization."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 2,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T18:39:35Z",
+          "finished_at": "2026-12-28T18:57:43Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-14/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 623.27,
+            "status": "DONE",
+            "summary": "All acceptance criteria are implemented and the four required commands pass.\n\nBack-layer preview: vanilla (rom_assets.battle_anim_frames) and custom (fe8_banim.preview) previews now draw mode 1 behind mode 0 and mode 3 behind mode 2, pairing frames by position in the sequence.\n\nPer-mode exports: each mode with drawn pixels gets its own indexed PNG (including *_back.png), listed under \"sheets\" in anim.json. \"frame\" numbers now count the cells of that mode's own PNG. The compiler merges identical cells, so duplicate pictures don't inflate OAM data. The export API accepts {\"mode\": ...}. Older single sheet.png animations compile to identical sheets, OAM, script and palette, and the existing forest-ambush anim 11 still loads and compiles.\n\nClass Editor: layout rearranged as specified, with one Reload Preview button. I checked it with headless Edge screenshots of the attack view on a temporary copy of forest-ambush; the other modes were not visually checked, and the export buttons were not clicked in the browser.\n\nThings to know:\n1. An animation exported earlier keeps its single sheet.png, so Export / Edit Attack and Crit both open that file and the toast says so. It is not converted automatically.\n2. Export / Edit opens the front sheet only. The toast names the matching *_back.png, which has to be opened by hand to edit the effects behind the fighter.\n3. Each mode is now edited separately, so redrawing stand.png does not change the standing pose inside the attack sheets.\n\nI also updated the README section on battle animations. The .omcl changes in git status are not mine.",
+            "files_changed": [
+              "tools/fe8_banim.py",
+              "tools/test_banim.py",
+              "server/rom_assets.py",
+              "server/assets.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/ClassEditorView.ts",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/test_banim.py",
+                "passed": true,
+                "notes": "Both libmgba variants passed with painted per-mode attack and crit sheets: custom sheets reached VRAM, the hit landed and turn 2 was reached."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "33/33 passed, including new tests for single-sheet compatibility, back-layer compositing, per-mode export and independent attack/crit editing."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba and its patch."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeeded."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 464.95,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Per-mode exports, single-sheet compatibility, the export API and the Class Editor layout all work. All four verification commands pass. One acceptance criterion is only partly met. The vanilla preview composites the back layer, but its renderer still drops rotated/scaled (affine) sprites, and a frame with exactly one affine matrix renders as an empty layer. As a result the fighter and sword vanish in the middle of the vanilla attack/crit preview. 18 of the 201 vanilla animations contain such frames, including the Mercenary, Hero, Myrmidon and Swordmaster sword animations. The renderer gap predates this task, but it defeats the stated goal that sword/slash frames are visible in vanilla previews. fe8_banim.render_oam already decodes these frames correctly, so the fix should be small.",
+            "acceptance_checks": [
+              {
+                "criterion": "Vanilla and custom battle animation previews composite the paired _back layer (mode 1 behind mode 0; mode 3 behind mode 2) so sword/slash frames are visible in the Class Editor preview.",
+                "passed": false,
+                "evidence": "Pairing and draw order are correct in both renderers. For anims 1, 3 and 53, every frame of the vanilla and custom composites is pixel-identical in modes 0 and 2. The custom preview is correct. The vanilla preview is not: for anim 11 (merm_sw1, Mercenary sword), 7 of 33 attack frames (8, 9, 11, 12, 26, 27, 28) and 14 of 73 crit frames are fully transparent even after compositing, while the custom preview of the same export shows the fighter and sword spinning. Anim 13 (bram_sw1) loses its front layer in 35 of 69 attack frames. Anim 21 (swmm_sw1) goes blank at frames 10, 18, 20, 21 and 22, and its strike is at frame 18. 18 of 201 vanilla animations have such frames in modes 0-3."
+              },
+              {
+                "criterion": "Exporting a battle animation produces separate per-mode indexed PNGs (including separate melee_attack.png and melee_crit.png) that can be edited independently in Aseprite and re-compiled cleanly into MyHack.gba and MyHack.bps (existing sheet.png format remains supported).",
+                "passed": true,
+                "evidence": "I exported, reloaded and compiled all 201 vanilla animations with no failures. Sampled frames (every 7th in each mode) matched a direct render of the source OAM. The four exports I inspected had 16-colour palettes and valid 248x160 grids. A crit-only edit compiles, and the server test confirms that an attack edit leaves crit unchanged. test_banim.py shows edited per-mode sheets displayed in mGBA battles. The existing single-sheet forest-ambush anim 11 compiles to output identical to the HEAD compiler. build_rom.py wrote both MyHack.gba and MyHack.bps. I did not open the PNGs in Aseprite itself."
+              },
+              {
+                "criterion": "Class Editor layout matches all 5 UI requirements: Class Card top-right below Change Map Sprite with Map Sprite horizontally beside it and vertically aligned; animation mode buttons below the preview; Hit Frame + Hit Pause in a separate preview-colocated section; Strike frame + cell:ticks in an inline section; all Export/Aseprite buttons at the bottom with a single Reload Preview button.",
+                "passed": true,
+                "evidence": "Checked in headless Edge against a temporary project copy, using element positions and screenshots at 1600 px and 1100 px wide. Change Map Sprite is top right, with the Map Sprite and Class Card side by side below it and centred on the same line. Mode buttons sit directly below the stage. Hit Frame, Hit Pause and Preview Hit are in their own inset box under the preview. Strike frame and cell:ticks share one inline row. All export/edit buttons are in the bottom bar, and the stand, map-idle and walk views each have exactly one Reload Preview button. The 248x160 caption is just above that bar. Clicking Export / Edit Attack and Export / Edit Crit requested melee_attack.png and melee_crit.png respectively (the editor launch was stubbed)."
+              },
+              {
+                "criterion": "python tools/test_banim.py, python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "test_banim.py: all 6 checks PASS across both variants. test_server.py: 33 tests, OK. build_rom.py: built MyHack.gba with a 6788-byte patch. npm build: tsc --noEmit and vite build succeeded."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "server/rom_assets.py",
+                "description": "_render_battle_oam, used by battle_anim_frames for both the front and back layers, does not handle affine OAM frames. Such a frame starts with a header of 0xFFFF0000 | matrix count, followed by that many 12-byte matrix entries. With one matrix, the header reads as attr0 == 1, so `if attr0 == 1: break` ends the frame at once and the whole layer is blank. With more matrices, objects with attr0 & 0x100 are skipped. In the vanilla Class Editor preview the fighter and weapon therefore disappear during spins and swings. Anim 11 attack frames 8, 9, 11, 12, 26, 27 and 28 are fully transparent, and anims 13, 14, 17, 19, 21, 23, 25, 28, 29, 30, 35, 38, 40, 42, 44, 104 and 193 also contain affected frames. In the archer/sniper anims 38, 40, 42 and 44 the back layers are affected too. This behaviour existed before the task, but it means sword/slash frames are not visible in vanilla previews as the criterion requires. The new compositing test only uses anim 1, which has no affine frames, so it does not catch this.",
+                "required_fix": "Make the vanilla preview decode affine frames for both layers, for example by drawing each layer with fe8_banim.render_oam(sheet, oam, offset) onto the 160x112 canvas at origin (96, 84), back layer first. At minimum, parse the affine header, treat only attr0 == 1 with attr1 == 0 as the terminator, and draw rotated and double-size objects. Add a regression test with an affine sword animation such as anim 11: for modes 0 and 2, assert that the vanilla frames match fe8_banim.preview of a fresh export and that frames 8, 9, 11 and 12 of mode 0 are not empty."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-28T18:57:43Z",
+          "finished_at": "2026-12-28T19:16:23Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-14/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 636.28,
+            "status": "DONE",
+            "summary": "Fixed the gap the reviewer found: the vanilla battle anim preview dropped rotated/scaled (affine) sprites. `server/rom_assets.py::_render_battle_oam` now decodes OAM with `fe8_banim.render_oam`, the same decoder the custom preview uses, for both back and front layers and for the standing thumbnail. The old duplicate tile table and decoder are removed.\n\nAdded a regression test on anim 11: attack frames 8, 9, 11 and 12 are not empty, and modes 0 and 2 match the custom preview of a fresh export. A one-off comparison over all 201 vanilla animations found no pixel differences between the vanilla and custom previews in modes 0 and 2.\n\nThe rest of HACK-14 from attempt 1 is still in place: back-layer compositing, per-mode indexed PNG exports with single `sheet.png` compatibility, the mode-specific export API, the Class Editor layout and the README update. I did not change or visually re-check the layout in this attempt. All four required commands pass.\n\nBehaviour to know about (unchanged from attempt 1):\n- Animations exported earlier keep their single `sheet.png`, so Attack and Crit both open that file.\n- Export / Edit opens the front sheet only; `*_back.png` has to be opened by hand.\n- Each mode is edited separately, so redrawing `stand.png` does not change the standing pose in the attack sheets.\n\nI did not touch the `.omcl` files, and nothing is committed. Your system temp folder (`C:\\msys64\\tmp`) holds a `dis.py` that I didn't create. It shadows Python's standard library for any script run from that folder, so you may want to look at it.",
+            "files_changed": [
+              "README.md",
+              "server/assets.py",
+              "server/rom_assets.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/ClassEditorView.ts",
+              "tools/fe8_banim.py",
+              "tools/test_banim.py"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/test_banim.py",
+                "passed": true,
+                "notes": "Exit 0, including the mGBA battle checks."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "34 tests OK, including the new affine-sprite regression test."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Exit 0; built build/MyHack.gba."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeeded."
+              },
+              {
+                "command": "one-off script: vanilla vs custom preview, all 201 animations, modes 0 and 2",
+                "passed": true,
+                "notes": "No pixel mismatches; the temporary script was deleted."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 483.15,
+            "verdict": "APPROVE",
+            "summary": "All acceptance criteria are met. The attempt 1 gap (affine sprites missing from the vanilla preview) is fixed by sharing fe8_banim.render_oam. My own comparison over the vanilla animations found no pixel differences between vanilla and custom previews in modes 0, 2 and 8. Per-mode export, independent crit editing and rebuilding to GBA and BPS work in a temporary project, and the legacy sheet.png path is covered by a passing test. I checked the Class Editor layout in headless Edge at 1500px and 1100px wide. I did not click the Export / Edit or New Battle Anim buttons, because they launch an external editor; I exercised their backend calls directly. All four required commands exit 0. One minor, non-blocking issue is noted.",
+            "acceptance_checks": [
+              {
+                "criterion": "Vanilla and custom battle animation previews composite the paired _back layer (mode 1 behind mode 0; mode 3 behind mode 2) so sword/slash frames are visible in the Class Editor preview.",
+                "passed": true,
+                "evidence": "rom_assets.battle_anim_frames and fe8_banim.preview both draw the LAYERED back frame first, then the front frame. A contact sheet of anim 1 mode 0 with and without compositing showed the lance tip appearing only with it. Anim 11 spin (affine) frames now render. My script exported the vanilla animations (ids 1-201, in two runs of 162 and 46 with some overlap) and found 0 pixel differences between vanilla and custom previews in modes 0, 2 and 8. The first run stopped at its time cap, and the second covered the remaining ids."
+              },
+              {
+                "criterion": "Exporting a battle animation produces separate per-mode indexed PNGs (including separate melee_attack.png and melee_crit.png) that can be edited independently in Aseprite and re-compiled cleanly into MyHack.gba and MyHack.bps (existing sheet.png format remains supported).",
+                "passed": true,
+                "evidence": "In a temporary project, a copy of anim 11 produced 12 mode PNGs, including melee_attack, melee_crit and both *_back files. The export script confirmed the PNGs are palette-indexed and that every export compiles. Editing pixels in melee_crit.png programmatically (not in Aseprite itself) changed the crit frames and left the attack frames identical. build_rom.py exited 0 before and after the edit, and both MyHack.gba and MyHack.bps changed. Export with mode returned the matching file for melee_attack, melee_crit and dodge. test_battle_anim_single_sheet_still_supported passes and checks identical compiled output from the legacy layout."
+              },
+              {
+                "criterion": "Class Editor layout matches all 5 UI requirements: Class Card top-right below Change Map Sprite with Map Sprite horizontally beside it and vertically aligned; animation mode buttons below the preview; Hit Frame + Hit Pause in a separate preview-colocated section; Strike frame + cell:ticks in an inline section; all Export/Aseprite buttons at the bottom with a single Reload Preview button.",
+                "passed": true,
+                "evidence": "Checked in headless Edge on Mercenary with a custom anim 11. At 1500px the Change Map Sprite button is at y 184-217, with the map sprite box (y 233-305) and card box (y 225-313) side by side below it, both centred at y 269. Mode buttons start at y 430, directly under the preview. Hit Frame, Hit Pause and Preview Hit sit in a bordered box under the preview. Strike frame and frames (cell:ticks) share one row. Edit Standing, Edit Moving, Export / Edit Attack, Export / Edit Crit and New Battle Anim are together at the bottom of the panel with exactly one Reload Preview button. The 248x160 px per frame caption is directly above them. The layout also holds at 1100px, and clicking Reload Preview raised no page exceptions."
+              },
+              {
+                "criterion": "python tools/test_banim.py, python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "I ran all four. test_banim.py exit 0 with all PASS lines, including the mGBA battle checks. test_server.py: 34 tests OK in 178s. build_rom.py exit 0, producing build/MyHack.gba and build/MyHack.bps. The studio build exit 0 (tsc --noEmit and vite build)."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "studio/src/views/ClassEditorView.ts",
+                "description": "Export / Edit Attack and Export / Edit Crit open only the front sheet. The matching *_back.png is named in a toast but has to be opened by hand, even though the export API already accepts the back modes.",
+                "required_fix": "Optional follow-up, not needed for approval: add a way to open the back-layer sheet from the Class Editor when one exists."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2208.15
     }
   ]
 }

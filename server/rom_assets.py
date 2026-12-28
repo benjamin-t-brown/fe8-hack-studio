@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import build_rom  # noqa: E402
+import fe8_banim  # noqa: E402
 
 # File offsets.
 CHAPTER_TABLE = build_rom.CHAPTER_TABLE
@@ -587,41 +588,17 @@ def moving_map_sprite_strip_png(class_id, faction="player"):
     return canvas.png()
 
 
-_OAM_TILES = (
-    ((1, 1), (2, 2), (4, 4), (8, 8)),  # square
-    ((2, 1), (4, 1), (4, 2), (8, 4)),  # wide
-    ((1, 2), (1, 4), (2, 4), (4, 8)),  # tall
-)
 _BATTLE_FACTION_IDX = {"player": 0, "enemy": 1, "npc": 2}
 
 
-def _render_battle_oam(sheet, oamr, oam_off, colours, width=160, height=112, ox=92, oy=82):
-    canvas = Canvas(width, height)
-    objs = []
-    pos = oam_off
-    while pos + 12 <= len(oamr) and len(objs) < 128:
-        attr0, attr1, attr2, x, y = struct.unpack_from("<HHHhh", oamr, pos)
-        pos += 12
-        if attr0 == 1:
-            break
-        if (attr0 & 0xFF) == 0xFF or (attr0 & 0x100):
-            continue
-        objs.append((attr0, attr1, attr2, x, y))
-    for attr0, attr1, attr2, x, y in reversed(objs):
-        shape = (attr0 >> 14) & 3
-        size = (attr1 >> 14) & 3
-        if shape > 2:
-            continue
-        tw, th = _OAM_TILES[shape][size]
-        hflip = bool(attr1 & 0x1000)
-        vflip = bool(attr1 & 0x2000)
-        base_tile = attr2 & 0x3FF
-        for ty in range(th):
-            for tx in range(tw):
-                dx = (tw - 1 - tx) if hflip else tx
-                dy = (th - 1 - ty) if vflip else ty
-                canvas.tile(sheet, base_tile + ty * 32 + tx, ox + x + dx * 8, oy + y + dy * 8,
-                            colours, hflip=hflip, vflip=vflip)
+def _render_battle_oam(sheet, oamr, oam_off, colours, width=160, height=112, ox=92, oy=82, canvas=None):
+    """Draw one OAM frame (affine sprites included) over canvas and return it as PNG."""
+    canvas = canvas or Canvas(width, height)
+    for (x, y), colour in fe8_banim.render_oam(sheet, oamr, oam_off).items():
+        px, py = ox + x, oy + y
+        if 0 <= px < canvas.width and 0 <= py < canvas.height:
+            at = (py * canvas.width + px) * 4
+            canvas.rgba[at:at + 4] = bytes(colours[colour])
     return canvas.png()
 
 
@@ -716,19 +693,27 @@ def battle_anim_frames(anim_id, faction="player", mode=0):
     if not seq:
         raise AssetNotFound(f"battle animation {anim_id} has no frames for mode {mode}")
 
+    # melee_attack/melee_crit run side by side with a layer drawn behind them.
+    back_mode = dict(fe8_banim.LAYERED).get(try_mode)
+    behind = _extract_mode_frames(rom, modes, scr, back_mode)[0] if back_mode is not None else []
+
     sheets = {}
     image_index = {}
     images = []
     frames = []
-    for duration, sheet_ptr, oam_off in seq:
-        key = (sheet_ptr, oam_off)
+    for ordinal, (duration, sheet_ptr, oam_off) in enumerate(seq):
+        layers = [(sheet_ptr, oam_off)]
+        if behind:
+            layers.insert(0, behind[min(ordinal, len(behind) - 1)][1:])
+        key = tuple(layers)
         idx = image_index.get(key)
         if idx is None:
-            sheet = sheets.get(sheet_ptr)
-            if sheet is None:
-                sheet = rom.graphics(sheet_ptr - build_rom.GBA)
-                sheets[sheet_ptr] = sheet
-            png_bytes = _render_battle_oam(sheet, oamr, oam_off, colours, width=160, height=112, ox=96, oy=84)
+            canvas = Canvas(160, 112)
+            for pointer, offset in layers:
+                sheet = sheets.get(pointer)
+                if sheet is None:
+                    sheet = sheets[pointer] = rom.graphics(pointer - build_rom.GBA)
+                png_bytes = _render_battle_oam(sheet, oamr, offset, colours, ox=96, oy=84, canvas=canvas)
             idx = len(images)
             image_index[key] = idx
             images.append("data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii"))

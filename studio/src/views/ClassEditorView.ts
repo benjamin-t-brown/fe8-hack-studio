@@ -251,6 +251,27 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           el("span", { class: "fe-script-note" }, `Class Card #${cls.defaultPortrait}`),
         )
       : null;
+    const mapSpriteImg = el("img", { alt: `${cls.name} map sprite`, style: "zoom: 2; image-rendering: pixelated; display: block;" });
+    const refreshMapSprite = () => {
+      mapSpriteImg.src = assetUrl.mapSprite(cls.spriteId, view.faction, slug, spriteBust || undefined, 0);
+    };
+    refreshMapSprite();
+    const sideColumn = el(
+      "div",
+      { class: "showcase-col", style: "gap: 8px; align-items: flex-end; margin-left: auto;" },
+      changeSpriteBtn,
+      el(
+        "div",
+        { style: "display: flex; flex-direction: row; gap: 12px; align-items: center;" },
+        el(
+          "div",
+          { class: "showcase-col", style: "align-items: center; gap: 4px;" },
+          el("div", { class: "fe-asset-stage-box", style: "min-width: 80px; min-height: 72px; display: grid; place-items: center;" }, mapSpriteImg),
+          el("span", { class: "fe-script-note" }, `Map Sprite #${cls.spriteId}`),
+        ),
+        cardPortrait,
+      ),
+    );
 
     // --- Interactive Animation Stage (Map Idle, 4-Way Walk, Map Attack, Battle Stand/Attack/Crit) ---
     if (view.animIndex >= cls.battleAnims.length) view.animIndex = 0;
@@ -260,10 +281,15 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       style: "min-width: 320px; min-height: 224px; display: grid; place-items: center; overflow: auto; position: relative;",
     });
     const stageCaption = el("div", { class: "fe-script-note" }, "");
-    const hitControlsHost = el("div", {});
+    // Preview-only controls, boxed next to the stage; shown for attack and crit.
+    const hitControlsHost = el("div", {
+      style: "display: none; padding: 8px 10px; background: var(--fe-navy-950); border: 2px solid var(--fe-navy-600);",
+    });
     const token = ++loadToken;
 
     const mountStage = () => {
+      hitControlsHost.style.display = "none";
+      hitControlsHost.replaceChildren();
       if (view.animMode === "map-idle") {
         // Authentic FE8 standing map sprite timing (60fps ticks): frame 0 (32), frame 1 (4), frame 2 (32), frame 1 (4).
         const steps: Array<[number, number]> = [
@@ -367,7 +393,6 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       if (!activeBattleAnim) {
         stageHost.replaceChildren(el("div", { class: "fe-script-note" }, "No battle animations assigned to this class."));
         stageCaption.textContent = "";
-        hitControlsHost.replaceChildren();
         return;
       }
       const romMode = view.animMode === "battle-crit" ? 2 : view.animMode === "battle-attack" ? 0 : 8;
@@ -378,7 +403,6 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
         : `Item #${activeBattleAnim.weaponType}`;
       stageHost.replaceChildren(el("div", { class: "fe-script-note" }, "Loading animation frames…"));
       stageCaption.textContent = `${wLabel} • ${activeBattleAnim.animName || `Anim #${activeBattleAnim.animId}`} (#${activeBattleAnim.animId})`;
-      hitControlsHost.replaceChildren();
 
       void api
         .getBattleAnimFrames(slug, activeBattleAnim.animId, view.faction, romMode)
@@ -436,7 +460,9 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
             hitFrameInput.addEventListener("change", commitHit);
             hitPauseInput.addEventListener("change", commitHit);
 
+            hitControlsHost.style.display = "block";
             hitControlsHost.replaceChildren(
+              el("div", { class: "fe-label" }, "Hit Preview (preview only, not saved)"),
               row(
                 el("span", { class: "fe-script-note" }, "Hit Frame:"),
                 hitFrameInput,
@@ -483,14 +509,16 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
         });
     };
 
-    // --- Custom battle animation (battle_anims/<id>/) tools ---
-    const banimHost = el("div", { class: "showcase-col", style: "gap: 6px;" });
-    const openSheet = async (file: string) => {
+    // --- Timing editor (inline) and the Aseprite export buttons (bottom bar) ---
+    const timingHost = el("div", {});
+    const banimButtons = el("div", { style: "display: contents;" });
+    const banimNotes = el("div", { class: "showcase-col", style: "gap: 4px;" });
+    const openSheet = async (file: string, note = "") => {
       const opened = await api.openAssetInAseprite(slug, file);
       showToast(
-        opened.editor === "default"
+        (opened.editor === "default"
           ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
-          : `Opened ${file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
+          : `Opened ${file} in ${opened.editor} — Ctrl+S then Reload Preview!`) + note,
         "success",
       );
     };
@@ -499,18 +527,26 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       const animId = activeBattleAnim.animId;
       const { anims } = await api.listBattleAnims(slug);
       const custom = anims.find((a) => a.id === animId);
-      const bar = row(
-        el("span", { class: "fe-script-note" }, custom ? `Editing battle_anims/${animId}/` : `Battle anim #${animId} (vanilla)`),
-        feButton("Export Battle Anim", {
+      const editSheet = (label: string, mode: string) =>
+        feButton(label, {
           onClick: () =>
             void api
-              .exportBattleAnim(slug, animId)
+              .exportBattleAnim(slug, animId, mode)
               .then(async (res) => {
-                await openSheet(res.file);
+                const back = res.sheets[`${mode}_back`];
+                const note = !Object.keys(res.sheets).length
+                  ? " (older export: all modes share sheet.png)"
+                  : back
+                    ? ` Effects drawn behind the fighter are in ${back}.`
+                    : "";
+                await openSheet(res.file, note);
                 renderDetail();
               })
               .catch(fail),
-        }),
+        });
+      banimButtons.replaceChildren(
+        editSheet("Export / Edit Attack", "melee_attack"),
+        editSheet("Export / Edit Crit", "melee_crit"),
         feButton("New Battle Anim", {
           onClick: () =>
             void api
@@ -521,102 +557,87 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
               })
               .catch(fail),
         }),
-        feButton("Reload Preview", { variant: "saphryn", onClick: () => renderDetail() }),
       );
-      const sizeInfo = el(
-        "div",
-        { class: "fe-script-note" },
-        "Exported sheet: 248×160 px per frame (16-color indexed PNG, ground origin 140, 88)",
+      banimNotes.replaceChildren(
+        el("div", { class: "fe-script-note" }, custom ? `Editing battle_anims/${animId}/` : `Battle anim #${animId} (vanilla)`),
+        el(
+          "div",
+          { class: "fe-script-note" },
+          "Exported sheets: 248×160 px per frame (16-color indexed PNG, ground origin 140, 88)",
+        ),
       );
-      const controls: Node[] = [bar, sizeInfo];
-      if (custom) {
-        const modeName =
-          view.animMode === "battle-crit" ? "melee_crit" : view.animMode === "battle-attack" ? "melee_attack" : "stand";
-        const timing = custom.modes[modeName];
-        if (timing && timing.frames.length) {
-          const framesInput = el("textarea", { class: "fe-textarea", rows: "2", style: "width: 320px;" });
-          framesInput.value = timing.frames.map((f) => `${f.frame}:${f.duration}`).join(", ");
-          const strikeInput = el("input", { class: "fe-input", type: "number", min: "0", style: "width: 68px;" });
-          strikeInput.value = timing.strikeFrame === null ? "" : String(timing.strikeFrame);
-          const save = (body: { frames?: Array<{ frame: number; duration: number }>; strikeFrame?: number }) =>
-            void api
-              .putBattleAnim(slug, animId, { mode: modeName, ...body })
-              .then(() => {
-                delete view.hitOverrides[`${animId}:0`];
-                delete view.hitOverrides[`${animId}:2`];
-                renderDetail();
-              })
-              .catch(fail);
-          framesInput.addEventListener("change", () =>
-            save({
-              frames: framesInput.value
-                .split(",")
-                .map((part) => part.trim())
-                .filter(Boolean)
-                .map((part) => {
-                  const [frame, duration] = part.split(":").map(Number);
-                  return { frame, duration };
-                }),
+      if (!custom || !view.animMode.startsWith("battle-")) return;
+      const modeName =
+        view.animMode === "battle-crit" ? "melee_crit" : view.animMode === "battle-attack" ? "melee_attack" : "stand";
+      const timing = custom.modes[modeName];
+      if (!timing || !timing.frames.length) return;
+      const framesInput = el("textarea", { class: "fe-textarea", rows: "2", style: "width: 320px;" });
+      framesInput.value = timing.frames.map((f) => `${f.frame}:${f.duration}`).join(", ");
+      const strikeInput = el("input", { class: "fe-input", type: "number", min: "0", style: "width: 68px;" });
+      strikeInput.value = timing.strikeFrame === null ? "" : String(timing.strikeFrame);
+      const save = (body: { frames?: Array<{ frame: number; duration: number }>; strikeFrame?: number }) =>
+        void api
+          .putBattleAnim(slug, animId, { mode: modeName, ...body })
+          .then(() => {
+            delete view.hitOverrides[`${animId}:0`];
+            delete view.hitOverrides[`${animId}:2`];
+            renderDetail();
+          })
+          .catch(fail);
+      framesInput.addEventListener("change", () =>
+        save({
+          frames: framesInput.value
+            .split(",")
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .map((part) => {
+              const [frame, duration] = part.split(":").map(Number);
+              return { frame, duration };
             }),
-          );
-          strikeInput.addEventListener("change", () => {
-            if (strikeInput.value !== "") save({ strikeFrame: Number(strikeInput.value) });
-          });
-          controls.push(
-            field(`${modeName} frames (cell:ticks)`, framesInput),
-            row(el("span", { class: "fe-script-note" }, "Strike frame (saved to anim.json):"), strikeInput),
-          );
-        }
-      }
-      banimHost.replaceChildren(...controls);
+        }),
+      );
+      strikeInput.addEventListener("change", () => {
+        if (strikeInput.value !== "") save({ strikeFrame: Number(strikeInput.value) });
+      });
+      timingHost.replaceChildren(
+        el(
+          "div",
+          { style: "display: flex; flex-direction: row; flex-wrap: wrap; gap: 14px; align-items: flex-end;" },
+          field("Strike frame (saved to anim.json)", strikeInput),
+          field(`${modeName} frames (cell:ticks)`, framesInput),
+        ),
+      );
     };
-    if (view.animMode.startsWith("battle-")) void renderBanimTools().catch(fail);
+    void renderBanimTools().catch(fail);
 
+    const editSprite = (exported: Promise<{ file: string }>, size = "") =>
+      void exported
+        .then(async (res) => {
+          spriteBust = Date.now();
+          await openSheet(res.file, size);
+          refreshMapSprite();
+          mountStage();
+        })
+        .catch(fail);
     const asepriteBar = row(
       el("span", { class: "fe-script-note" }, "Aseprite:"),
       feButton("Edit Standing in Aseprite", {
-        onClick: () =>
-          void api
-            .exportStandingSprite(slug, cls.spriteId)
-            .then(async (res) => {
-              spriteBust = Date.now();
-              const opened = await api.openAssetInAseprite(slug, res.file);
-              showToast(
-                opened.editor === "default"
-                  ? `Opened ${res.file} in default editor (set ASEPRITE_EXE for Aseprite)`
-                  : `Opened ${res.file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
-                "success",
-              );
-              mountStage();
-            })
-            .catch(fail),
+        onClick: () => editSprite(api.exportStandingSprite(slug, cls.spriteId)),
       }),
       feButton("Edit Moving in Aseprite", {
-        onClick: () =>
-          void api
-            .exportMovingSprite(slug, cls.id)
-            .then(async (res) => {
-              spriteBust = Date.now();
-              const opened = await api.openAssetInAseprite(slug, res.file);
-              showToast(
-                opened.editor === "default"
-                  ? `Opened ${res.file} in default editor (set ASEPRITE_EXE for Aseprite)`
-                  : `Opened ${res.file} (480×32) in ${opened.editor} — Ctrl+S then Reload Preview!`,
-                "success",
-              );
-              mountStage();
-            })
-            .catch(fail),
+        onClick: () => editSprite(api.exportMovingSprite(slug, cls.id), " (480×32 strip)"),
       }),
+      banimButtons,
       feButton("Reload Preview", {
         variant: "saphryn",
         onClick: () => {
           spriteBust = Date.now();
-          mountStage();
+          renderDetail();
           showToast("Reloaded sprites from disk");
         },
       }),
     );
+    asepriteBar.style.flexWrap = "wrap";
 
     const weaponTabs = cls.battleAnims.length > 1
       ? row(
@@ -633,6 +654,22 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           }),
         )
       : null;
+
+    const modeButtons = row(
+      ...ANIM_MODES.map(([mode, label]) =>
+        feButton(label, {
+          variant: mode.startsWith("battle-") ? "gold" : "default",
+          active: view.animMode === mode,
+          onClick: () => {
+            view.animMode = mode;
+            renderDetail();
+          },
+        }),
+      ),
+    );
+    for (const bar of [modeButtons, weaponTabs]) {
+      if (bar) bar.style.cssText += "flex-wrap: wrap; justify-content: center;";
+    }
 
     mountStage();
 
@@ -797,26 +834,25 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
                   }),
                 ),
               ),
-              changeSpriteBtn,
               resetBtn,
             ),
-            row(
-              ...ANIM_MODES.map(([mode, label]) =>
-                feButton(label, {
-                  variant: mode.startsWith("battle-") ? "gold" : "default",
-                  active: view.animMode === mode,
-                  onClick: () => {
-                    view.animMode = mode;
-                    renderDetail();
-                  },
-                }),
+            el(
+              "div",
+              { style: "display: flex; flex-direction: row; flex-wrap: wrap; gap: 16px; align-items: flex-start;" },
+              el(
+                "div",
+                { class: "showcase-col", style: "align-items: center; gap: 6px; flex: 1 1 340px; min-width: 0;" },
+                stageHost,
+                modeButtons,
+                weaponTabs,
+                stageCaption,
+                hitControlsHost,
               ),
+              sideColumn,
             ),
-            weaponTabs,
-            row(
-              el("div", { class: "showcase-col", style: "align-items: center; gap: 4px;" }, stageHost, stageCaption, hitControlsHost, banimHost, asepriteBar),
-              cardPortrait,
-            ),
+            timingHost,
+            banimNotes,
+            asepriteBar,
           ),
         ]),
         feWindow("Identity, Promotion & Attributes", [

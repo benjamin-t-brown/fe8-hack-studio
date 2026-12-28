@@ -1082,8 +1082,13 @@ assert.equal(grown.tiles[21], 80);
         api = "/api/projects/banim/battle-anims"
         directory = self.dir / "banim" / "battle_anims"
         vanilla = self.ok("POST", f"{api}/1/export", {})
-        for name in ("sheet.png", "palette.pal", "anim.json"):
+        for name in ("melee_attack.png", "melee_crit.png", "stand.png", "dodge.png", "palette.pal", "anim.json"):
             self.assertTrue((directory / "1" / name).is_file(), name)
+        self.assertFalse((directory / "1" / "sheet.png").exists())
+        self.assertEqual(vanilla["file"], "battle_anims/1/melee_attack.png")
+        crit = self.ok("POST", f"{api}/1/export", {"mode": "melee_crit"})
+        self.assertEqual(crit["file"], "battle_anims/1/melee_crit.png")
+        self.ok("POST", f"{api}/1/export", {"mode": "nope"}, 400)
         self.assertIsInstance(vanilla["modes"]["melee_attack"]["strikeFrame"], int)
 
         # Export -> compile -> decode reproduces every frame pixel for pixel.
@@ -1109,10 +1114,19 @@ assert.equal(grown.tiles[21], 80);
         new = self.ok("POST", api, {"sourceAnimId": 1}, 201)
         self.assertEqual(new["id"], 202)
         folder = directory / "202"
-        width, height, pixels, colours = fe8_banim._indexed_pixels((folder / "sheet.png").read_bytes())
+        # Editing the attack sheet changes the attack only, not the crit.
+        def mode_pictures(mode):
+            loaded = fe8_banim.load_anim(folder)
+            return [loaded["cells"][s[1]] for s in loaded["modes"][fe8_banim.MODE_NAMES.index(mode)]
+                    if s[0] == "frame"]
+
+        before = {mode: mode_pictures(mode) for mode in ("melee_attack", "melee_crit")}
+        width, height, pixels, colours = fe8_banim._indexed_pixels((folder / "melee_attack.png").read_bytes())
         for y in range(20, 28):
             pixels[y * width + 120:y * width + 128] = bytes([5]) * 8
-        (folder / "sheet.png").write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
+        (folder / "melee_attack.png").write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
+        self.assertNotEqual(mode_pictures("melee_attack"), before["melee_attack"])
+        self.assertEqual(mode_pictures("melee_crit"), before["melee_crit"])
         attack = new["modes"]["melee_attack"]
         frames = [{**f, "duration": f["duration"] + 1} for f in attack["frames"]]
         frames.append({"frame": frames[-1]["frame"], "duration": 7})
@@ -1155,6 +1169,12 @@ assert.equal(grown.tiles[21], 80);
         folder3 = directory / "3"
         pristine = (folder3 / "anim.json").read_text(encoding="utf-8")
         info = json.loads(pristine)
+
+        def back_pictures():
+            loaded = fe8_banim.load_anim(folder3)
+            return [loaded["cells"][s[1]] for s in loaded["modes"][1] if s[0] == "frame"]
+
+        old = back_pictures()
         for mode in ("melee_attack", "melee_crit"):
             steps = info["modes"][mode]
             for step in [s for s in steps if "frame" in s][:6]:
@@ -1165,9 +1185,7 @@ assert.equal(grown.tiles[21], 80);
         synced = fe8_banim.load_anim(folder3)["modes"]
         for front, back in fe8_banim.LAYERED:
             self.assertEqual(fe8_banim._timing_hash(synced[front]), fe8_banim._timing_hash(synced[back]))
-        backs = [s[1] for s in synced[1] if s[0] == "frame"]
-        old = [s["frame"] for s in info["modes"]["melee_attack_back"] if "frame" in s]
-        self.assertEqual(backs[4:], old)  # inserted frames do not shift the back pictures
+        self.assertEqual(back_pictures()[4:], old)  # inserted frames do not shift the back pictures
 
         # Timing edited in a back mode only cannot be honoured: say so.
         info = json.loads(pristine)
@@ -1195,6 +1213,83 @@ assert.equal(grown.tiles[21], 80);
         status, data = self.request("POST", "/api/projects/banim/build", {})
         self.assertNotEqual(status, 200)
         self.assertIn("strike frame", data["error"])
+
+    def test_battle_anim_single_sheet_still_supported(self):
+        self.ok("POST", "/api/projects", {"name": "Legacy", "template": "starter"}, 201)
+        api = "/api/projects/legacy/battle-anims"
+        self.ok("POST", f"{api}/1/export", {})
+        folder = self.dir / "legacy" / "battle_anims" / "1"
+        anim = fe8_banim.load_anim(folder)
+        expected = fe8_banim.compile_anim(anim)
+
+        # Rewrite it in the older layout: one sheet.png shared by every mode.
+        info = json.loads((folder / "anim.json").read_text(encoding="utf-8"))
+        del info["sheets"], info["exportedLayers"]
+        info["sheet"] = "sheet.png"
+        for name, steps in zip(fe8_banim.MODE_NAMES, anim["modes"]):
+            numbers = iter(s[1] for s in steps if s[0] == "frame")
+            for step in info["modes"][name]:
+                if "frame" in step:
+                    step["frame"] = next(numbers)
+        fe8_banim.save_info(folder, info)
+        width = anim["frameWidth"]
+        pixels = b"".join(row for cell in anim["cells"] for row in cell)
+        colours = [fe8_banim.rgb(c) for c in anim["palette"][:16]]
+        (folder / "sheet.png").write_bytes(fe8_banim.encode_indexed_png(
+            width, anim["frameHeight"] * len(anim["cells"]), pixels, colours))
+        for name in fe8_banim.MODE_NAMES:
+            (folder / f"{name}.png").unlink(missing_ok=True)
+
+        result = fe8_banim.compile_anim(fe8_banim.load_anim(folder))
+        for key in ("sheets", "oam_r", "oam_l", "script", "palette"):
+            self.assertEqual(result[key], expected[key], key)
+        summary = self.ok("POST", f"{api}/1/export", {"mode": "melee_crit"})
+        self.assertEqual((summary["file"], summary["sheets"]), ("battle_anims/1/sheet.png", {}))
+
+    def test_battle_anim_preview_composites_back_layer(self):
+        self.ok("POST", "/api/projects", {"name": "Layers", "template": "starter"}, 201)
+        api = "/api/projects/layers/battle-anims"
+        render = rom_assets.battle_anim_frames.__wrapped__
+        for mode in (0, 2):
+            both = render(1, "player", mode)
+            with mock.patch.object(fe8_banim, "LAYERED", ()):
+                front = render(1, "player", mode)
+            self.assertNotEqual([both["images"][f["image"]] for f in both["frames"]],
+                                [front["images"][f["image"]] for f in front["frames"]], f"vanilla mode {mode}")
+
+        self.ok("POST", f"{api}/1/export", {})
+        for mode in (0, 2):
+            both = self.ok("GET", f"{api}/1/frames?mode={mode}")
+            self.assertTrue(both["custom"])
+            with mock.patch.object(fe8_banim, "LAYERED", ()):
+                front = self.ok("GET", f"{api}/1/frames?mode={mode}")
+            self.assertNotEqual([both["images"][f["image"]] for f in both["frames"]],
+                                [front["images"][f["image"]] for f in front["frames"]], f"custom mode {mode}")
+
+    def test_vanilla_preview_draws_affine_sprites(self):
+        self.ok("POST", "/api/projects", {"name": "Spin", "template": "starter"}, 201)
+        api = "/api/projects/spin/battle-anims"
+
+        def pixels(result):
+            # RGBA of every step; fully transparent pixels compare equal whatever their colour.
+            decoded = []
+            for url in result["images"]:
+                rgba = bytearray(fe8_gfx.decode_png(base64.b64decode(url.split(",", 1)[1]))[2])
+                for at in range(0, len(rgba), 4):
+                    if not rgba[at + 3]:
+                        rgba[at:at + 3] = b"\0\0\0"
+                decoded.append(bytes(rgba))
+            return [decoded[f["image"]] for f in result["frames"]]
+
+        # Anim 11 (Mercenary sword) spins the fighter with rotated/scaled sprites.
+        vanilla = {mode: pixels(rom_assets.battle_anim_frames(11, "player", mode)) for mode in (0, 2)}
+        for ordinal in (8, 9, 11, 12):
+            self.assertTrue(any(vanilla[0][ordinal][3::4]), f"attack frame {ordinal} is empty")
+        self.ok("POST", f"{api}/11/export", {})
+        for mode in (0, 2):
+            custom = self.ok("GET", f"{api}/11/frames?mode={mode}")
+            self.assertTrue(custom["custom"])
+            self.assertEqual(vanilla[mode], pixels(custom), f"mode {mode}")
 
     def test_effect_pipeline(self):
         self.ok("POST", "/api/projects", {"name": "Fx", "template": "starter"}, 201)

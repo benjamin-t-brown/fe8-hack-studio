@@ -36,17 +36,21 @@ def make_project(base_rom, variant):
     directory = project / "battle_anims" / str(NEW_ANIM)
     info = fe8_banim.export_anim(open(base_rom, "rb").read(), EIRIKA_SWORD_ANIM, directory, NEW_ANIM)
 
-    # Paint a block above the fighter in every drawn frame.
-    width, height, pixels, colours = fe8_banim._indexed_pixels((directory / "sheet.png").read_bytes())
-    frame_w, frame_h, columns = info["frameWidth"], info["frameHeight"], info["columns"]
-    for number in range(columns * (height // frame_h)):
-        left, top = number % columns * frame_w, number // columns * frame_h
-        if not any(any(pixels[(top + y) * width + left:(top + y) * width + left + frame_w]) for y in range(frame_h)):
-            continue
-        for y in range(info["originY"] - 56, info["originY"] - 40):
-            start = (top + y) * width + left + info["originX"] - 8
-            pixels[start:start + 16] = bytes([15]) * 16
-    (directory / "sheet.png").write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
+    # Paint a block above the fighter in every drawn frame of the attack and crit sheets.
+    frame_w, frame_h = info["frameWidth"], info["frameHeight"]
+    for name in ("melee_attack", "melee_crit"):
+        sheet = directory / info["sheets"][name]
+        width, height, pixels, colours = fe8_banim._indexed_pixels(sheet.read_bytes())
+        columns = width // frame_w
+        for number in range(columns * (height // frame_h)):
+            left, top = number % columns * frame_w, number // columns * frame_h
+            if not any(any(pixels[(top + y) * width + left:(top + y) * width + left + frame_w])
+                       for y in range(frame_h)):
+                continue
+            for y in range(info["originY"] - 56, info["originY"] - 40):
+                start = (top + y) * width + left + info["originX"] - 8
+                pixels[start:start + 16] = bytes([15]) * 16
+        sheet.write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
 
     for mode in ("melee_attack", "melee_crit"):
         steps = info["modes"][mode]

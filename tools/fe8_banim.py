@@ -1,8 +1,11 @@
 """FE8 battle animations <-> Aseprite-friendly spritesheets.
 
-Export: a vanilla animation becomes `sheet.png` (indexed 16-colour grid of
-248x160 frames), `palette.pal` (JASC-PAL, 4 factions x 16 colours) and
-`anim.json` (the 12 mode scripts). Compile: each cell is sliced into OBJs,
+Export: a vanilla animation becomes one indexed 16-colour grid of 248x160
+frames per mode (`melee_attack.png`, `melee_crit.png`, `stand.png`, ...; modes
+with nothing drawn get none), `palette.pal` (JASC-PAL, 4 factions x 16 colours)
+and `anim.json` (the 12 mode scripts; "sheets" maps mode -> PNG, and "frame"
+numbers count the cells of that mode's own PNG). Older animations without
+"sheets" keep a single `sheet.png` shared by all modes. Compile: each cell is sliced into OBJs,
 packed into 256x64 4bpp LZ77 sheets and written back with OAM, script, palette
 and a gBattleAnimTable entry. Shared by server/ (export, preview) and
 tools/build_rom.py (compile). Pure standard library.
@@ -376,7 +379,7 @@ def _word_step(word):
 
 
 def export_anim(rom_data, source_id, out_dir, anim_id=None):
-    """Write sheet.png, palette.pal and anim.json for vanilla animation source_id."""
+    """Write per-mode PNGs, palette.pal and anim.json for vanilla animation source_id."""
     name, (modes_at, script_at, oam_at, _, pal_at) = vanilla_entry(rom_data, source_id)
     modes = struct.unpack_from("<12I", rom_data, modes_at)
     script = unlz77(rom_data, script_at)
@@ -386,10 +389,10 @@ def export_anim(rom_data, source_id, out_dir, anim_id=None):
     while len(palette) < 64:
         palette.append(palette[len(palette) % 16])
 
-    cells, cell_of, document = [], {}, {}
-    sheets = {}
+    mode_cells, document = {}, {}
+    sheets, rendered = {}, {}
     for mode, mode_name in enumerate(MODE_NAMES):
-        steps = []
+        steps, cells, cell_of = [], [], {}
         for step in read_script(script, modes[mode]):
             if step[0] == "frame":
                 _, duration, tag, sheet, offset = step
@@ -398,7 +401,9 @@ def export_anim(rom_data, source_id, out_dir, anim_id=None):
                     if sheet not in sheets:
                         sheets[sheet] = unlz77(rom_data, sheet - GBA)
                     cell = cell_of[sheet, offset] = len(cells)
-                    cells.append(render_oam(sheets[sheet], oam, offset))
+                    if (sheet, offset) not in rendered:
+                        rendered[sheet, offset] = render_oam(sheets[sheet], oam, offset)
+                    cells.append(rendered[sheet, offset])
                 entry = {"frame": cell, "duration": duration}
                 if tag:
                     entry["tag"] = tag
@@ -409,26 +414,22 @@ def export_anim(rom_data, source_id, out_dir, anim_id=None):
             else:
                 steps.append(_word_step(step[1]))
         document[mode_name] = steps
+        mode_cells[mode_name] = cells
 
-    xs = [x for cell in cells for x, _ in cell] or [0]
-    ys = [y for cell in cells for _, y in cell] or [0]
+    xs = [x for cell in rendered.values() for x, _ in cell] or [0]
+    ys = [y for cell in rendered.values() for _, y in cell] or [0]
     origin_x, origin_y = max(ORIGIN_X, -min(xs)), max(ORIGIN_Y, -min(ys))
     width = (max(FRAME_W, origin_x + max(xs) + 1) + 7) // 8 * 8
     height = (max(FRAME_H, origin_y + max(ys) + 1) + 7) // 8 * 8
     columns = max(1, min(8, 2048 // width))
-    rows = (len(cells) + columns - 1) // columns
-    canvas = bytearray(columns * width * rows * height)
-    for number, cell in enumerate(cells):
-        left, top = number % columns * width, number // columns * height
-        for (x, y), value in cell.items():
-            canvas[(top + origin_y + y) * columns * width + left + origin_x + x] = value
+    drawn = [name for name in MODE_NAMES if any(mode_cells[name])]
 
     info = {
         "format": 1,
         "animId": anim_id or source_id,
         "sourceAnimId": source_id,
         "name": name,
-        "sheet": "sheet.png",
+        "sheets": {name: f"{name}.png" for name in drawn},
         "palette": "palette.pal",
         "frameWidth": width,
         "frameHeight": height,
@@ -440,14 +441,26 @@ def export_anim(rom_data, source_id, out_dir, anim_id=None):
         "modes": document,
     }
     for front, back in LAYERED:
-        a, b = (_parse_mode(MODE_NAMES[m], document[MODE_NAMES[m]], len(cells)) for m in (front, back))
+        a, b = (_parse_mode(MODE_NAMES[m], document[MODE_NAMES[m]], len(mode_cells[MODE_NAMES[m]]))
+                for m in (front, back))
         info["exportedLayers"][MODE_NAMES[front]] = {
             "front": _timing_hash(a), "back": _timing_hash(b),
             "cells": [s[1] for s in a if s[0] == "frame"]}
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "sheet.png").write_bytes(encode_indexed_png(
-        columns * width, rows * height, canvas, [rgb(c) for c in palette[:16]]))
+    for stale in ("sheet.png", *(f"{name}.png" for name in MODE_NAMES)):
+        (out_dir / stale).unlink(missing_ok=True)
+    for name in drawn:
+        cells = mode_cells[name]
+        across = min(columns, len(cells))
+        rows = (len(cells) + across - 1) // across
+        canvas = bytearray(across * width * rows * height)
+        for number, cell in enumerate(cells):
+            left, top = number % across * width, number // across * height
+            for (x, y), value in cell.items():
+                canvas[(top + origin_y + y) * across * width + left + origin_x + x] = value
+        (out_dir / f"{name}.png").write_bytes(encode_indexed_png(
+            across * width, rows * height, canvas, [rgb(c) for c in palette[:16]]))
     (out_dir / "palette.pal").write_bytes(write_pal(palette))
     save_info(out_dir, info)
     return info
@@ -472,45 +485,94 @@ def _integer(value, what, low, high):
     return value
 
 
-def load_anim(directory):
-    """Read and validate anim.json, palette.pal and sheet.png of one animation."""
-    directory = Path(directory)
+def sheet_files(info):
+    """{mode name: PNG file name} of a per-mode animation, or None for a single sheet.png."""
+    sheets = info.get("sheets")
+    if sheets is None:
+        return None
+    _require(isinstance(sheets, dict) and sheets, "anim.json: \"sheets\" must be a non-empty object")
+    for name, file in sheets.items():
+        _require(name in MODE_NAMES and file == f"{name}.png",
+                 f"anim.json sheets: {name!r} must be a mode name mapped to \"<mode>.png\"")
+    return sheets
+
+
+def _load_cells(directory, file, palette, frame_w, frame_h):
+    """(cells, player palette) of one spritesheet; a cell is a list of index rows."""
     try:
-        info = json.loads((directory / "anim.json").read_text(encoding="utf-8"))
-        _require(isinstance(info, dict) and info.get("format") == 1, "anim.json: unsupported \"format\"")
-        palette = read_pal((directory / "palette.pal").read_text(encoding="utf-8", errors="replace"))
-        png = (directory / "sheet.png").read_bytes()
-    except (OSError, ValueError) as error:
+        width, height, pixels, player = load_sheet((directory / file).read_bytes(), palette)
+    except OSError as error:
         raise BanimError(str(error))
-    width, height, pixels, player = load_sheet(png, palette)
-    exported = info.get("exportedColours")
-    # A palette edited inside the image editor wins over the untouched palette.pal.
-    if not exported or [rgb(c) for c in player] != [rgb(c) for c in exported]:
-        palette = player + palette[16:]
-
-    frame_w = _integer(info.get("frameWidth"), "frameWidth", 8, 512)
-    frame_h = _integer(info.get("frameHeight"), "frameHeight", 8, 512)
-    origin_x = _integer(info.get("originX"), "originX", 0, frame_w)
-    origin_y = _integer(info.get("originY"), "originY", 0, frame_h)
+    except BanimError as error:
+        raise BanimError(str(error).replace("sheet.png", file))
     _require(width % frame_w == 0 and height % frame_h == 0,
-             f"sheet.png is {width}x{height}, not a grid of {frame_w}x{frame_h} frames")
+             f"{file} is {width}x{height}, not a grid of {frame_w}x{frame_h} frames")
     columns, count = width // frame_w, (width // frame_w) * (height // frame_h)
-
     cells = []
     for number in range(count):
         left, top = number % columns * frame_w, number // columns * frame_h
         cells.append([bytes(pixels[(top + y) * width + left:(top + y) * width + left + frame_w])
                       for y in range(frame_h)])
+    return cells, player
+
+
+def load_anim(directory):
+    """Read and validate anim.json, palette.pal and the spritesheets of one animation."""
+    directory = Path(directory)
+    try:
+        info = json.loads((directory / "anim.json").read_text(encoding="utf-8"))
+        _require(isinstance(info, dict) and info.get("format") == 1, "anim.json: unsupported \"format\"")
+        palette = read_pal((directory / "palette.pal").read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError) as error:
+        raise BanimError(str(error))
+    frame_w = _integer(info.get("frameWidth"), "frameWidth", 8, 512)
+    frame_h = _integer(info.get("frameHeight"), "frameHeight", 8, 512)
+    origin_x = _integer(info.get("originX"), "originX", 0, frame_w)
+    origin_y = _integer(info.get("originY"), "originY", 0, frame_h)
+
+    files = sheet_files(info)
+    loaded = {file: _load_cells(directory, file, palette, frame_w, frame_h)
+              for file in (files.values() if files else ["sheet.png"])}
+    exported = info.get("exportedColours")
+    # A palette edited inside the image editor wins over the untouched palette.pal;
+    # the most recently saved sheet wins when several were recoloured.
+    edited = [((directory / file).stat().st_mtime_ns, player) for file, (_, player) in loaded.items()
+              if not exported or [rgb(c) for c in player] != [rgb(c) for c in exported]]
+    if edited:
+        palette = max(edited, key=lambda e: e[0])[1] + palette[16:]
 
     source = info.get("modes")
     _require(isinstance(source, dict), "anim.json: \"modes\" must be an object")
-    modes = [_parse_mode(name, source.get(name), count) for name in MODE_NAMES]
+    if files:
+        # One cell list for the compiler; identical pictures share a cell. Modes
+        # without a sheet show the blank cell 0.
+        cells = [[bytes(frame_w)] * frame_h]
+        numbers = {b"".join(cells[0]): 0}
+        remap = []
+        for name in MODE_NAMES:
+            local = loaded[files[name]][0] if name in files else []
+            table = []
+            for cell in local:
+                key = b"".join(cell)
+                if key not in numbers:
+                    numbers[key] = len(cells)
+                    cells.append(cell)
+                table.append(numbers[key])
+            remap.append(table)
+        modes = [_parse_mode(name, source.get(name), len(remap[i]) or 0x10000)
+                 for i, name in enumerate(MODE_NAMES)]
+    else:
+        cells = loaded["sheet.png"][0]
+        modes = [_parse_mode(name, source.get(name), len(cells)) for name in MODE_NAMES]
     _sync_layers(info.get("exportedLayers"), modes)
     for name, steps in zip(MODE_NAMES, modes):
         _check_mode(name, steps)
     for index in STANDING_MODES:  # the engine reads the standing frame directly
         _require(modes[index] and modes[index][0][0] == "frame",
                  f"anim.json {MODE_NAMES[index]} must start with a frame")
+    if files:
+        modes = [[("frame", table[s[1]] if table else 0, *s[2:]) if s[0] == "frame" else s for s in steps]
+                 for table, steps in zip(remap, modes)]
     return {"info": info, "palette": palette, "cells": cells, "originX": origin_x,
             "originY": origin_y, "frameWidth": frame_w, "frameHeight": frame_h, "modes": modes}
 
@@ -945,8 +1007,8 @@ def _cached_anim(directory, stamp):
 
 def cached_anim(directory):
     directory = Path(directory)
-    stamp = tuple((directory / n).stat().st_mtime_ns if (directory / n).is_file() else 0
-                  for n in ("sheet.png", "palette.pal", "anim.json"))
+    stamp = tuple(sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size)
+                         for p in directory.iterdir() if p.suffix in (".png", ".pal", ".json")))
     return _cached_anim(str(directory), stamp)
 
 
@@ -962,22 +1024,29 @@ def preview(directory, faction="player", mode=0, width=160, height=112, ox=96, o
         if len(steps) > 1 or chosen == 8:
             break
     _require(steps, f"no frames for mode {mode}")
+    # melee_attack/melee_crit run side by side with a layer drawn behind them.
+    back_mode = dict(LAYERED).get(chosen)
+    behind = [s[1] for s in anim["modes"][back_mode] if s[0] == "frame"] if back_mode is not None else []
     images, image_of, frames, strike = [], {}, [], None
     for ordinal, (_, cell, duration, _, is_strike) in enumerate(steps):
-        if cell not in image_of:
-            rows = anim["cells"][cell]
+        under = behind[min(ordinal, len(behind) - 1)] if behind else None
+        if (cell, under) not in image_of:
             rgba = bytearray(width * height * 4)
-            for y in range(height):
-                sy = anim["originY"] - oy + y
-                if not 0 <= sy < len(rows):
+            for layer in (under, cell):
+                if layer is None:
                     continue
-                for x in range(width):
-                    sx = anim["originX"] - ox + x
-                    if 0 <= sx < len(rows[sy]) and rows[sy][sx]:
-                        rgba[(y * width + x) * 4:(y * width + x + 1) * 4] = colours[rows[sy][sx]]
-            image_of[cell] = len(images)
+                rows = anim["cells"][layer]
+                for y in range(height):
+                    sy = anim["originY"] - oy + y
+                    if not 0 <= sy < len(rows):
+                        continue
+                    for x in range(width):
+                        sx = anim["originX"] - ox + x
+                        if 0 <= sx < len(rows[sy]) and rows[sy][sx]:
+                            rgba[(y * width + x) * 4:(y * width + x + 1) * 4] = colours[rows[sy][sx]]
+            image_of[cell, under] = len(images)
             images.append(fe8_gfx.encode_png(width, height, rgba))
         if is_strike and strike is None:
             strike = ordinal
-        frames.append({"duration": duration, "image": image_of[cell]})
+        frames.append({"duration": duration, "image": image_of[cell, under]})
     return {"width": width, "height": height, "images": images, "frames": frames, "hitFrame": strike}
