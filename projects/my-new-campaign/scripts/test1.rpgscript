@@ -1,0 +1,18 @@
+// Helper script: run it with +:test1()
+@test1
+  +setBackground(plains)
+  +fadeIn(16)
+  +showPortrait(Eirika, farLeft)
+  +showPortrait(Seth, left)
+  +showPortrait(Franz, farRight)
+  Eirika: "Hi!"
+  Seth: "Hiiii!"
+  Franz: "What if we all ate massive slices of pizza!"
+  +:test2()
+  Eirika: "My bad, didn't see you there big Nat."
+  Eirika: "What if we all just chilled for a bit?"
+  +clearPortraits()
+
+@test2
+  +showPortrait(Natasha, right)
+  Natasha: "Bro, what is happening here?"

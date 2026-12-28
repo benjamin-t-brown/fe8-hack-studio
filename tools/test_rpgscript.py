@@ -106,6 +106,10 @@ class DiagnosticsTest(unittest.TestCase):
         self.assert_finding("+nextChapter(ch09)", "error", "unknown chapter")
         self.assert_finding("+camera(99, 1)", "error", "x must be")
         self.assert_finding("+waitMs()", "error", "argument")
+        self.assert_finding("+showPortrait(Seth, nowhere)", "error", "unknown portrait slot")
+        self.assert_finding("+movePortrait(Seth, farRight)", "error", "not on screen")
+        self.assert_finding("+removePortrait(midLeft)", "warning", "is empty")
+        self.assert_finding("+removePortrait(Seth)", "warning", "not on screen")
 
     def test_gba_incompatible(self):
         self.assert_finding("+setTimeout(10)", "error", "not GBA compatible")
@@ -115,7 +119,7 @@ class DiagnosticsTest(unittest.TestCase):
         self.assert_finding('+?once(met): +:helper(1)', "error", "helper arguments")
 
     def test_line_width(self):
-        self.assert_finding('Seth: "%s"' % ("word " * 10).strip(), "warning", "characters")
+        self.assert_finding('Seth: "%s"' % ("word " * 10).strip(), "info", "characters")
         self.assert_finding(r'Seth: "a\nb\nc"', "warning", "split into pages")
         self.assertEqual(lint('@a\n  Seth: "%s"\n' % ("x" * rs.LINE_WIDTH)), [])
 
@@ -150,6 +154,43 @@ class CompilerTest(unittest.TestCase):
             b"\x0c\x10\x02\x01\x0c\x80\x1dTwo.\x03\x01"
             b"\x09Three.\x03\x01"
             b"\x0c\x11\x0c\x10\x05\x01\x0cFour.\x03"])
+
+    def test_portrait_commands_and_stage_cast(self):
+        source = (
+            "@a\n"
+            "  +showPortrait(Seth, farLeft)\n"
+            "  +showPortrait(Eirika, farRight)\n"
+            '  Seth: "Ready."\n'
+            "  +movePortrait(Seth, left)\n"
+            '  Eirika: "Lead on."\n'
+            "  +removePortrait(farRight)\n"
+            '  Seth: "Alone now."\n'
+            "  +clearPortraits()\n"
+        )
+        words, messages, found = compile_one(source)
+        self.assertEqual(found, [])
+        self.assertEqual(words, [*talk(MSG), END])
+        self.assertEqual(messages, [
+            b"\x08\x10\x04\x01\x08"          # showPortrait(Seth, farLeft)
+            b"\x0d\x10\x02\x01\x0d"          # showPortrait(Eirika, farRight)
+            b"\x08Ready.\x03\x01"            # Seth speaks in farLeft
+            b"\x80\x0c"                      # movePortrait(Seth, left) (already active)
+            b"\x0dLead on.\x03\x01"          # Eirika speaks in farRight
+            b"\x0d\x11"                      # removePortrait(farRight)
+            b"\x0aAlone now.\x03"            # Seth speaks in left (last say, no trailing NL)
+            b"\x0a\x11"                      # clearPortraits()
+        ])
+        stage = rs.lint(source, context())["stage"]
+        self.assertEqual([(e["line"], [(c["speaker"], c["slot"]) for c in e["cast"]]) for e in stage], [
+            (2, [("Seth", "farLeft")]),
+            (3, [("Seth", "farLeft"), ("Eirika", "farRight")]),
+            (4, [("Seth", "farLeft"), ("Eirika", "farRight")]),
+            (5, [("Seth", "left"), ("Eirika", "farRight")]),
+            (6, [("Seth", "left"), ("Eirika", "farRight")]),
+            (7, [("Seth", "left")]),
+            (8, [("Seth", "left")]),
+            (9, []),
+        ])
 
     def test_once_is_and_else(self):
         words, _, found = compile_one(
@@ -278,7 +319,8 @@ class BuildTest(unittest.TestCase):
         rom = build_rom.Rom(Path(BASE_ROM).read_bytes())
         codes = build_rom.huffman_codes(rom)
         lines = "".join(f'  Seth&{e}: "Hi."\n  Eirika: "Yo!"\n  Franz: "OK"\n' for e in rs.EMOTES)
-        for message in compile_one("@a\n" + lines)[1]:
+        slots = "".join(f"  +showPortrait(Seth, {s})\n  +movePortrait(Seth, {s})\n" for s in rs.PORTRAIT_SLOTS)
+        for message in compile_one("@a\n" + lines + slots + "  +clearPortraits()\n")[1]:
             build_rom.huffman_encode(codes, message + b"\0")
 
     def test_unencodable_text_is_a_diagnostic(self):

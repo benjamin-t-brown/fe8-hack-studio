@@ -185,7 +185,7 @@ export function openBrowserPlayer(ctx: PlayerContext): void {
       say("Saving edits…");
       await ctx.savePending();
       say("Building MyHack.gba…");
-      const result: BuildResult = await api.build(ctx.slug, chapter);
+      const result: BuildResult = await api.build(ctx.slug, chapter, true);
       if (closed) return;
       quickBoot = result.quickBoot !== null;
       warnings.replaceChildren(...result.warnings.map((w) => el("div", {}, w)));

@@ -463,3 +463,312 @@ export function feAssetTree(opts: {
     el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Tip: Drag any item or folder to reorganize • Use the pencil to rename • Drop on empty area for root."),
   );
 }
+
+export interface IconSelectOption {
+  value: string;
+  label: string;
+  iconUrl?: string;
+  meta?: string;
+}
+
+export interface IconSelectControl {
+  element: HTMLElement;
+  getValue: () => string;
+  setValue: (value: string) => void;
+}
+
+/**
+ * Reusable FE-UI dropdown select with an inline pixelated icon and label per option.
+ * Portals its menu to document.body so it works cleanly inside modals and scroll panes.
+ */
+export function feIconSelect(opts: {
+  options: IconSelectOption[];
+  value: string;
+  onChange?: (value: string) => void;
+  placeholder?: string;
+  searchable?: boolean;
+  /** Width of the icon column in px (default 24, or 32 * iconScale when iconScale is set). */
+  iconSize?: number;
+  /** Optional integer/fractional pixel scale applied to natural image dimensions (e.g. 2 for 2x sprites). */
+  iconScale?: number;
+  style?: string;
+}): IconSelectControl {
+  const iconScale = opts.iconScale;
+  const iconSize = opts.iconSize ?? (iconScale ? Math.round(32 * iconScale) : 24);
+  const searchable = opts.searchable ?? opts.options.length > 10;
+  let current = opts.value;
+  let open = false;
+  let menu: HTMLElement | null = null;
+
+  const findOpt = (val: string) => opts.options.find((o) => o.value === val);
+
+  const iconBox = (url?: string, lazy = false) =>
+    el(
+      "span",
+      {
+        class: "fe-icon-select__icon",
+        style: iconScale
+          ? `width: ${iconSize}px; min-height: ${Math.round(16 * iconScale)}px;`
+          : `width: ${iconSize}px; height: ${iconSize}px;`,
+      },
+      url
+        ? el("img", {
+            src: url,
+            alt: "",
+            loading: lazy ? "lazy" : undefined,
+            style: iconScale
+              ? `zoom: ${iconScale};`
+              : `max-width: ${iconSize}px; max-height: ${iconSize}px;`,
+          })
+        : null,
+    );
+
+  const trigger = el("button", {
+    type: "button",
+    class: "fe-icon-select__trigger",
+    "aria-haspopup": "listbox",
+    "aria-expanded": "false",
+    style: opts.style,
+  });
+
+  const renderTrigger = () => {
+    const opt = findOpt(current);
+    const parts: (Node | string)[] = [
+      iconBox(opt?.iconUrl),
+      el("span", { class: "fe-icon-select__label" }, opt ? opt.label : (opts.placeholder ?? "Select…")),
+    ];
+    if (opt?.meta) parts.push(el("span", { class: "fe-icon-select__meta" }, opt.meta));
+    parts.push(el("span", { class: "fe-icon-select__caret", "aria-hidden": "true" }, "▾"));
+    trigger.replaceChildren(...parts);
+  };
+
+  const close = () => {
+    if (!open) return;
+    open = false;
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.classList.remove("is-open");
+    menu?.remove();
+    menu = null;
+    window.removeEventListener("mousedown", onOutside, true);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("resize", close);
+  };
+
+  const onOutside = (e: MouseEvent) => {
+    const t = e.target as Node | null;
+    if (!t || trigger.contains(t) || menu?.contains(t)) return;
+    close();
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      close();
+      trigger.focus();
+    }
+  };
+
+  const pick = (val: string) => {
+    const changed = val !== current;
+    current = val;
+    renderTrigger();
+    close();
+    if (changed) opts.onChange?.(val);
+  };
+
+  const openMenu = () => {
+    if (open) {
+      close();
+      return;
+    }
+    open = true;
+    trigger.setAttribute("aria-expanded", "true");
+    trigger.classList.add("is-open");
+
+    const rect = trigger.getBoundingClientRect();
+    const maxMenuH = 300;
+    const spaceBelow = window.innerHeight - rect.bottom - 8;
+    const placeAbove = spaceBelow < 180 && rect.top > spaceBelow;
+    const width = Math.max(rect.width, 220);
+    const left = Math.min(rect.left, window.innerWidth - width - 8);
+
+    const listEl = el("div", { class: "fe-icon-select__list", role: "listbox" });
+    let filterText = "";
+
+    const renderOptions = () => {
+      const q = filterText.trim().toLowerCase();
+      const visible = q
+        ? opts.options.filter(
+            (o) => o.label.toLowerCase().includes(q) || (o.meta && o.meta.toLowerCase().includes(q)),
+          )
+        : opts.options;
+      if (!visible.length) {
+        listEl.replaceChildren(el("div", { class: "fe-icon-select__empty" }, "No matches"));
+        return;
+      }
+      listEl.replaceChildren(
+        ...visible.map((o) =>
+          el(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              class: `fe-icon-select__option${o.value === current ? " is-selected" : ""}`,
+              onClick: () => pick(o.value),
+            },
+            iconBox(o.iconUrl, true),
+            el("span", { class: "fe-icon-select__label" }, o.label),
+            o.meta ? el("span", { class: "fe-icon-select__meta" }, o.meta) : null,
+          ),
+        ),
+      );
+    };
+
+    const searchInput = searchable
+      ? el("input", { class: "fe-input fe-icon-select__search", placeholder: "Filter…", type: "text" })
+      : null;
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        filterText = searchInput.value;
+        renderOptions();
+      });
+    }
+
+    menu = el(
+      "div",
+      {
+        class: "fe-icon-select__menu",
+        style: `left: ${Math.max(8, left)}px; width: ${width}px; ${
+          placeAbove
+            ? `bottom: ${window.innerHeight - rect.top + 4}px; max-height: ${Math.min(maxMenuH, rect.top - 12)}px;`
+            : `top: ${rect.bottom + 4}px; max-height: ${Math.min(maxMenuH, Math.max(140, spaceBelow))}px;`
+        }`,
+      },
+      searchInput,
+      listEl,
+    );
+
+    renderOptions();
+    document.body.append(menu);
+    const activeEl = listEl.querySelector<HTMLElement>(".is-selected");
+    activeEl?.scrollIntoView({ block: "nearest" });
+    if (searchInput) searchInput.focus();
+
+    window.addEventListener("mousedown", onOutside, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("resize", close);
+  };
+
+  trigger.addEventListener("click", openMenu);
+  renderTrigger();
+
+  return {
+    element: trigger,
+    getValue: () => current,
+    setValue: (val: string) => {
+      current = val;
+      renderTrigger();
+    },
+  };
+}
+
+/**
+ * Reusable Sacred Stones modal picker showing a searchable grid of options with
+ * inline pixelated icons (e.g. 2x class sprites, portraits, items).
+ * Follows FE-UI modal rules: OKAY then CANCEL, never closes on backdrop click.
+ */
+export function showIconPickerModal(opts: {
+  title: string;
+  options: IconSelectOption[];
+  value: string;
+  iconScale?: number;
+  iconSize?: number;
+  placeholder?: string;
+  onSelect: (value: string) => void;
+}): void {
+  const iconScale = opts.iconScale;
+  const stageSize = opts.iconSize ?? (iconScale ? Math.round(32 * iconScale) : 48);
+  let selected = opts.value;
+  let query = "";
+
+  const search = el("input", {
+    class: "fe-input",
+    placeholder: opts.placeholder ?? "Search…",
+    type: "text",
+  });
+  const grid = el("div", {
+    class: "fe-icon-picker-grid",
+    style: `grid-template-columns: repeat(auto-fill, minmax(${Math.max(108, stageSize + 36)}px, 1fr));`,
+  });
+
+  const renderGrid = () => {
+    const q = query.trim().toLowerCase();
+    const visible = q
+      ? opts.options.filter(
+          (o) => o.label.toLowerCase().includes(q) || (o.meta && o.meta.toLowerCase().includes(q)),
+        )
+      : opts.options;
+    if (!visible.length) {
+      grid.replaceChildren(el("div", { class: "fe-icon-select__empty" }, "No matches"));
+      return;
+    }
+    const cards = new Map<string, HTMLElement>();
+    grid.replaceChildren(
+      ...visible.map((o) => {
+        const card = el(
+          "button",
+          {
+            type: "button",
+            class: `fe-asset-card${o.value === selected ? " is-selected" : ""}`,
+            onClick: () => {
+              cards.get(selected)?.classList.remove("is-selected");
+              selected = o.value;
+              card.classList.add("is-selected");
+            },
+          },
+          el(
+            "div",
+            { class: "fe-sprite-stage", style: `width: ${stageSize}px; height: ${stageSize}px;` },
+            o.iconUrl
+              ? el("img", {
+                  src: o.iconUrl,
+                  alt: o.label,
+                  loading: "lazy",
+                  style: iconScale
+                    ? `zoom: ${iconScale}; image-rendering: pixelated; display: block;`
+                    : `max-width: ${stageSize}px; max-height: ${stageSize}px; image-rendering: pixelated; display: block;`,
+                })
+              : null,
+          ),
+          el(
+            "div",
+            { class: "fe-asset-card__meta" },
+            el("span", {}, o.label),
+            o.meta ? el("span", { class: "fe-script-note" }, o.meta) : null,
+          ),
+        );
+        cards.set(o.value, card);
+        return card;
+      }),
+    );
+  };
+
+  search.addEventListener("input", () => {
+    query = search.value;
+    renderGrid();
+  });
+
+  renderGrid();
+  showConfirmModal(
+    opts.title,
+    [el("div", { class: "showcase-col", style: "gap: 10px;" }, search, grid)],
+    {
+      size: "large",
+      onOkay: () => opts.onSelect(selected),
+    },
+  );
+  window.setTimeout(() => {
+    grid.querySelector<HTMLElement>(".is-selected")?.scrollIntoView({ block: "center" });
+    search.focus();
+  }, 0);
+}

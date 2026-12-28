@@ -14,7 +14,10 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "server"))
 import build_rom  # noqa: E402
 import rom_assets  # noqa: E402
+from assets import AssetsMixin  # noqa: E402
 from campaign import CampaignMixin  # noqa: E402
+from characters import CharactersMixin  # noqa: E402
+from classes import ClassesMixin  # noqa: E402
 from scripts import ScriptMixin  # noqa: E402
 from storage import (ID_PATTERN, RESERVED, NotFound, ProjectError, check_id, now,  # noqa: E402
                      Unavailable, read_json, require_object, write_json)
@@ -99,7 +102,7 @@ def check_brushes(brushes):
             raise ProjectError("brush tiles must be 16 tile values")
 
 
-class ProjectStore(CampaignMixin, ScriptMixin):
+class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, AssetsMixin):
     def __init__(self, root=None):
         self.root = Path(root or os.environ.get("FE8_PROJECTS_DIR") or ROOT / "projects")
         self.lock = threading.RLock()
@@ -416,14 +419,92 @@ class ProjectStore(CampaignMixin, ScriptMixin):
                 if other["config"] != entry["config"]:
                     continue
                 path = directory / "tilesets" / f"{other['id']}.json"
-                kept = brushes if other["id"] == tileset_id else read_json(path, {}).get("brushes", [])
-                if terrain or kept:
-                    write_json(path, {"format": 1, "tileset": other["id"], "config": entry["config"],
-                                      "terrain": terrain, "brushes": kept})
+                existing = read_json(path, {})
+                kept = brushes if other["id"] == tileset_id else existing.get("brushes", [])
+                kept_pal = existing.get("palette")
+                if terrain or kept or kept_pal:
+                    doc = {"format": 1, "tileset": other["id"], "config": entry["config"],
+                           "terrain": terrain, "brushes": kept}
+                    if kept_pal:
+                        doc["palette"] = kept_pal
+                        doc["paletteAsset"] = other["palette"]
+                    write_json(path, doc)
                 else:
                     path.unlink(missing_ok=True)
             self._touch(directory)
         return self.get_tileset_config(slug, tileset_id)
+
+    @staticmethod
+    def _bgr555_to_hex(c):
+        r, g, b = (c & 0x1F) * 255 // 31, ((c >> 5) & 0x1F) * 255 // 31, ((c >> 10) & 0x1F) * 255 // 31
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    @staticmethod
+    def _hex_to_bgr555(value):
+        if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ProjectError(f"invalid hex color {value!r} (expected #RRGGBB)")
+        r, g, b = int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16)
+        return (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)
+
+    def get_tileset_palette(self, slug, tileset_id):
+        entry = self._tileset(tileset_id)
+        vanilla = rom_assets.tileset_palette_bgr555(tileset_id)
+        with self.lock:
+            stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+        custom = stored.get("palette")
+        active = custom if isinstance(custom, list) and len(custom) == 160 else vanilla
+        return {
+            "tileset": tileset_id,
+            "paletteAsset": entry["palette"],
+            "shared": [t["id"] for t in rom_assets.tilesets()
+                       if t["palette"] == entry["palette"] and t["id"] != tileset_id],
+            "vanilla": [self._bgr555_to_hex(c) for c in vanilla],
+            "colors": [self._bgr555_to_hex(c) for c in active],
+            "edited": active != vanilla,
+        }
+
+    def put_tileset_palette(self, slug, tileset_id, data):
+        require_object(data)
+        entry = self._tileset(tileset_id)
+        vanilla = rom_assets.tileset_palette_bgr555(tileset_id)
+        raw_colors = data.get("colors")
+        if raw_colors is None:
+            bgr = None
+        else:
+            if not isinstance(raw_colors, list) or len(raw_colors) != 160:
+                raise ProjectError("colors must be a list of 160 #RRGGBB hex strings (or null to reset)")
+            bgr = [self._hex_to_bgr555(c) for c in raw_colors]
+            if bgr == vanilla:
+                bgr = None
+        with self.lock:
+            directory = self.path(slug)
+            for other in rom_assets.tilesets():
+                if other["palette"] != entry["palette"]:
+                    continue
+                path = directory / "tilesets" / f"{other['id']}.json"
+                existing = read_json(path, {})
+                terrain = existing.get("terrain", {})
+                brushes = existing.get("brushes", [])
+                if bgr or terrain or brushes:
+                    doc = {"format": 1, "tileset": other["id"], "config": other["config"],
+                           "terrain": terrain, "brushes": brushes}
+                    if bgr:
+                        doc["palette"] = bgr
+                        doc["paletteAsset"] = other["palette"]
+                    write_json(path, doc)
+                else:
+                    path.unlink(missing_ok=True)
+            self._touch(directory)
+        return self.get_tileset_palette(slug, tileset_id)
+
+    def project_tileset_png(self, slug, tileset_id):
+        self._tileset(tileset_id)
+        with self.lock:
+            stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+        custom = stored.get("palette")
+        if isinstance(custom, list) and len(custom) == 160:
+            return rom_assets.tileset_png_with_palette(tileset_id, custom)
+        return rom_assets.tileset_png(tileset_id)
 
     def tilesets(self, slug):
         """Vanilla tilesets with the project's terrain assignments applied."""
@@ -445,7 +526,7 @@ class ProjectStore(CampaignMixin, ScriptMixin):
 
     # ---------- Build ----------
 
-    def build(self, slug, base_rom, chapter=None, native=False):
+    def build(self, slug, base_rom, chapter=None, native=False, playtest=False):
         """Compile the project into projects/<slug>/build/ with tools/build_rom.py.
 
         With `chapter`, MyHack.gba quick-boots: New Game jumps straight to it.
@@ -458,7 +539,8 @@ class ProjectStore(CampaignMixin, ScriptMixin):
         with self.lock:
             directory = self.path(slug)
             try:
-                hooks, patch_size = build_rom.build(base_rom, directory, directory / "build", chapter, native)
+                hooks, patch_size = build_rom.build(
+                    base_rom, directory, directory / "build", chapter, native, playtest=playtest)
             except build_rom.BuildError as error:
                 raise self._build_error(str(error), started)
             except (KeyError, TypeError, ValueError, struct.error) as error:
@@ -536,6 +618,33 @@ class ProjectStore(CampaignMixin, ScriptMixin):
                 target["key"] = key
                 if set(item) - {"id"}:  # more than a bare alias of the base item
                     target.update(item, source="override")
+            char_overrides = self._characters_doc(directory)
+            for ch in result.get("characters", []):
+                ov = char_overrides.get(str(ch["id"]))
+                if ov:
+                    for key in ("name", "description", "defaultClass", "portraitId", "affinity", "baseLevel", "attributes"):
+                        if key in ov:
+                            ch[key] = ov[key]
+                    if "baseStats" in ov:
+                        ch["baseStats"] = {**ch.get("baseStats", {}), **ov["baseStats"]}
+                    if "growths" in ov:
+                        ch["growths"] = {**ch.get("growths", {}), **ov["growths"]}
+                    if "weaponRanks" in ov:
+                        ch["weaponRanks"] = list(ov["weaponRanks"])
+                    ch["source"] = "project" if ov.get("isNew") else "override"
+            class_overrides = self._classes_doc(directory)
+            for cls in result.get("classes", []):
+                ov = class_overrides.get(str(cls["id"]))
+                if ov:
+                    for key in ("name", "description", "promotion", "spriteId", "slowWalking", "defaultPortrait", "attributes"):
+                        if key in ov:
+                            cls[key] = ov[key]
+                    for group in ("baseStats", "maxStats", "growths", "promoGains"):
+                        if group in ov:
+                            cls[group] = {**cls.get(group, {}), **ov[group]}
+                    if "weaponRanks" in ov:
+                        cls["weaponRanks"] = list(ov["weaponRanks"])
+                    cls["source"] = "override"
             units = read_json(directory / "units.json", {}).get("units", {})
             result["units"] = [{**unit, "key": key, "source": "project"} for key, unit in units.items()]
             base_maps = {m["id"]: m for m in result.get("maps", [])}

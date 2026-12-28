@@ -1,8 +1,12 @@
 import "./ui/fe-ui.css";
 import { api, ApiError, WorkspaceState } from "./api";
 import { el, feBadge, feButton, feStatBar, feWindow, showConfirmModal, showToast } from "./ui/components";
+import { dropPersistedState } from "./ui/persist";
 import { openBrowserPlayer } from "./components/BrowserPlayer";
+import { renderAssets } from "./views/AssetsView";
 import { dropCampaignSession, renderCampaign, saveActiveCampaign, savePendingCampaign, selectedChapter } from "./views/CampaignView";
+import { charactersSaved, dropCharacterSession, renderCharacterEditor } from "./views/CharacterEditorView";
+import { classesSaved, dropClassSession, renderClassEditor, selectClass } from "./views/ClassEditorView";
 import { dropScriptSession, openScriptName, renderCutsceneEditor, saveActiveScript, savePendingScript } from "./views/CutsceneEditorView";
 import { dropItemSession, itemsSaved, renderItemEditor } from "./views/ItemEditorView";
 import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap, savePendingMap } from "./views/MapEditorView";
@@ -13,6 +17,25 @@ const root = document.getElementById("app")!;
 
 // --- 1. Top App Bar ---
 const projectBadge = feBadge("NO PROJECT", "flag");
+const triggerSave = () => {
+  if (saveActiveMap() || saveActiveCampaign() || (activeView === "cutscene" && saveActiveScript())) return;
+  const auto =
+    activeView === "items" ||
+    activeView === "terrains" ||
+    activeView === "assets" ||
+    activeView === "characters" ||
+    activeView === "classes";
+  showToast(auto ? "Changes in this view save automatically" : "Nothing to save in this view");
+};
+
+window.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented) return;
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    triggerSave();
+  }
+});
+
 const appBar = el(
   "header",
   { class: "fe-appbar" },
@@ -24,7 +47,7 @@ const appBar = el(
       "div",
       {},
       el("div", { class: "fe-appbar__title" }, "FE8 HACK STUDIO"),
-      el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Zero-React • Vite + TS • Fire Emblem-ified NES.css"),
+      el("div", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Fire Emblem 8 Rom Hack Engine"),
     ),
   ),
   el(
@@ -33,11 +56,8 @@ const appBar = el(
     projectBadge,
     feButton("Save", {
       variant: "gold",
-      onClick: () => {
-        if (saveActiveMap() || saveActiveCampaign() || (activeView === "cutscene" && saveActiveScript())) return;
-        const auto = activeView === "items" || activeView === "terrains";
-        showToast(auto ? "Changes in this view save automatically" : "Nothing to save in this view");
-      },
+      title: "Ctrl+S",
+      onClick: triggerSave,
     }),
     feButton("▶ Test in Browser", { variant: "primary", onClick: () => void testInBrowser().catch(reportError) }),
     feButton("Test in Native Engine", { variant: "saphryn", onClick: () => void testNative().catch(reportError) }),
@@ -515,7 +535,7 @@ async function savePending(slug: string): Promise<void> {
   await savePendingMap(slug);
   await savePendingCampaign(slug);
   await savePendingScript(slug);
-  await Promise.all([terrainsSaved(), itemsSaved()]);
+  await Promise.all([terrainsSaved(), itemsSaved(), charactersSaved(), classesSaved()]);
 }
 
 /** The project's chapters and the one the user is working on. */
@@ -593,7 +613,10 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
           dropMapSession(slug);
           dropCampaignSession(slug);
           dropItemSession(slug);
+          dropCharacterSession(slug);
+          dropClassSession(slug);
           dropScriptSession(slug);
+          dropPersistedState(slug);
           if (slug === activeSlug) clearProject();
         },
       }),
@@ -607,6 +630,7 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
         ready: Promise.all([workspaceReady, terrainsSaved()]),
         workspace: () => workspace,
         saveState,
+        editClass,
       }),
   },
   {
@@ -616,9 +640,25 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
   },
   { id: "terrains", label: "Terrains & Tilesets", render: () => renderTerrains(activeSlug, workspaceReady) },
   { id: "cutscene", label: "Cutscene Editor", render: () => renderCutsceneEditor(activeSlug, workspaceReady) },
+  { id: "assets", label: "Portraits & Sprites", render: () => renderAssets(activeSlug, workspaceReady) },
+  { id: "characters", label: "Characters", render: () => renderCharacterEditor(activeSlug, workspaceReady) },
+  { id: "classes", label: "Classes", render: () => renderClassEditor(activeSlug, workspaceReady) },
   { id: "items", label: "Item Editor", render: () => renderItemEditor(activeSlug, workspaceReady) },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },
 ];
+
+/** Jump from another view to the Class Editor with `classId` selected. */
+function editClass(classId: number): void {
+  const slug = activeSlug;
+  if (!slug) return;
+  selectClass(slug, classId);
+  activeView = "classes";
+  if (workspace) {
+    workspace.activeApp = "classes";
+    saveState();
+  }
+  renderView();
+}
 
 /** Jump from another view to the Map Editor with `mapId` open. */
 function editMap(mapId: string): void {

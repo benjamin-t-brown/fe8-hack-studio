@@ -67,6 +67,20 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_item(m["slug"], int(m["num"]), b, rom_assets.catalog()["items"]))),
     ("DELETE", rf"/api/projects/{SLUG}/items/{NUM}", lambda s, m, q, b: reply(
         s.delete_item(m["slug"], int(m["num"]), rom_assets.catalog()["items"]))),
+    ("GET", rf"/api/projects/{SLUG}/character-catalog", lambda s, m, q, b: reply(
+        s.character_catalog(m["slug"], rom_assets.catalog()["characters"]))),
+    ("POST", rf"/api/projects/{SLUG}/characters", lambda s, m, q, b: reply(
+        s.create_character(m["slug"], b, rom_assets.catalog()["characters"]), 201)),
+    ("PUT", rf"/api/projects/{SLUG}/characters/{NUM}", lambda s, m, q, b: reply(
+        s.put_character(m["slug"], int(m["num"]), b, rom_assets.catalog()["characters"]))),
+    ("DELETE", rf"/api/projects/{SLUG}/characters/{NUM}", lambda s, m, q, b: reply(
+        s.delete_character(m["slug"], int(m["num"]), rom_assets.catalog()["characters"]))),
+    ("GET", rf"/api/projects/{SLUG}/class-catalog", lambda s, m, q, b: reply(
+        s.class_catalog(m["slug"], rom_assets.catalog()["classes"]))),
+    ("PUT", rf"/api/projects/{SLUG}/classes/{NUM}", lambda s, m, q, b: reply(
+        s.put_class(m["slug"], int(m["num"]), b, rom_assets.catalog()["classes"]))),
+    ("DELETE", rf"/api/projects/{SLUG}/classes/{NUM}", lambda s, m, q, b: reply(
+        s.delete_class(m["slug"], int(m["num"]), rom_assets.catalog()["classes"]))),
     ("GET", rf"/api/projects/{SLUG}/scripts", lambda s, m, q, b: reply(s.list_scripts(m["slug"]))),
     ("GET", rf"/api/projects/{SLUG}/scripts/catalog", lambda s, m, q, b: reply(
         s.script_catalog(m["slug"], q.get("name")))),
@@ -77,6 +91,19 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_script(m["slug"], m["key"], b))),
     ("DELETE", rf"/api/projects/{SLUG}/scripts/{KEY}", lambda s, m, q, b: reply(
         s.delete_script(m["slug"], m["key"]))),
+    ("GET", rf"/api/projects/{SLUG}/assets", lambda s, m, q, b: reply(s.list_assets(m["slug"]))),
+    ("POST", rf"/api/projects/{SLUG}/portraits", lambda s, m, q, b: reply(
+        s.import_portrait(m["slug"], b), 201)),
+    ("DELETE", rf"/api/projects/{SLUG}/portraits/{NUM}", lambda s, m, q, b: reply(
+        s.delete_portrait(m["slug"], int(m["num"])))),
+    ("GET", rf"/api/projects/{SLUG}/portraits/{NUM}\.png", lambda s, m, q, b: image(
+        s.portrait_png(m["slug"], int(m["num"]), q.get("mini") == "1"))),
+    ("POST", rf"/api/projects/{SLUG}/sprites", lambda s, m, q, b: reply(
+        s.import_sprite(m["slug"], b), 201)),
+    ("DELETE", rf"/api/projects/{SLUG}/sprites/{NUM}", lambda s, m, q, b: reply(
+        s.delete_sprite(m["slug"], int(m["num"])))),
+    ("GET", rf"/api/projects/{SLUG}/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
+        s.sprite_png(m["slug"], int(m["num"]), q.get("faction", "player")))),
     ("GET", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.get_terrains(m["slug"]))),
     ("PUT", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.put_terrains(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/terrain-names", lambda s, m, q, b: reply(s.terrain_names(m["slug"]))),
@@ -84,11 +111,18 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.get_tileset_config(m["slug"], int(m["num"])))),
     ("PUT", rf"/api/projects/{SLUG}/tileset-configs/{NUM}", lambda s, m, q, b: reply(
         s.put_tileset_config(m["slug"], int(m["num"]), b))),
+    ("GET", rf"/api/projects/{SLUG}/tileset-palettes/{NUM}", lambda s, m, q, b: reply(
+        s.get_tileset_palette(m["slug"], int(m["num"])))),
+    ("PUT", rf"/api/projects/{SLUG}/tileset-palettes/{NUM}", lambda s, m, q, b: reply(
+        s.put_tileset_palette(m["slug"], int(m["num"]), b))),
     ("GET", rf"/api/projects/{SLUG}/tilesets", lambda s, m, q, b: reply(s.tilesets(m["slug"]))),
+    ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}\.png", lambda s, m, q, b: image(
+        s.project_tileset_png(m["slug"], int(m["num"])))),
     ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
         s.brushes(m["slug"], int(m["num"])))),
     ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(s.build(
-        m["slug"], rom_assets.base_rom_path(), q.get("chapter", fields(b).get("chapter"))))),
+        m["slug"], rom_assets.base_rom_path(), q.get("chapter", fields(b).get("chapter")),
+        playtest=(q.get("playtest") in ("1", "true") or bool(fields(b).get("playtest")))))),
     ("GET", rf"/api/projects/{SLUG}/rom/MyHack\.gba", lambda s, m, q, b: (
         200, ROM_TYPE, s.rom_bytes(m["slug"]))),
     ("POST", rf"/api/projects/{SLUG}/launch-native", lambda s, m, q, b: reply(s.launch_native(
@@ -97,11 +131,20 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("GET", rf"/api/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
         rom_assets.autotile_brushes(int(m["num"])))),
     ("GET", r"/api/terrain", lambda s, m, q, b: reply(rom_assets.TERRAIN_NAMES)),
+    ("GET", r"/api/backgrounds", lambda s, m, q, b: reply(rom_assets.backgrounds())),
+    ("GET", rf"/api/backgrounds/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.background_png(int(m["num"])))),
     ("GET", r"/api/tilesets", lambda s, m, q, b: reply(rom_assets.tilesets())),
     ("GET", rf"/api/tilesets/{NUM}\.png", lambda s, m, q, b: image(
         rom_assets.tileset_png(int(m["num"])))),
     ("GET", rf"/api/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
-        rom_assets.map_sprite_png(int(m["num"]), q.get("faction", "player")))),
+        rom_assets.map_sprite_png(int(m["num"]), q.get("faction", "player"), int(q.get("frame", "0"))))),
+    ("GET", rf"/api/sprites/moving/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.moving_map_sprite_strip_png(int(m["num"]), q.get("faction", "player")))),
+    ("GET", rf"/api/sprites/battle/{NUM}/frames", lambda s, m, q, b: reply(
+        rom_assets.battle_anim_frames(int(m["num"]), q.get("faction", "player"), int(q.get("mode", "0"))))),
+    ("GET", rf"/api/sprites/battle/{NUM}\.png", lambda s, m, q, b: image(
+        rom_assets.battle_anim_png(int(m["num"]), q.get("faction", "player"), int(q.get("mode", "8"))))),
     ("GET", rf"/api/portraits/{NUM}\.png", lambda s, m, q, b: image(
         rom_assets.portrait_png(int(m["num"]), q.get("mini") == "1"))),
     ("GET", rf"/api/icons/item/{NUM}\.png", lambda s, m, q, b: image(
@@ -132,7 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         if content_type == ROM_TYPE:
             self.send_header("Content-Disposition", 'attachment; filename="MyHack.gba"')
-        self.send_header("Cache-Control", "max-age=3600" if content_type == "image/png" else "no-store")
+        cache = "max-age=3600" if content_type == "image/png" and not self.path.startswith("/api/projects/") else "no-store"
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(data)
 

@@ -20,6 +20,8 @@ SERVER = Path(__file__).resolve().parent
 sys.path.insert(0, str(SERVER))
 import app  # noqa: E402
 import build_rom  # noqa: E402
+import test_rom  # noqa: E402
+import campaign as campaign_module  # noqa: E402
 import campaign  # noqa: E402
 import projects  # noqa: E402
 import rom_assets  # noqa: E402
@@ -542,6 +544,39 @@ assert.equal(grown.tiles[21], 80);
         self.ok("GET", f"{base}/common", status=404)
         self.ok("DELETE", f"{base}/common", status=404)
 
+    def test_rom_features(self):
+        self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
+        base = "/api/projects/s"
+        campaign = self.ok("GET", f"{base}/campaign")
+        self.assertEqual(campaign["features"], dict.fromkeys(campaign_module.ROM_FEATURES, False))
+        self.assertEqual(set(campaign_module.ROM_FEATURES), set(build_rom.FEATURE_PATCHES))
+        vanilla = Path(rom_assets.base_rom_path()).read_bytes()
+
+        def build(features):
+            self.ok("PUT", f"{base}/campaign", {"chapters": campaign["chapters"], "features": features})
+            self.ok("POST", f"{base}/build", {})
+            out = self.dir / "s" / "build"
+            return (out / "MyHack.gba").read_bytes(), (out / "MyHack.bps").read_bytes()
+
+        # The checked-in machine code must be regenerated when its source changes.
+        source = SERVER.parent / "tools" / "fe8_features_src" / "features.c"
+        self.assertEqual(hashlib.sha1(source.read_bytes().replace(b"\r", b"")).hexdigest(),
+                         build_rom.fe8_features.blob.SOURCE_SHA1, "run tools/gen_fe8_features.py")
+
+        plain = build({})[0]
+        tier2 = ("dangerZone", "supportHearts", "enemyPhaseSkip", "mapHpBars", "growthDisplay")
+        hooks = (0x152F4, 0x28290, 0x59AB54, 0x59D934, 0x205B24, 0xA00A54)
+        for offset in hooks:
+            self.assertEqual(plain[offset:offset + 4], vanilla[offset:offset + 4], hex(offset))
+        rom, patch = build(dict.fromkeys(campaign_module.ROM_FEATURES, True))
+        for offset in hooks:
+            self.assertNotEqual(rom[offset:offset + 8], vanilla[offset:offset + 8], hex(offset))
+        self.assertEqual(test_rom.apply_bps(vanilla, patch), rom)
+        for key in tier2:
+            single = build({key: True})[0]
+            self.assertNotEqual(single, plain, key)
+        self.assertEqual(build({})[0], plain)
+
     def test_build_endpoint_and_rom(self):
         self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
         base = "/api/projects/s"
@@ -651,6 +686,193 @@ assert.equal(grown.tiles[21], 80);
         self.ok("GET", "/api/portraits/0.png", status=404)
         self.ok("GET", "/api/icons/item/0.png", status=404)
         self.ok("GET", "/api/icons/affinity/8.png", status=404)
+
+    def test_custom_portrait_and_sprite_import_and_build(self):
+        import base64
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+        import fe8_gfx
+
+        self.ok("POST", "/api/projects", {"name": "Art Test", "template": "starter"}, status=201)
+        assets = self.ok("GET", "/api/projects/art-test/assets")
+        self.assertTrue(len(assets["portraits"]) >= 100)
+        self.assertTrue(len(assets["sprites"]) >= 100)
+        next_pid = assets["nextPortraitId"]
+        next_sid = assets["nextSpriteId"]
+
+        # Create a 24-color synthetic PNG portrait to verify 16-color GBA quantization.
+        rgba = bytearray(80 * 72 * 4)
+        for y in range(72):
+            for x in range(80):
+                i = (y * 80 + x) * 4
+                if x < 10 or x >= 70 or y < 8:
+                    rgba[i:i + 4] = b"\x00\x00\x00\x00"
+                else:
+                    rgba[i:i + 4] = bytes(((x * 3) & 0xFF, (y * 3) & 0xFF, ((x + y) * 2) & 0xFF, 255))
+        sample_b64 = base64.b64encode(fe8_gfx.encode_png(80, 72, rgba)).decode("ascii")
+
+        created_p = self.ok("POST", "/api/projects/art-test/portraits", {
+            "name": "Aeloria", "pngBase64": sample_b64, "registerSpeaker": True,
+        }, status=201)
+        self.assertEqual(created_p["id"], next_pid)
+        self.assertEqual(created_p["status"], "new")
+        self.assertEqual(created_p["speaker"], "aeloria")
+        self.assert_png(f"/api/projects/art-test/portraits/{next_pid}.png", (80, 72))
+        self.assert_png(f"/api/projects/art-test/portraits/{next_pid}.png?mini=1", (32, 32))
+
+        # Verify RPGScript lints cleanly with the new custom portrait speaker.
+        linted = self.ok("POST", "/api/projects/art-test/scripts/lint", {
+            "name": "intro", "source": '@intro\n  +showPortrait(Aeloria, farLeft)\n  Aeloria: "Hi!"\n',
+        })
+        self.assertEqual(linted["diagnostics"], [])
+        self.assertEqual(linted["stage"][0]["cast"][0]["portrait"], next_pid)
+
+        # Import a 16x16 custom map sprite and verify 3-faction recoloring.
+        s_rgba = bytearray(16 * 16 * 4)
+        for y in range(2, 14):
+            for x in range(3, 13):
+                i = (y * 16 + x) * 4
+                if y == 2 or y == 13 or x == 3 or x == 12:
+                    s_rgba[i:i + 4] = bytes((24, 24, 32, 255))
+                elif y < 6:
+                    s_rgba[i:i + 4] = bytes((240, 210, 170, 255))
+                elif y < 10:
+                    s_rgba[i:i + 4] = bytes((40, 120, 230, 255))
+                else:
+                    s_rgba[i:i + 4] = bytes((180, 210, 250, 255))
+        sprite_b64 = base64.b64encode(fe8_gfx.encode_png(16, 16, s_rgba)).decode("ascii")
+        created_s = self.ok("POST", "/api/projects/art-test/sprites", {
+            "name": "Spellblade", "size": 0, "pngBase64": sprite_b64,
+        }, status=201)
+        self.assertEqual(created_s["id"], next_sid)
+        p_img = self.assert_png(f"/api/projects/art-test/sprites/map/{next_sid}.png?faction=player", (16, 16))
+        e_img = self.assert_png(f"/api/projects/art-test/sprites/map/{next_sid}.png?faction=enemy", (16, 16))
+        self.assertNotEqual(p_img, e_img)
+
+        # Build the ROM and verify custom portrait & sprite are packed into MyHack.gba.
+        built = self.ok("POST", "/api/projects/art-test/build", {})
+        self.assertTrue(built["romSha1"])
+        hooks = json.loads((self.dir / "art-test" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual([p["id"] for p in hooks["custom_portraits"]], [next_pid])
+        self.assertEqual([s["id"] for s in hooks["custom_sprites"]], [next_sid])
+
+        # Clean up custom assets via DELETE.
+        self.ok("DELETE", f"/api/projects/art-test/portraits/{next_pid}")
+        self.ok("DELETE", f"/api/projects/art-test/sprites/{next_sid}")
+
+    def test_custom_tileset_palette_and_build(self):
+        self.ok("POST", "/api/projects", {"name": "Pal Test", "template": "starter"}, status=201)
+        pal = self.ok("GET", "/api/projects/pal-test/tileset-palettes/1")
+        self.assertEqual(len(pal["colors"]), 160)
+        self.assertFalse(pal["edited"])
+        before = self.assert_png("/api/projects/pal-test/tilesets/1.png", (512, 512))
+
+        # Recolor swatches to a warm sunset palette (multiple distinct colors) and save.
+        ramp = ["#402010", "#904020", "#c86030", "#e0a050"]
+        tinted = [ramp[i % len(ramp)] if i % 16 else c for i, c in enumerate(pal["colors"])]
+        updated = self.ok("PUT", "/api/projects/pal-test/tileset-palettes/1", {"colors": tinted})
+        self.assertTrue(updated["edited"])
+        after = self.assert_png("/api/projects/pal-test/tilesets/1.png", (512, 512))
+        self.assertNotEqual(before, after)
+
+        # Build the ROM and verify gChapterDataAssetTable repointed the palette asset.
+        self.ok("POST", "/api/projects/pal-test/build", {})
+        hooks = json.loads((self.dir / "pal-test" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertIn(pal["paletteAsset"], hooks["tileset_palettes"])
+
+        # Reset back to vanilla.
+        reset = self.ok("PUT", "/api/projects/pal-test/tileset-palettes/1", {"colors": None})
+        self.assertFalse(reset["edited"])
+        self.assertEqual(self.assert_png("/api/projects/pal-test/tilesets/1.png", (512, 512)), before)
+
+    def test_character_editor_and_item_uses(self):
+        self.ok("POST", "/api/projects", {"name": "Bob Test", "template": "starter"}, status=201)
+        cat = self.ok("GET", "/api/projects/bob-test/character-catalog")
+        self.assertEqual(len(cat["characters"]), 255)
+        self.assertEqual(cat["nextId"], 47)
+
+        # Create Bob: Sword-wielding Mercenary (class 15, C Sword = 71).
+        bob = self.ok("POST", "/api/projects/bob-test/characters", {
+            "name": "Bob",
+            "description": "A stout mercenary.",
+            "defaultClass": 15,
+            "portraitId": 2,
+            "weaponRanks": [71, 0, 0, 0, 0, 0, 0, 0],
+        }, status=201)
+        self.assertEqual(bob["id"], 47)
+        self.assertEqual(bob["status"], "new")
+        self.assertEqual(bob["name"], "Bob")
+
+        # Update Bob's base HP and verify catalog overlay reflects Bob.
+        updated = self.ok("PUT", "/api/projects/bob-test/characters/47", {"baseStats": {"hp": 3}})
+        self.assertEqual(updated["baseStats"]["hp"], 3)
+        proj_cat = self.ok("GET", "/api/projects/bob-test/catalog")
+        self.assertEqual(next(c for c in proj_cat["characters"] if c["id"] == 47)["name"], "Bob")
+
+        # Give Bob Iron Blade (id 5) + Vulnerary (id 108) with 2 of 3 uses, place on ch01, and build.
+        items_doc = self.ok("GET", "/api/projects/bob-test/items")
+        items_doc["items"]["iron_blade"] = {"id": 5}
+        self.ok("PUT", "/api/projects/bob-test/items", items_doc)
+        units_doc = self.ok("GET", "/api/projects/bob-test/units")
+        units_doc["units"]["bob"] = {
+            "character": 47, "class": 15, "level": 1, "portrait": 2,
+            "items": ["iron_blade", "vulnerary"], "itemUses": {"1": 2},
+        }
+        self.ok("PUT", "/api/projects/bob-test/units", units_doc)
+        ch01 = self.ok("GET", "/api/projects/bob-test/chapters/ch01")
+        ch01["units"]["player"].append({"unit": "bob", "x": 3, "y": 8})
+        self.ok("PUT", "/api/projects/bob-test/chapters/ch01", ch01)
+
+        self.ok("POST", "/api/projects/bob-test/build", {})
+        hooks = json.loads((self.dir / "bob-test" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertIn(47, hooks["custom_characters"])
+        rom_bytes = (self.dir / "bob-test" / "build" / "MyHack.gba").read_bytes()
+        rec = build_rom.CHARACTER_TABLE + (47 - 1) * build_rom.CHARACTER_SIZE
+        self.assertEqual(rom_bytes[rec + 0x05], 15)  # Mercenary
+        self.assertEqual(rom_bytes[rec + 0x14], 71)  # C Sword
+        self.assertEqual(struct.unpack_from("<b", rom_bytes, rec + 0x0C)[0], 3)  # base HP
+
+        # Delete / reset Bob back to vanilla.
+        restored = self.ok("DELETE", "/api/projects/bob-test/characters/47")
+        self.assertEqual(restored["status"], "vanilla")
+
+    def test_class_editor_and_battle_sprites(self):
+        self.ok("POST", "/api/projects", {"name": "Class Test", "template": "starter"}, status=201)
+        cat = self.ok("GET", "/api/projects/class-test/class-catalog")
+        self.assertEqual(len(cat["classes"]), 127)
+        merc = next(c for c in cat["classes"] if c["id"] == 15)
+        self.assertEqual(merc["name"], "Mercenary")
+        self.assertTrue(len(merc["battleAnims"]) >= 1)
+
+        # Verify real battle animation PNG + frames (regular & crit) + moving sprite strip.
+        anim_id = merc["battleAnims"][0]["animId"]
+        p_png = self.assert_png(f"/api/sprites/battle/{anim_id}.png?faction=player&mode=8", (128, 96))
+        e_png = self.assert_png(f"/api/sprites/battle/{anim_id}.png?faction=enemy&mode=8", (128, 96))
+        self.assertNotEqual(p_png, e_png)
+        self.assert_png(f"/api/sprites/map/{merc['spriteId']}.png?faction=player&frame=1", (16, 16))
+        self.assert_png("/api/sprites/moving/15.png?faction=player", (480, 32))
+        atk_frames = self.ok("GET", f"/api/sprites/battle/{anim_id}/frames?faction=player&mode=0")
+        crit_frames = self.ok("GET", f"/api/sprites/battle/{anim_id}/frames?faction=player&mode=2")
+        self.assertGreater(len(atk_frames["frames"]), 10)
+        self.assertGreater(len(crit_frames["frames"]), len(atk_frames["frames"]))
+        self.assertIsInstance(atk_frames["hitFrame"], int)
+        self.assertIsInstance(crit_frames["hitFrame"], int)
+
+        # Edit Mercenary stats/name and verify ROM compilation patches CLASS_TABLE.
+        updated = self.ok("PUT", "/api/projects/class-test/classes/15", {
+            "name": "Sellsword",
+            "baseStats": {"mov": 6},
+        })
+        self.assertEqual(updated["status"], "edited")
+        self.assertEqual(updated["baseStats"]["mov"], 6)
+        self.ok("POST", "/api/projects/class-test/build", {})
+        hooks = json.loads((self.dir / "class-test" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertIn(15, hooks["custom_classes"])
+        rom_bytes = (self.dir / "class-test" / "build" / "MyHack.gba").read_bytes()
+        rec = build_rom.CLASS_TABLE + (15 - 1) * build_rom.CLASS_SIZE
+        self.assertEqual(rom_bytes[rec + 0x12], 6)  # base Mov
+
+        reset = self.ok("DELETE", "/api/projects/class-test/classes/15")
+        self.assertEqual(reset["status"], "vanilla")
 
 
 if __name__ == "__main__":

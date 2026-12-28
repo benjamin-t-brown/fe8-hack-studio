@@ -1,0 +1,28 @@
+{
+  "maps": [
+    {
+      "id": "ch01",
+      "name": "Forest Road",
+      "kind": "asset",
+      "parentId": null
+    },
+    {
+      "id": "map_my6n71gq",
+      "name": "New Map",
+      "kind": "asset",
+      "parentId": null
+    }
+  ],
+  "scripts": [
+    {
+      "id": "ch01",
+      "name": "ch01",
+      "kind": "asset",
+      "parentId": null
+    }
+  ],
+  "items": [],
+  "units": [],
+  "portraits": [],
+  "sprites": []
+}

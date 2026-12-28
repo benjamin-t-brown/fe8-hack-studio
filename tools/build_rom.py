@@ -3,8 +3,9 @@
 
 New data is written into unused (0xFF) space of the clean FE8 US ROM and reached
 by repointing tables the game (and super-sacred-stones) reads from ROM. Vanilla
-terrain stat overrides are edited in place. No game code is patched, except that
-net-new terrain ids raise the bound of the four move-cost copy loops.
+terrain stat overrides are edited in place. Game code is only patched for net-new
+terrain ids (the bound of the four move-cost copy loops) and by opt-in
+campaign.json features.
 The output depends only on the base ROM and the project.
 """
 import argparse
@@ -17,6 +18,8 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fe8_features  # noqa: E402
+import fe8_gfx  # noqa: E402
 import rpgscript_fe8  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,13 +31,21 @@ GBA = 0x08000000
 # FE8 US addresses (file offsets).
 FREE_START, FREE_END = 0xB2A610, 0xC00000
 CHAPTER_TABLE, CHAPTER_SIZE, CHAPTER_COUNT = 0x8B0890, 0x94, 79
+CHAP_TITLE_TABLE = 0xA01208
 ASSET_TABLE = 0x8B363C
 MSG_TABLE = 0x15D48C
 HUFFMAN_NODES, HUFFMAN_ROOT_PTR = 0x15A72C, 0x15D488
 EVENT_SCRIPT_GAME_OVER = 0x08592104
+EVENT_SCRIPT_PREP_SCREEN = 0x08591FD8
+PORTRAIT_TABLE_BASE, PORTRAIT_TABLE, PORTRAIT_SIZE, VANILLA_PORTRAITS = 0x8ACBC4, 0x8ACBE0, 0x1C, 172
+CHARACTER_TABLE, CHARACTER_SIZE, CHARACTER_COUNT = 0x803D64, 0x34, 255
+CLASS_TABLE, CLASS_SIZE, CLASS_COUNT = 0x807164, 0x54, 127
+MAP_SPRITE_TABLE, VANILLA_SPRITES = 0x8AF880, 107
+MAP_SPRITE_PALETTE_PLAYER = 0x59EE20
+CODE_SCAN_END = 0x0C0000
 
 # Event opcodes (include/eventscript.h).
-EV_END, EV_EVSET, EV_EVCHECK, EV_LABEL, EV_BRANCH, EV_STALL = 0x01, 0x02, 0x03, 0x08, 0x0C, 0x0E
+EV_END, EV_EVSET, EV_EVCHECK, EV_LABEL, EV_BRANCH, EV_ASMC, EV_STALL = 0x01, 0x02, 0x03, 0x08, 0x0C, 0x0D, 0x0E
 EV_CHECKVARIOUS, EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x19, 0x1A, 0x1B, 0x1D
 EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_ENUN = 0x26, 0x2A, 0x2C, 0x30
 EV_CALL, EV_FADE = 0x0A, 0x17
@@ -233,6 +244,38 @@ def huffman_encode(codes, raw):
     return bytes(out)
 
 
+def find_unencodable(codes, raw):
+    """Return a short human-readable snippet of the first unencodable sequence in `raw`, or None."""
+    n = len(raw)
+    ok = [False] * (n + 1)
+    ok[n] = True
+    for pos in range(n - 1, -1, -1):
+        options = [(raw[pos], 1)]
+        if pos + 1 < n and raw[pos + 1]:
+            options.append((raw[pos] | raw[pos + 1] << 8, 2))
+        if 0x20 <= raw[pos] <= 0x7E:
+            options.append((raw[pos] | 0x1F << 8, 1))
+        if any(sym in codes and ok[pos + size] for sym, size in options):
+            ok[pos] = True
+    if ok[0]:
+        return None
+    # Walk forward from pos 0 to the furthest reachable index, then report the stuck byte/pair.
+    reach = [False] * (n + 1)
+    reach[0] = True
+    furthest = 0
+    for pos in range(n):
+        if not reach[pos]:
+            continue
+        furthest = pos
+        if raw[pos] in codes or (0x20 <= raw[pos] <= 0x7E and (raw[pos] | 0x1F << 8) in codes):
+            reach[pos + 1] = True
+        if pos + 1 < n and raw[pos + 1] and (raw[pos] | raw[pos + 1] << 8) in codes:
+            reach[pos + 2] = True
+    chunk = raw[furthest:min(n, furthest + 2)]
+    printable = "".join(chr(b) if 0x20 <= b <= 0x7E else ("\\n" if b == 0x01 else f"\\x{b:02x}") for b in chunk if b)
+    return printable or f"\\x{raw[furthest]:02x}"
+
+
 def text_bytes(text):
     require(all(c == "\n" or " " <= c <= "~" for c in text), f"text is not printable ASCII: {text!r}")
     return text.replace("\n", "\x01").encode("ascii")
@@ -297,6 +340,8 @@ class Chapter:
             placements, allegiance = self.data["waves"][name], 2
         require(placements, f"{self.name}: unit group {name!r} is empty")
         blob = bytearray()
+        item_uses = []
+        unit_bonuses = []
         for place in placements:
             require(place["unit"] in self.units, f"{self.name}: unknown unit {place['unit']!r}")
             unit = self.units[place["unit"]]
@@ -306,13 +351,53 @@ class Chapter:
                     f"{self.name}: unit {place['unit']!r} carries a net-new item, which is not compiled yet")
             ai = unit.get("ai", [0, 0, 0, 0])
             require(len(items) <= 4 and len(ai) == 4, f"{self.name}: bad items or ai")
-            flags = allegiance << 1 | unit["level"] << 3
+            for slot_key, uses in unit.get("itemUses", {}).items():
+                slot = int(slot_key)
+                if 0 <= slot < len(items) and isinstance(uses, int) and 1 <= uses <= 255:
+                    item_uses.append((unit["character"], slot, items[slot], uses))
+            bonuses = place.get("bonuses")
+            if isinstance(bonuses, dict):
+                deltas = [int(bonuses.get(k, 0)) for k in ("hp", "pow", "skl", "spd", "def", "res", "lck", "con")]
+                if any(d != 0 for d in deltas):
+                    require(all(-30 <= d <= 30 for d in deltas),
+                            f"{self.name}: unit {place['unit']!r} bonuses must be -30..30")
+                    unit_bonuses.append((unit["character"], place["x"], place["y"], *deltas))
+            unit_faction = place.get("faction", unit.get("faction"))
+            unit_allegiance = {"player": 0, "npc": 1, "enemy": 2}.get(unit_faction, allegiance)
+            unit_level = place.get("level", unit["level"])
+            require(isinstance(unit_level, int) and 1 <= unit_level <= 20,
+                    f"{self.name}: unit {place['unit']!r} level must be 1..20")
+            flags = unit_allegiance << 1 | unit_level << 3
+            drop_bit = (1 << 13) if (place.get("drop") or unit.get("drop")) else 0
+            spawn = place.get("spawn")
+            delay = place.get("delay", 0)
+            if spawn is not None:
+                require(isinstance(spawn, list) and len(spawn) == 2
+                        and all(type(v) is int for v in spawn),
+                        f"{self.name}: unit {place['unit']!r} spawn must be [x, y]")
+                sx, sy = spawn
+                self.check_tile(sx, sy)
+                require(type(delay) is int and 0 <= delay <= 0xFFFF,
+                        f"{self.name}: unit {place['unit']!r} delay must be 0..65535")
+                speed = place.get("speed", 0)
+                require(type(speed) is int and 0 <= speed <= 255,
+                        f"{self.name}: unit {place['unit']!r} speed must be 0..255")
+                # 8-byte struct REDA: x:6, y:6, flags:6, pad:6, a(speed):8, b(0xFFFF):16, delayFrames:16
+                reda_word = (place["x"] & 0x3F) | ((place["y"] & 0x3F) << 6) | ((speed & 0xFF) << 24)
+                reda_addr = self.rom.alloc(struct.pack("<IHH", reda_word, 0xFFFF, delay))
+                reda_count = 1
+            else:
+                sx, sy = place["x"], place["y"]
+                reda_count, reda_addr = 0, 0
             blob += struct.pack("<BBBBHBBI4B4B", unit["character"], unit["class"], 0, flags,
-                                place["x"] | place["y"] << 6, 0, 0, 0,
+                                sx | sy << 6 | drop_bit, 0, reda_count, reda_addr,
                                 *(items + [0] * (4 - len(items))), *ai)
         blob += bytes(20)
         address = self.rom.alloc(bytes(blob))
-        self.groups[name] = {"address": address, "count": len(placements)}
+        asmc = build_item_uses_asmc(self.rom, item_uses) if item_uses else None
+        bonuses_asmc = build_unit_bonuses_asmc(self.rom, unit_bonuses) if unit_bonuses else None
+        self.groups[name] = {"address": address, "count": len(placements),
+                             "item_uses_asmc": asmc, "bonuses_asmc": bonuses_asmc}
         return address
 
     def compile_script(self, name, guard_flag=None):
@@ -330,8 +415,29 @@ class Chapter:
             code += command(EV_CHECKVARIOUS, 4)
             code += command(EV_BRANCH, 1, 0, [0x0C])      # BNE: enemies alive
         exit_label = command(EV_LABEL, 0, 0) if guard_flag is not None else []
+        prep_call = (command(EV_CALL, 0, 0, [EVENT_SCRIPT_PREP_SCREEN])
+                     if name == "opening" and self.data.get("prepScreen") else [])
         if scene is not None:
-            words, _ = self.compiler.compile(scene, code, exit_label)
+            # If a chapter's openingScript is a dialogue helper that does not explicitly
+            # call +loadUnits(player), load player units first so the chapter has a party.
+            auto_load = []
+            if name == "opening" and self.data.get("openingScript") and self.data.get("units", {}).get("player"):
+                expanded = self.compiler._expand_calls(scene.body, {scene.name})
+                has_load = any(
+                    n.kind == "command" and n.name == "loadUnits" and n.args
+                    and rpgscript_fe8.unquote(n.args[0]) == "player"
+                    for n in expanded
+                )
+                if not has_load:
+                    auto_load += command(EV_LOADUNIT, 0, 1, [self.unit_group("player")])
+                    auto_load += command(EV_ENUN)
+                    asmc = self.groups["player"].get("item_uses_asmc")
+                    if asmc is not None:
+                        auto_load += command(EV_ASMC, 0, 0, [asmc | 1])
+                    basmc = self.groups["player"].get("bonuses_asmc")
+                    if basmc is not None:
+                        auto_load += command(EV_ASMC, 0, 0, [basmc | 1])
+            words, _ = self.compiler.compile(scene, auto_load + code, exit_label + prep_call)
             self.scenes.check(self.compiler)
             return self.rom.words(words)
         for step in self.data["scripts"][name]:
@@ -340,6 +446,12 @@ class Chapter:
             if op == "load":
                 code += command(EV_LOADUNIT, 0, 1, [self.unit_group(value)])
                 code += command(EV_ENUN)
+                asmc = self.groups[value].get("item_uses_asmc")
+                if asmc is not None:
+                    code += command(EV_ASMC, 0, 0, [asmc | 1])
+                basmc = self.groups[value].get("bonuses_asmc")
+                if basmc is not None:
+                    code += command(EV_ASMC, 0, 0, [basmc | 1])
             elif op == "say":
                 require(value in self.messages, f"{self.name}: unknown dialogue {value!r}")
                 code += command(EV_SETTEXTTYPE)
@@ -358,6 +470,7 @@ class Chapter:
             else:
                 raise BuildError(f"{self.name}: unknown script command {op!r}")
         code += exit_label
+        code += prep_call
         code += command(EV_END)
         return self.rom.words(code)
 
@@ -375,6 +488,12 @@ class Chapter:
         self.compiler = rpgscript_fe8.Compiler(context, helpers, self)
         self.scene_scripts = {("opening" if s.trigger == "load" else s.name): s for s in own}
         require(len(self.scene_scripts) == len(own), f"{self.name}: two #load@ or opening scripts")
+        opening_fn = self.data.get("openingScript")
+        if opening_fn:
+            target = next((s for s in own if s.name == opening_fn), None) or helpers.get(opening_fn)
+            require(target is not None,
+                    f"{self.name}: openingScript {opening_fn!r} not found in any scripts/*.rpgscript file")
+            self.scene_scripts["opening"] = target
         return own
 
     def message(self, raw):
@@ -739,6 +858,382 @@ def build_tileset_configs(rom, project, terrains):
     return sorted(merged)
 
 
+def build_tileset_palettes(rom, project):
+    """Repoint customized 160-color (320-byte BGR555) tileset palettes in gChapterDataAssetTable."""
+    directory = project / "tilesets"
+    if not directory.is_dir():
+        return []
+    merged = {}
+    for path in sorted(directory.glob("*.json")):
+        data = read_json(path)
+        palette = data.get("palette")
+        if not palette:
+            continue
+        asset_id = data.get("paletteAsset")
+        require(type(asset_id) is int and 1 <= asset_id < 256,
+                f"{path.name}: paletteAsset must be 1..255")
+        require(isinstance(palette, list) and len(palette) == 160
+                and all(type(c) is int and 0 <= c <= 0x7FFF for c in palette),
+                f"{path.name}: palette must be 160 BGR555 integers")
+        merged[asset_id] = palette
+    for asset_id, palette in sorted(merged.items()):
+        blob = struct.pack("<160H", *palette)
+        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, asset_id, rom.alloc(blob))
+    return sorted(merged)
+
+
+def _repoint_table_refs(rom, old_offset, new_addr, label):
+    """Replace 4-byte-aligned code pointers to `GBA + old_offset` with `new_addr`."""
+    needle = struct.pack("<I", GBA + old_offset)
+    found = 0
+    for off in range(0, CODE_SCAN_END, 4):
+        if rom.data[off:off + 4] == needle:
+            struct.pack_into("<I", rom.data, off, new_addr)
+            rom.repointed.append({"table": label, "index": found, "entry": GBA + off,
+                                  "old": GBA + old_offset, "new": new_addr})
+            found += 1
+    require(found > 0, f"could not locate ROM references to {label}")
+
+
+def build_unit_bonuses_asmc(rom, entries):
+    """Allocate a small Thumb-1 ASMC that applies per-map stat bonuses to loaded units.
+
+    `entries` is a list of (char_id, x, y, hp, pow, skl, spd, def, res, lck, con).
+    Matches units in gUnitArray (0x0202BE4C, 132 x 0x48 bytes) by char_id and (xPos, yPos)
+    and adds the signed deltas to maxHP/curHP (+0x12/+0x13) and pow..con (+0x14..+0x1A).
+    """
+    table = b"".join(struct.pack("<3B8bx", *e) for e in entries) + bytes(12)
+    table_addr = rom.alloc(table)
+    code = struct.pack(
+        "<50HII",
+        0xB5F0,  # 0x00: push {r4-r7, lr}
+        0x4C19,  # 0x02: ldr  r4, [pc, #0x64]  -> pool[1] @ 0x68 (table_addr)
+        0x7825,  # 0x04: outer: ldrb r5, [r4, #0] (char_id)
+        0x2D00,  # 0x06: cmp  r5, #0
+        0xD02B,  # 0x08: beq  done (0x62)
+        0x4816,  # 0x0A: ldr  r0, [pc, #0x58]  -> pool[0] @ 0x64 (0x0202BE4C)
+        0x2184,  # 0x0C: mov  r1, #132
+        0x6802,  # 0x0E: scan: ldr r2, [r0, #0] (pCharacterData)
+        0x2A00,  # 0x10: cmp  r2, #0
+        0xD021,  # 0x12: beq  next_unit (0x58)
+        0x7913,  # 0x14: ldrb r3, [r2, #4] (number)
+        0x42AB,  # 0x16: cmp  r3, r5
+        0xD11E,  # 0x18: bne  next_unit (0x58)
+        0x7C02,  # 0x1A: ldrb r2, [r0, #0x10] (xPos)
+        0x7863,  # 0x1C: ldrb r3, [r4, #1]    (target x)
+        0x429A,  # 0x1E: cmp  r2, r3
+        0xD11A,  # 0x20: bne  next_unit (0x58)
+        0x7C42,  # 0x22: ldrb r2, [r0, #0x11] (yPos)
+        0x78A3,  # 0x24: ldrb r3, [r4, #2]    (target y)
+        0x429A,  # 0x26: cmp  r2, r3
+        0xD116,  # 0x28: bne  next_unit (0x58)
+        0x2603,  # 0x2A: mov  r6, #3
+        0x57A3,  # 0x2C: ldrsb r3, [r4, r6]   (hp delta)
+        0x7C82,  # 0x2E: ldrb r2, [r0, #0x12] (maxHP)
+        0x18D2,  # 0x30: add  r2, r2, r3
+        0x2A01,  # 0x32: cmp  r2, #1
+        0xDA00,  # 0x34: bge  +0
+        0x2201,  # 0x36: mov  r2, #1
+        0x7482,  # 0x38: strb r2, [r0, #0x12]
+        0x74C2,  # 0x3A: strb r2, [r0, #0x13] (curHP = maxHP)
+        0x2604,  # 0x3C: mov  r6, #4
+        0x57A3,  # 0x3E: stat_loop: ldrsb r3, [r4, r6]
+        0x1C37,  # 0x40: mov  r7, r6
+        0x3710,  # 0x42: add  r7, #0x10       (0x14..0x1A: pow..con)
+        0x57C2,  # 0x44: ldrsb r2, [r0, r7]
+        0x18D2,  # 0x46: add  r2, r2, r3
+        0x2A00,  # 0x48: cmp  r2, #0
+        0xDA00,  # 0x4A: bge  +0
+        0x2200,  # 0x4C: mov  r2, #0
+        0x55C2,  # 0x4E: strb r2, [r0, r7]
+        0x3601,  # 0x50: add  r6, #1
+        0x2E0B,  # 0x52: cmp  r6, #11
+        0xDBF3,  # 0x54: blt  stat_loop (0x3E)
+        0xE002,  # 0x56: b    next_entry (0x5E)
+        0x3048,  # 0x58: next_unit: add r0, #0x48
+        0x3901,  # 0x5A: sub  r1, #1
+        0xD1D7,  # 0x5C: bne  scan (0x0E)
+        0x340C,  # 0x5E: next_entry: add r4, #12
+        0xE7D0,  # 0x60: b    outer (0x04)
+        0xBDF0,  # 0x62: done: pop {r4-r7, pc}
+        0x0202BE4C,
+        table_addr,
+    )
+    return rom.alloc(code)
+
+
+def build_item_uses_asmc(rom, entries):
+    """Allocate a small Thumb-1 ASMC that patches starting item uses on loaded units.
+
+    `entries` is a list of (char_id, slot, item_id, uses). Scans gUnitArray
+    (0x0202BE4C, 132 contiguous 0x48-byte Unit structs) and writes
+    `item_id | (uses << 8)` to `unit->items[slot]` (offset +0x1E).
+    """
+    table = b"".join(struct.pack("<4B", c, s, i, u) for c, s, i, u in entries) + bytes(4)
+    table_addr = rom.alloc(table)
+    code = struct.pack(
+        "<26HII",
+        0xB5F0,  # 0x00: push {r4-r7, lr}
+        0x4C0D,  # 0x02: ldr  r4, [pc, #0x34]  -> pool[1] (table_addr)
+        0x7825,  # 0x04: outer: ldrb r5, [r4, #0] (char_id)
+        0x2D00,  # 0x06: cmp  r5, #0
+        0xD012,  # 0x08: beq  done (0x30)
+        0x480A,  # 0x0A: ldr  r0, [pc, #0x28]  -> pool[0] (0x0202BE4C)
+        0x2184,  # 0x0C: mov  r1, #132
+        0x6802,  # 0x0E: scan: ldr r2, [r0, #0] (pCharacterData)
+        0x2A00,  # 0x10: cmp  r2, #0
+        0xD008,  # 0x12: beq  next_unit (0x26)
+        0x7913,  # 0x14: ldrb r3, [r2, #4] (number)
+        0x42AB,  # 0x16: cmp  r3, r5
+        0xD105,  # 0x18: bne  next_unit (0x26)
+        0x7862,  # 0x1A: ldrb r2, [r4, #1] (slot)
+        0x0052,  # 0x1C: lsl  r2, r2, #1
+        0x321E,  # 0x1E: add  r2, #0x1E (offsetof(Unit, items))
+        0x8863,  # 0x20: ldrh r3, [r4, #2] (item_id | uses << 8)
+        0x5283,  # 0x22: strh r3, [r0, r2]
+        0xE002,  # 0x24: b    next_entry (0x2C)
+        0x3048,  # 0x26: next_unit: add r0, #0x48
+        0x3901,  # 0x28: sub  r1, #1
+        0xD1F0,  # 0x2A: bne  scan (0x0E)
+        0x3404,  # 0x2C: next_entry: add r4, #4
+        0xE7E9,  # 0x2E: b    outer (0x04)
+        0xBDF0,  # 0x30: done: pop {r4-r7, pc}
+        0x46C0,  # 0x32: nop (4-byte align pool)
+        0x0202BE4C,
+        table_addr,
+    )
+    return rom.alloc(code)
+
+
+def build_characters(rom, project, used_messages):
+    """Patch CHARACTER_TABLE in-place from project/characters.json."""
+    path = project / "characters.json"
+    if not path.is_file():
+        return {"characters": [], "messages": {}}
+    entries = read_json(path).get("characters", {})
+    if not entries:
+        return {"characters": [], "messages": {}}
+
+    spare_pool = [*SPARE_MESSAGES, *range(0x910, 0xB00)]
+    spare = (m for m in spare_pool if m not in used_messages)
+    codes = huffman_codes(rom)
+    messages = {}
+    built = []
+
+    def alloc_msg(text_str, label):
+        msg = next(spare, None)
+        require(msg is not None, f"{label}: no spare message ids left")
+        rom.repoint("gMsgTable", MSG_TABLE, msg,
+                    rom.alloc(huffman_encode(codes, text_bytes(text_str) + b"\0")))
+        return msg
+
+    base_stat_keys = ("hp", "pow", "skl", "spd", "def", "res", "lck", "con")
+    growth_keys = ("hp", "pow", "skl", "spd", "def", "res", "lck")
+
+    for key, entry in sorted(entries.items(), key=lambda p: int(p[0])):
+        require(str(key).isdigit(), f"characters.json: invalid character id {key!r}")
+        cid = int(key)
+        require(1 <= cid <= CHARACTER_COUNT, f"characters.json: id {cid} must be 1..{CHARACTER_COUNT}")
+        record = CHARACTER_TABLE + (cid - 1) * CHARACTER_SIZE
+        if "name" in entry:
+            msg = alloc_msg(entry["name"], f"character {cid} name")
+            struct.pack_into("<H", rom.data, record + 0x00, msg)
+            messages[f"{cid}:name"] = msg
+        if "description" in entry:
+            msg = alloc_msg(entry["description"], f"character {cid} description")
+            struct.pack_into("<H", rom.data, record + 0x02, msg)
+            messages[f"{cid}:desc"] = msg
+        if "defaultClass" in entry:
+            rom.data[record + 0x05] = entry["defaultClass"] & 0xFF
+        if "portraitId" in entry:
+            struct.pack_into("<H", rom.data, record + 0x06, entry["portraitId"])
+        if "affinity" in entry:
+            rom.data[record + 0x09] = entry["affinity"] & 0xFF
+        if "baseLevel" in entry:
+            struct.pack_into("<b", rom.data, record + 0x0B, entry["baseLevel"])
+        if "baseStats" in entry:
+            for idx, stat in enumerate(base_stat_keys):
+                if stat in entry["baseStats"]:
+                    struct.pack_into("<b", rom.data, record + 0x0C + idx, entry["baseStats"][stat])
+        if "weaponRanks" in entry:
+            ranks = entry["weaponRanks"]
+            require(isinstance(ranks, list) and len(ranks) == 8, f"character {cid}: weaponRanks must have 8 entries")
+            for idx, rank in enumerate(ranks):
+                rom.data[record + 0x14 + idx] = rank & 0xFF
+        if "growths" in entry:
+            for idx, stat in enumerate(growth_keys):
+                if stat in entry["growths"]:
+                    rom.data[record + 0x1C + idx] = entry["growths"][stat] & 0xFF
+        if "attributes" in entry:
+            struct.pack_into("<I", rom.data, record + 0x28, entry["attributes"])
+        built.append(cid)
+    return {"characters": built, "messages": messages}
+
+
+def build_classes(rom, project, used_messages):
+    """Patch CLASS_TABLE in-place from project/classes.json."""
+    path = project / "classes.json"
+    if not path.is_file():
+        return {"classes": [], "messages": {}}
+    entries = read_json(path).get("classes", {})
+    if not entries:
+        return {"classes": [], "messages": {}}
+
+    spare_pool = [*SPARE_MESSAGES, *range(0x910, 0xB00)]
+    spare = (m for m in spare_pool if m not in used_messages)
+    codes = huffman_codes(rom)
+    messages = {}
+    built = []
+
+    def alloc_msg(text_str, label):
+        msg = next(spare, None)
+        require(msg is not None, f"{label}: no spare message ids left")
+        rom.repoint("gMsgTable", MSG_TABLE, msg,
+                    rom.alloc(huffman_encode(codes, text_bytes(text_str) + b"\0")))
+        return msg
+
+    base_keys = ("hp", "pow", "skl", "spd", "def", "res", "con", "mov")
+    max_keys = ("hp", "pow", "skl", "spd", "def", "res", "con")
+    growth_keys = ("hp", "pow", "skl", "spd", "def", "res", "lck")
+    promo_keys = ("hp", "pow", "skl", "spd", "def", "res")
+
+    for key, entry in sorted(entries.items(), key=lambda p: int(p[0])):
+        require(str(key).isdigit(), f"classes.json: invalid class id {key!r}")
+        cid = int(key)
+        require(1 <= cid <= CLASS_COUNT, f"classes.json: id {cid} must be 1..{CLASS_COUNT}")
+        record = CLASS_TABLE + (cid - 1) * CLASS_SIZE
+        if "name" in entry:
+            msg = alloc_msg(entry["name"], f"class {cid} name")
+            struct.pack_into("<H", rom.data, record + 0x00, msg)
+            messages[f"cls:{cid}:name"] = msg
+        if "description" in entry:
+            msg = alloc_msg(entry["description"], f"class {cid} description")
+            struct.pack_into("<H", rom.data, record + 0x02, msg)
+            messages[f"cls:{cid}:desc"] = msg
+        if "promotion" in entry:
+            rom.data[record + 0x05] = entry["promotion"] & 0xFF
+        if "spriteId" in entry:
+            rom.data[record + 0x06] = entry["spriteId"] & 0xFF
+        if "slowWalking" in entry:
+            rom.data[record + 0x07] = entry["slowWalking"] & 0xFF
+        if "defaultPortrait" in entry:
+            struct.pack_into("<H", rom.data, record + 0x08, entry["defaultPortrait"])
+        if "baseStats" in entry:
+            for idx, stat in enumerate(base_keys):
+                if stat in entry["baseStats"]:
+                    struct.pack_into("<b", rom.data, record + 0x0B + idx, entry["baseStats"][stat])
+        if "maxStats" in entry:
+            for idx, stat in enumerate(max_keys):
+                if stat in entry["maxStats"]:
+                    rom.data[record + 0x13 + idx] = entry["maxStats"][stat] & 0xFF
+        if "growths" in entry:
+            for idx, stat in enumerate(growth_keys):
+                if stat in entry["growths"]:
+                    rom.data[record + 0x1B + idx] = entry["growths"][stat] & 0xFF
+        if "promoGains" in entry:
+            for idx, stat in enumerate(promo_keys):
+                if stat in entry["promoGains"]:
+                    struct.pack_into("<b", rom.data, record + 0x22 + idx, entry["promoGains"][stat])
+        if "attributes" in entry:
+            struct.pack_into("<I", rom.data, record + 0x28, entry["attributes"])
+        if "weaponRanks" in entry:
+            ranks = entry["weaponRanks"]
+            require(isinstance(ranks, list) and len(ranks) == 8, f"class {cid}: weaponRanks must have 8 entries")
+            for idx, rank in enumerate(ranks):
+                rom.data[record + 0x2C + idx] = rank & 0xFF
+        built.append(cid)
+    return {"classes": built, "messages": messages}
+
+
+def build_portraits(rom, project):
+    """Pack custom portraits from project/portraits.json into ROM free space."""
+    manifest_path = project / "portraits.json"
+    if not manifest_path.is_file():
+        return []
+    entries = read_json(manifest_path).get("portraits", {})
+    if not entries:
+        return []
+    parsed = {}
+    for key, meta in entries.items():
+        require(str(key).isdigit(), f"portraits.json: invalid portrait id {key!r}")
+        pid = int(key)
+        require(1 <= pid <= 510 and (pid & 0xFF) != 0,
+                f"portraits.json: portrait id {pid} must be 1..510 (not 256)")
+        mug_path = project / meta["file"]
+        require(mug_path.is_file(), f"portraits.json: missing file {meta['file']}")
+        mini_bytes = (project / meta["mini"]).read_bytes() if meta.get("mini") and (project / meta["mini"]).is_file() else None
+        try:
+            parsed[pid] = fe8_gfx.pack_portrait(mug_path.read_bytes(), mini_png_bytes=mini_bytes)
+        except fe8_gfx.GfxError as error:
+            raise BuildError(f"portrait {pid}: {error}")
+
+    max_id = max(parsed)
+    table_base = PORTRAIT_TABLE_BASE
+    if max_id > VANILLA_PORTRAITS:
+        count = max(max_id, VANILLA_PORTRAITS)
+        extended = bytearray((count + 1) * PORTRAIT_SIZE)
+        vanilla_bytes = (VANILLA_PORTRAITS + 1) * PORTRAIT_SIZE
+        extended[:vanilla_bytes] = rom.data[PORTRAIT_TABLE_BASE:PORTRAIT_TABLE_BASE + vanilla_bytes]
+        new_addr = rom.alloc(bytes(extended))
+        table_base = new_addr - GBA
+        _repoint_table_refs(rom, PORTRAIT_TABLE_BASE, new_addr, "gPortraitData")
+
+    built = []
+    for pid, packed in sorted(parsed.items()):
+        img_addr = rom.alloc(lz77(packed["mug_4bpp"]))
+        mini_addr = rom.alloc(lz77(packed["mini_4bpp"]))
+        pal_addr = rom.alloc(packed["palette_bytes"])
+        mouth_addr = rom.alloc(packed["mouth_4bpp"])
+        # PortraitData (28 bytes): img, imgChibi, pal, imgMouth, imgCard(0), xMouth, yMouth, xEyes, yEyes, blinkKind(6=no blink)
+        record = struct.pack("<5I4bB3x", img_addr, mini_addr, pal_addr, mouth_addr, 0, 3, 5, 3, 3, 6)
+        entry_off = table_base + pid * PORTRAIT_SIZE
+        rom.data[entry_off:entry_off + PORTRAIT_SIZE] = record
+        built.append({"id": pid, "img": img_addr, "mini": mini_addr, "palette": pal_addr})
+    return built
+
+
+def build_sprites(rom, project):
+    """Pack custom standing map sprites from project/sprites.json into ROM free space."""
+    manifest_path = project / "sprites.json"
+    if not manifest_path.is_file():
+        return []
+    entries = read_json(manifest_path).get("sprites", {})
+    if not entries:
+        return []
+    player_pal = [rom.u16(MAP_SPRITE_PALETTE_PLAYER + 2 * i) for i in range(16)]
+    parsed = {}
+    for key, meta in entries.items():
+        require(str(key).isdigit(), f"sprites.json: invalid sprite id {key!r}")
+        sid = int(key)
+        require(0 <= sid <= 127, f"sprites.json: sprite id {sid} must be 0..127")
+        img_path = project / meta["file"]
+        require(img_path.is_file(), f"sprites.json: missing file {meta['file']}")
+        try:
+            parsed[sid] = fe8_gfx.pack_map_sprite(
+                img_path.read_bytes(), size_code=meta.get("size"), palette_bgr555=player_pal)
+        except fe8_gfx.GfxError as error:
+            raise BuildError(f"sprite {sid}: {error}")
+
+    max_id = max(parsed)
+    table_offset = MAP_SPRITE_TABLE
+    if max_id >= VANILLA_SPRITES:
+        count = max_id + 1
+        extended = bytearray(count * 8)
+        vanilla_bytes = VANILLA_SPRITES * 8
+        extended[:vanilla_bytes] = rom.data[MAP_SPRITE_TABLE:MAP_SPRITE_TABLE + vanilla_bytes]
+        new_addr = rom.alloc(bytes(extended))
+        table_offset = new_addr - GBA
+        _repoint_table_refs(rom, MAP_SPRITE_TABLE, new_addr, "gStandingMapSpriteData")
+
+    built = []
+    for sid, packed in sorted(parsed.items()):
+        sheet_addr = rom.alloc(lz77(packed["sheet_4bpp"]))
+        entry_off = table_offset + sid * 8
+        struct.pack_into("<HHI", rom.data, entry_off, 0x0002, packed["size_code"], sheet_addr)
+        built.append({"id": sid, "size": packed["size_code"], "sheet": sheet_addr})
+    return built
+
+
 def quick_boot(rom, slot):
     """Playtest only: make New Game jump from chapter slot 0 straight to `slot`.
 
@@ -766,11 +1261,137 @@ def quick_boot(rom, slot):
     replace_opening(0, lambda _: command(EV_CHANGECHAPTER, 3, slot) + command(EV_END))
 
 
-def build(base_rom, project, out, chapter=None, native=False):
+def playtest_config(rom):
+    """Patch InitPlayConfig so New Game starts with fast options.
+
+    Sets Text Speed = Max (3), Game Speed = Fast (1), and Combat Animations = Off (1)
+    in gPlaySt.config (0x0202BD30).
+    """
+    patches = (
+        # InitPlayConfig @ 0x08030CF0:
+        # 0x08030D62: mov r0, #0x20 -> mov r0, #0xE0 (textSpeed=3 | gameSpeed=1)
+        (0x30D62, b"\x20\x20", b"\xE0\x20"),
+        # 0x08030D68: and r2, r5 (0x7F) -> nop (keep gameSpeed=1 in bit 7)
+        (0x30D68, b"\x2A\x40", b"\xC0\x46"),
+        # 0x08030D88: add r0, #0x28; and r3, r0 -> mov r0, #2; orr r3, r0 (animationType=1 OFF)
+        (0x30D88, b"\x28\x30\x03\x40", b"\x02\x20\x03\x43"),
+    )
+    for offset, expected, replacement in patches:
+        require(rom.base[offset:offset + len(expected)] == expected,
+                f"unexpected InitPlayConfig code at {offset:#x}")
+        rom.data[offset:offset + len(replacement)] = replacement
+
+
+def patch_stationary_map_battle_banner(rom):
+    """MapAnim_InitInfoBox @ 0x0807ABA4: keep the no-anim map-battle HUD at row 15."""
+    offset, expected = 0x7ABA4, b"\xC1\x10"  # asr r1, r0, #3
+    require(rom.base[offset:offset + 2] == expected,
+            f"unexpected MapAnim_InitInfoBox code at {offset:#x}")
+    rom.data[offset:offset + 2] = b"\x0F\x21"  # mov r1, #15
+
+
+def patch_ui_polish(rom):
+    """NewEfxFlashBgWhite @ 0x08053F28: soften hit flash (+4 white tint instead of solid white)."""
+    offset = 0x53F28
+    expected = bytes.fromhex("0120 4042 0090 0549 054A 6846 7DF0 9EFB")
+    require(rom.base[offset:offset + len(expected)] == expected,
+            f"unexpected NewEfxFlashBgWhite code at {offset:#x}")
+    # Helper in free space (20 halfwords = 0x28 bytes, literal pool at 0x28..0x37):
+    #   CpuFastSet(gPaletteBuffer=0x020228A8, gEfxPal=0x020165C8, 0x100)
+    #   EfxPalWhiteInOut(gEfxPal=0x020165C8, 0, 0x20, 4)
+    #   add sp, #4; pop {r4, r5}; pop {r0}; bx r0
+    helper = struct.pack(
+        "<20H4I",
+        0x4809,  # 0x00: ldr r0, [pc, #0x24] -> pool[0] @ 0x28 (gPaletteBuffer)
+        0x490A,  # 0x02: ldr r1, [pc, #0x28] -> pool[1] @ 0x2C (gEfxPal)
+        0x2280,  # 0x04: mov r2, #0x80
+        0x0052,  # 0x06: lsl r2, r2, #1      -> 0x100 words (PLTT_SIZE)
+        0x4B09,  # 0x08: ldr r3, [pc, #0x24] -> pool[2] @ 0x30 (CpuFastSet | 1)
+        0xF000, 0xF80B,  # 0x0A: bl 0x24 (bx_r3)
+        0x4807,  # 0x0E: ldr r0, [pc, #0x1C] -> pool[1] @ 0x2C (gEfxPal)
+        0x2100,  # 0x10: mov r1, #0
+        0x2220,  # 0x12: mov r2, #0x20
+        0x2304,  # 0x14: mov r3, #4          -> soft white tint
+        0x4C07,  # 0x16: ldr r4, [pc, #0x1C] -> pool[3] @ 0x34 (EfxPalWhiteInOut | 1)
+        0xF000, 0xF805,  # 0x18: bl 0x26 (bx_r4)
+        0xB001,  # 0x1C: add sp, #4
+        0xBC30,  # 0x1E: pop {r4, r5}
+        0xBC01,  # 0x20: pop {r0}
+        0x4700,  # 0x22: bx r0
+        0x4718,  # 0x24: bx r3
+        0x4720,  # 0x26: bx r4
+        0x020228A8,
+        0x020165C8,
+        0x080D1675,
+        0x0807132D,
+    )
+    helper_addr = rom.alloc(helper)
+    # 0x08053F28 (4-byte aligned): ldr r3, [pc, #4]; bx r3; nop; nop; .word helper_addr|1
+    trampoline = struct.pack("<4HI", 0x4B01, 0x4718, 0x46C0, 0x46C0, helper_addr | 1)
+    rom.data[offset:offset + len(trampoline)] = trampoline
+
+
+def patch_crash_guards(rom):
+    """AiGetFriendZoneCombatScoreComponent @ 0x0803DFF0: bounds-check x/y before reading gBmMapUnit[y][x]."""
+    offset = 0x3DFF0
+    expected = struct.pack(
+        "<16H",
+        0x481B, 0x6801, 0x0098, 0x1840, 0x6800, 0x1880, 0x7801, 0x4647,
+        0x2600, 0x5FB8, 0x4282, 0xDA11, 0x2202, 0x5EB8, 0x4283, 0xDA0D,
+    )
+    require(rom.base[offset:offset + len(expected)] == expected,
+            f"unexpected AiGetFriendZoneCombatScoreComponent code at {offset:#x}")
+    replacement = struct.pack(
+        "<16H",
+        0x4647,  # 0x3DFF0: mov r7, r8 (&gBmMapSize)
+        0x2600,  # 0x3DFF2: mov r6, #0
+        0x5FB8,  # 0x3DFF4: ldrsh r0, [r7, r6] (gBmMapSize.x)
+        0x4282,  # 0x3DFF6: cmp r2, r0
+        0xDA18,  # 0x3DFF8: bge 0x3E02C (continue)
+        0x2602,  # 0x3DFFA: mov r6, #2
+        0x5FB8,  # 0x3DFFC: ldrsh r0, [r7, r6] (gBmMapSize.y)
+        0x4283,  # 0x3DFFE: cmp r3, r0
+        0xDA14,  # 0x3E000: bge 0x3E02C (continue)
+        0x4817,  # 0x3E002: ldr r0, [pc, #0x5C] -> 0x3E060 (&gBmMapUnit)
+        0x6801,  # 0x3E004: ldr r1, [r0, #0]
+        0x0098,  # 0x3E006: lsl r0, r3, #2
+        0x1840,  # 0x3E008: add r0, r0, r1
+        0x6800,  # 0x3E00A: ldr r0, [r0, #0]
+        0x1880,  # 0x3E00C: add r0, r0, r2
+        0x7801,  # 0x3E00E: ldrb r1, [r0, #0] (uid = gBmMapUnit[y][x])
+    )
+    rom.data[offset:offset + len(replacement)] = replacement
+
+
+FEATURE_PATCHES = {
+    "defaultFastConfig": playtest_config,
+    "stationaryMapBattleBanner": patch_stationary_map_battle_banner,
+    "uiPolish": patch_ui_polish,
+    "crashGuards": patch_crash_guards,
+    # Tier 2: hooks compiled from tools/fe8_features_src.
+    **{key: lambda rom, key=key: fe8_features.apply(rom, key, require) for key in fe8_features.FEATURES},
+}
+
+
+def build_features(rom, campaign):
+    """Apply opt-in compile-time ROM features from campaign.json (included in MyHack.bps)."""
+    raw = campaign.get("features") or {}
+    require(isinstance(raw, dict), "campaign.json: features must be an object")
+    enabled = []
+    for key, active in sorted(raw.items()):
+        require(key in FEATURE_PATCHES, f"campaign.json: unknown feature {key!r}")
+        require(isinstance(active, bool), f"campaign.json: feature {key!r} must be true or false")
+        if active:
+            FEATURE_PATCHES[key](rom)
+            enabled.append(key)
+    return enabled
+
+
+def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     """Compile the project. `chapter` makes MyHack.gba boot New Game into that chapter.
 
-    MyHack.bps never contains the quick-boot patch, so it stays distributable.
-    `native` skips a quick boot that super-sacred-stones could not follow.
+    MyHack.bps never contains playtest patches (quick-boot or playtest options), so it
+    stays distributable. `native` skips a quick boot that super-sacred-stones could not follow.
     """
     boot_chapter = chapter
     try:
@@ -793,13 +1414,20 @@ def build(base_rom, project, out, chapter=None, native=False):
     terrains = check_terrains(read_json(terrain_file)["terrains"]) if terrain_file.is_file() else {}
     used_messages = {entry["msg"] for group in ("strings", "dialogue") for entry in text[group].values()}
     terrain_manifest = build_terrains(rom, terrains, used_messages)
+    used_messages |= set(terrain_manifest["names"].values())
+    character_manifest = build_characters(rom, project, used_messages)
+    used_messages |= set(character_manifest["messages"].values())
+    class_manifest = build_classes(rom, project, used_messages)
+    used_messages |= set(class_manifest["messages"].values())
     # Before the chapters: triggers check the terrain under them.
     tileset_configs = build_tileset_configs(rom, project, terrains)
+    tileset_palettes = build_tileset_palettes(rom, project)
+    custom_portraits = build_portraits(rom, project)
+    custom_sprites = build_sprites(rom, project)
 
     scenes = None
     if rpgscript_fe8.script_files(project):
-        scenes = Scenes(rom, project, base_rom,
-                        used_messages | set(terrain_manifest["names"].values()))
+        scenes = Scenes(rom, project, base_rom, used_messages)
 
     chapters, slots, skipped = {}, set(), []
     for chapter_id in campaign["chapters"]:
@@ -819,9 +1447,17 @@ def build(base_rom, project, out, chapter=None, native=False):
             key = data["metadata"][field]
             require(strings.get(key) == rom.u16(chapter.record + offset),
                     f"{chapter_id}: {field} string must use msg {rom.u16(chapter.record + offset)}")
+        title_id = rom.base[chapter.record + 0x75]
+        title_text = text["strings"].get(data["metadata"]["title"], {}).get("text", "")
+        if title_text and 0 < title_id <= 0x108:
+            gfx = lz77(fe8_gfx.render_chapter_title_4bpp(rom.base, title_text))
+            rom.repoint("chap_title_data", CHAP_TITLE_TABLE, title_id * 3, rom.alloc(gfx))
         chapters[chapter_id] = chapter.build()
 
+    enabled_features = build_features(rom, campaign)
     patch = make_bps(base, bytes(rom.data))
+    if (playtest or boot_chapter is not None) and "defaultFastConfig" not in enabled_features:
+        playtest_config(rom)
     boot = None
     if boot_chapter is not None:
         require(boot_chapter in campaign["chapters"], f"unknown chapter {boot_chapter!r}")
@@ -842,6 +1478,12 @@ def build(base_rom, project, out, chapter=None, native=False):
         "custom_hooks": [],
         "terrains": terrain_manifest,
         "tileset_configs": tileset_configs,
+        "tileset_palettes": tileset_palettes,
+        "custom_portraits": custom_portraits,
+        "custom_sprites": custom_sprites,
+        "custom_characters": character_manifest["characters"],
+        "custom_classes": class_manifest["classes"],
+        "features": enabled_features,
         "messages": {**strings, **dialogue},
         "script_messages": sorted(scenes.messages.values()) if scenes else [],
         "script_warnings": scenes.warnings if scenes else [],
@@ -862,9 +1504,11 @@ def main():
     parser.add_argument("--project", type=Path, default=ROOT / "project")
     parser.add_argument("--out", type=Path, default=ROOT / "build")
     parser.add_argument("--chapter", help="playtest only: New Game jumps straight to this chapter id")
+    parser.add_argument("--playtest", action="store_true",
+                        help="playtest only: apply fast emulator options (max text/game speed, anims off)")
     args = parser.parse_args()
     try:
-        hooks, patch_size = build(args.base_rom, args.project, args.out, args.chapter)
+        hooks, patch_size = build(args.base_rom, args.project, args.out, args.chapter, playtest=args.playtest)
     except BuildError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

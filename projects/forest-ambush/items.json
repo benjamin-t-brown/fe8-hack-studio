@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "items": {
+    "iron_sword":   { "id": 1 },
+    "steel_sword":  { "id": 3 },
+    "rapier":       { "id": 9 },
+    "iron_lance":   { "id": 20 },
+    "silver_lance": { "id": 23 },
+    "iron_axe":     { "id": 31 },
+    "steel_axe":    { "id": 33 },
+    "hand_axe":     { "id": 40 },
+    "vulnerary":    { "id": 108 }
+  }
+}

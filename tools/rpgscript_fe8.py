@@ -18,7 +18,7 @@ import os
 import re
 import struct
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,9 +34,28 @@ EV_END, EV_EVSET, EV_EVCHECK, EV_SVAL, EV_LABEL, EV_GOTO = 0x01, 0x02, 0x03, 0x0
 EV_BRANCH, EV_STALL, EV_MUSIC, EV_FADE = 0x0C, 0x0E, 0x12, 0x17
 EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x1A, 0x1B, 0x1D
 EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_MOVEUNIT, EV_ENUN = 0x26, 0x2A, 0x2C, 0x2F, 0x30
+EV_SVAL, EV_CALL = 0x05, 0x0A
+EVENT_SET_BG, EVENT_CLEAR_BG = 0x089EE2E8, 0x089EE2C4
 
 TEXT_NL, TEXT_A, TEXT_LOADFACE, TEXT_CLEARFACE, TEXT_YES = 0x01, 0x03, 0x10, 0x11, 0x18
-FACE_SLOTS = (0x09, 0x0C)  # [OpenMidLeft], [OpenMidRight]
+# FE8 inline dialogue pause bytes: (60fps frames, control byte).
+TEXT_PAUSES = ((64, 0x07), (32, 0x06), (16, 0x05), (8, 0x04))
+# FE8 portrait slots in left-to-right stage order, plus off-screen slide-in/out slots.
+# name -> (open control byte, move control bytes)
+PORTRAIT_SLOTS = {
+    "farLeft": (0x08, b"\x80\x0a"),
+    "midLeft": (0x09, b"\x80\x0b"),
+    "left": (0x0A, b"\x80\x0c"),
+    "right": (0x0B, b"\x80\x0d"),
+    "midRight": (0x0C, b"\x80\x0e"),
+    "farRight": (0x0D, b"\x80\x0f"),
+    "farFarLeft": (0x0E, b"\x80\x10"),
+    "farFarRight": (0x0F, b"\x80\x11"),
+}
+SLOT_ALIASES = {name.lower(): name for name in PORTRAIT_SLOTS}
+AUTO_SLOTS = ("midLeft", "midRight")
+FACE_SLOTS = (PORTRAIT_SLOTS["midLeft"][0], PORTRAIT_SLOTS["midRight"][0])
+PORTRAIT_COMMANDS = {"showPortrait", "movePortrait", "removePortrait", "clearPortraits"}
 EMOTES = {
     "normal": b"", "smile": b"\x17", "closed": b"\x80\x1d",
     "half": b"\x80\x1e", "wink": b"\x80\x1f",
@@ -50,7 +69,17 @@ COMMANDS = {
     "waitMs": (("ms",), "Pause, in milliseconds (converted to 60 fps frames)."),
     "fadeIn": (("speed?",), "Fade in from black (speed 1-64, default 16)."),
     "fadeOut": (("speed?",), "Fade out to black (speed 1-64, default 16)."),
+    "setBackground": (("bg",), "Show an FE8 conversation background (by name like `castle_hall` or id 0-53)."),
+    "clearBackground": ((), "Clear the conversation background and return to the map."),
     "playBgm": (("song",), "Start a song by FE8 song id."),
+    "showPortrait": (("unit", "slot?"),
+                     "Show a unit's portrait in a slot (`farLeft`, `midLeft`, `left`, `right`, "
+                     "`midRight`, `farRight`, `farFarLeft`, `farFarRight`)."),
+    "movePortrait": (("unit", "slot"),
+                     "Slide an on-screen unit's portrait to another slot."),
+    "removePortrait": (("unitOrSlot",),
+                       "Remove a portrait from the scene by unit name or slot name."),
+    "clearPortraits": ((), "Remove all portraits currently on screen."),
     "setFlag": (("flag",), "Set a chapter flag."),
     "setGlobalFlag": (("flag",), "Set a permanent flag that carries across chapters."),
     "showChoice": (("speaker?", "prompt", "label1", "target1", "label2", "target2",
@@ -69,6 +98,20 @@ CONDITIONALS = {
 }
 TRIGGERS = {"load": (0, 0), "area": (4, 5), "action": (2, 3), "turn": (1, 2)}  # argument counts
 FACTIONS = {"blue": 0x00, "green": 0x40, "red": 0x80}
+BACKGROUND_NAMES = (
+    "house", "house_dark", "village", "village_sunset", "village_night",
+    "town", "town_sunset", "town_night", "harbor", "ship_deck",
+    "castle_gate", "castle_gate_night", "castle_courtyard", "castle_hall",
+    "castle_hall_sunset", "castle_hall_night", "castle_corridor", "castle_corridor_night",
+    "castle_room", "castle_room_night", "throne_room", "throne_room_night",
+    "prison_cell", "dungeon", "plains", "plains_sunset", "plains_night",
+    "plains_fog", "forest", "forest_dense", "forest_sunset", "forest_night",
+    "mountain_pass", "desert", "desert_night", "volcano", "ruins",
+    "ruins_night", "temple_exterior", "temple_interior", "temple_altar", "shrine",
+    "tower_exterior", "tower_interior", "fortress_interior", "fortress_gate", "bridge",
+    "riverside", "tavern", "shop", "camp", "camp_night", "darkness", "black",
+)
+BACKGROUND_IDS = {name: i for i, name in enumerate(BACKGROUND_NAMES)}
 INCOMPATIBLE = re.compile(r"^(set|start|clear)(Timeout|Interval|Timer)|^(push|pop|splice|array|random)", re.I)
 
 
@@ -323,6 +366,7 @@ class Context:
     map_size: tuple = None
     chapters: dict = field(default_factory=dict)   # id -> ROM slot or None
     encodable: object = None                       # bytes -> bool, the game's text tree
+    unencodable_detail: object = None              # bytes -> str | None, offending snippet
 
 
 class Compiler:
@@ -337,7 +381,9 @@ class Compiler:
         self.flags = dict(context.flags)
         self.diagnostics = []
         self.stage = []  # one entry per dialogue line, for the editor preview
+        self.external = set()  # helper names from other files (preview only)
         self.file = ""
+        self.in_bg = False
 
     def report(self, node, message, severity="error"):
         entry = Diagnostic(node.line, node.col, node.end_col, severity, message, self.file)
@@ -380,8 +426,8 @@ class Compiler:
         if portrait is None:
             self.report(node, f"speaker {name!r} has no portrait")
             return 0
-        if not 0 < portrait < 256 or (self.context.portraits is not None
-                                      and portrait not in self.context.portraits):
+        if not 0 < portrait < 512 or (portrait & 0xFF) == 0 or (
+                self.context.portraits is not None and portrait not in self.context.portraits):
             self.report(node, f"unknown portrait {portrait} for speaker {name!r}")
             return 0
         return portrait
@@ -396,6 +442,13 @@ class Compiler:
         width, height = self.context.map_size or (64, 64)
         return (self.number(node, x, 0, width - 1, "x"), self.number(node, y, 0, height - 1, "y"))
 
+    def slot_name(self, node, value):
+        name = SLOT_ALIASES.get(unquote(value).lower())
+        if name is None:
+            self.report(node, f"unknown portrait slot {unquote(value)!r} "
+                              f"(use {', '.join(PORTRAIT_SLOTS)})")
+        return name
+
     # ----- text -----
 
     def pages(self, node, text, limit=PAGE_LINES):
@@ -409,10 +462,10 @@ class Compiler:
             self.report(node, "text must be printable ASCII")
             text = "".join(c if " " <= c <= "~" else "?" for c in text)
         lines = []
+        wrapped_len = 0
         for part in text.split("\\n"):
             if len(part) > LINE_WIDTH:
-                self.report(node, f"line is {len(part)} characters, the GBA box fits {LINE_WIDTH}: "
-                                  "it will be re-wrapped", "warning")
+                wrapped_len = max(wrapped_len, len(part))
             lines += wrap(part, LINE_WIDTH)
         if not lines:
             self.report(node, "empty dialogue")
@@ -420,36 +473,205 @@ class Compiler:
         if len(lines) > limit:
             self.report(node, f"{len(lines)} lines do not fit one box of {PAGE_LINES}: "
                               "it will be split into pages", "warning")
+        elif wrapped_len:
+            self.report(node, f"line is {wrapped_len} characters, wraps to {len(lines)} lines in one bubble", "info")
         return ["\n".join(lines[i:i + PAGE_LINES]) for i in range(0, len(lines), PAGE_LINES)]
 
     def conversation(self, nodes):
-        """One message for consecutive dialogue lines; at most two faces on screen."""
-        raw, slots, active = bytearray(), [None, None], None
-        recent = [1, 0]  # least recently used slot first
+        """One message for consecutive dialogue lines and portrait commands."""
+        raw, slots, active = bytearray(), {}, None
+        recent = list(reversed(AUTO_SLOTS))  # least recently used auto-slot first
         summary = []
-        for node in nodes:
+
+        def open_code(slot):
+            return PORTRAIT_SLOTS[slot][0]
+
+        def move_code(slot):
+            return PORTRAIT_SLOTS[slot][1]
+
+        def find_face(face):
+            return next((s for s, info in slots.items() if info["face"] == face), None)
+
+        def touch(slot):
+            if slot in recent:
+                recent.remove(slot)
+                recent.append(slot)
+
+        def clear_slot(slot):
+            nonlocal active
+            if slot in slots:
+                raw.append(open_code(slot))
+                raw.append(TEXT_CLEARFACE)
+                del slots[slot]
+                active = slot
+
+        def load_into(slot, face, speaker):
+            nonlocal active
+            raw.append(open_code(slot))
+            if slot in slots:
+                raw.extend([TEXT_CLEARFACE, open_code(slot)])
+            raw.extend([TEXT_LOADFACE, face & 0xFF, (face >> 8) + 1, open_code(slot)])
+            slots[slot] = {"face": face, "speaker": speaker}
+            active = slot
+            touch(slot)
+
+        def move_to(old_slot, new_slot):
+            nonlocal active
+            info = slots[old_slot]
+            if old_slot == new_slot:
+                if active != new_slot:
+                    raw.append(open_code(new_slot))
+                    active = new_slot
+                touch(new_slot)
+                return
+            if new_slot in slots:
+                clear_slot(new_slot)
+            if active != old_slot:
+                raw.append(open_code(old_slot))
+            raw.extend(move_code(new_slot))
+            del slots[old_slot]
+            slots[new_slot] = info
+            active = new_slot
+            touch(new_slot)
+
+        def cast_snapshot():
+            return [{"slot": s, "speaker": slots[s]["speaker"], "portrait": slots[s]["face"] or None}
+                    for s in PORTRAIT_SLOTS if s in slots]
+
+        for idx, node in enumerate(nodes):
+            if node.kind == "command":
+                params = COMMANDS[node.name][0]
+                required = sum(not p.endswith("?") for p in params)
+                if not required <= len(node.args) <= len(params):
+                    self.report(node, f"+{node.name}({', '.join(params)}) got {len(node.args)} argument(s)")
+                    continue
+                if any(a.startswith(("[", "{")) for a in node.args):
+                    self.report(node, "arrays and objects are not GBA compatible")
+                    continue
+                if node.name == "waitMs":
+                    ms = self.number(node, node.args[0], 0, 60000, "ms")
+                    frames = max(8, round(ms * 60 / 1000))
+                    rem = frames
+                    for step_frames, code in TEXT_PAUSES:
+                        while rem >= step_frames:
+                            raw.append(code)
+                            rem -= step_frames
+                    if rem >= 4:
+                        raw.append(0x04)
+                    self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                       "portrait": None, "pages": [], "cast": cast_snapshot(),
+                                       "action": f"+waitMs({ms})",
+                                       "event": {"kind": "wait", "ms": ms, "inline": True}})
+                    summary.append(f"wait {ms}ms")
+                    continue
+                next_is_portrait = (idx + 1 < len(nodes) and nodes[idx + 1].kind == "command"
+                                    and nodes[idx + 1].name in PORTRAIT_COMMANDS)
+                if node.name == "showPortrait":
+                    unit_name = unquote(node.args[0])
+                    face = self.face(node, unit_name)
+                    target = self.slot_name(node, node.args[1]) if len(node.args) > 1 else None
+                    if face:
+                        existing = find_face(face)
+                        if target is None and len(node.args) == 1:
+                            target = existing or next(
+                                (s for s in AUTO_SLOTS if s not in slots),
+                                next((s for s in PORTRAIT_SLOTS if s not in slots and not s.startswith("farFar")),
+                                     recent[0]),
+                            )
+                        if target:
+                            if existing == target:
+                                slots[target]["speaker"] = unit_name
+                                if active != target:
+                                    raw.append(open_code(target))
+                                    active = target
+                                touch(target)
+                            elif existing:
+                                slots[existing]["speaker"] = unit_name
+                                move_to(existing, target)
+                            else:
+                                load_into(target, face, unit_name)
+                    label = f"+showPortrait({unit_name}{f', {target}' if target else ''})"
+                    ev = {"kind": "showPortrait", "unit": unit_name, "slot": target}
+                    if next_is_portrait:
+                        ev["immediate"] = True
+                    self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                       "portrait": None, "pages": [], "cast": cast_snapshot(), "action": label,
+                                       "event": ev})
+                    summary.append(f"show {unit_name}")
+                elif node.name == "movePortrait":
+                    unit_name = unquote(node.args[0])
+                    face = self.face(node, unit_name)
+                    target = self.slot_name(node, node.args[1])
+                    if face and target:
+                        existing = find_face(face)
+                        if existing is None:
+                            self.report(node, f"{unit_name!r} is not on screen (use +showPortrait first)")
+                        else:
+                            slots[existing]["speaker"] = unit_name
+                            move_to(existing, target)
+                    label = f"+movePortrait({unit_name}, {target or unquote(node.args[1])})"
+                    ev = {"kind": "movePortrait", "unit": unit_name, "slot": target}
+                    if next_is_portrait:
+                        ev["immediate"] = True
+                    self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                       "portrait": None, "pages": [], "cast": cast_snapshot(), "action": label,
+                                       "event": ev})
+                    summary.append(f"move {unit_name}")
+                elif node.name == "removePortrait":
+                    arg = unquote(node.args[0])
+                    slot = SLOT_ALIASES.get(arg.lower())
+                    if slot:
+                        if slot in slots:
+                            clear_slot(slot)
+                        else:
+                            self.report(node, f"portrait slot {slot!r} is empty", "warning")
+                    else:
+                        face = self.face(node, arg)
+                        if face:
+                            existing = find_face(face)
+                            if existing:
+                                clear_slot(existing)
+                            else:
+                                self.report(node, f"{arg!r} is not on screen", "warning")
+                    ev = {"kind": "removePortrait", "target": slot or arg}
+                    if next_is_portrait:
+                        ev["immediate"] = True
+                    self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                       "portrait": None, "pages": [], "cast": cast_snapshot(),
+                                       "action": f"+removePortrait({slot or arg})",
+                                       "event": ev})
+                    summary.append(f"remove {slot or arg}")
+                elif node.name == "clearPortraits":
+                    for s in [s for s in PORTRAIT_SLOTS if s in slots]:
+                        clear_slot(s)
+                    ev = {"kind": "clearPortraits"}
+                    if next_is_portrait:
+                        ev["immediate"] = True
+                    self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                       "portrait": None, "pages": [], "cast": cast_snapshot(),
+                                       "action": "+clearPortraits()", "event": ev})
+                    summary.append("clear portraits")
+                continue
+
             face = self.face(node, node.name)
             emote = node.emote.lower() or "normal"
             if emote not in EMOTES:
                 self.report(node, f"unknown emote {node.emote!r} (use {', '.join(EMOTES)})")
                 emote = "normal"
             pages = self.pages(node, node.text)
-            self.stage.append({"line": node.line, "speaker": node.name, "emote": emote,
-                               "portrait": face or None, "pages": pages})
-            if face in slots:
-                slot = slots.index(face)
+            existing = find_face(face) if face else None
+            if existing:
+                slot = existing
+                slots[slot]["speaker"] = node.name
                 if active != slot:
-                    raw.append(FACE_SLOTS[slot])
+                    raw.append(open_code(slot))
+                active = slot
+                touch(slot)
             else:
-                slot = slots.index(None) if None in slots else recent[0]
-                raw.append(FACE_SLOTS[slot])
-                if slots[slot] is not None:
-                    raw += bytes([TEXT_CLEARFACE, FACE_SLOTS[slot]])
-                raw += bytes([TEXT_LOADFACE, face, 0x01, FACE_SLOTS[slot]])
-                slots[slot] = face
-            active = slot
-            recent.remove(slot)
-            recent.append(slot)
+                slot = next((s for s in AUTO_SLOTS if s not in slots), recent[0])
+                load_into(slot, face, node.name)
+            self.stage.append({"line": node.line, "speaker": node.name, "emote": emote,
+                               "portrait": face or None, "pages": pages, "cast": cast_snapshot()})
             smile = emote == "smile"
             raw += EMOTES[emote]
             encoded = [page.replace("\n", "\x01").encode("ascii") for page in pages]
@@ -457,9 +679,9 @@ class Compiler:
             raw.append(TEXT_A)
             if smile:
                 raw += EMOTES[emote]  # it is a toggle
-            raw.append(TEXT_NL)
+            if any(n.kind == "say" for n in nodes[idx + 1:]):
+                raw.append(TEXT_NL)
             summary.append(f"{node.name}: {pages[0].splitlines()[0]}")
-        raw.pop()  # no newline after the last [A]
         return bytes(raw), " / ".join(summary)
 
     def line_encodes(self, text):
@@ -480,34 +702,77 @@ class Compiler:
 
     def show_text(self, node, raw, summary):
         if self.context.encodable and not self.context.encodable(raw):
-            self.report(node, "the game's text table cannot encode this text (some rare capitals "
+            bad = self.context.unencodable_detail(raw) if self.context.unencodable_detail else None
+            what = f' "{bad}"' if bad else " this text"
+            self.report(node, f"the game's text table cannot encode{what} (some rare capitals "
                               "or symbols only exist next to certain letters): reword it")
             return
         msg = self.env.message(raw)
-        self.emit("TEXTSTART", command(EV_SETTEXTTYPE))
+        if not self.in_bg:
+            self.emit("TEXTSTART", command(EV_SETTEXTTYPE))
         self.emit(f"TEXTSHOW {msg:#05x}  ; {summary[:60]}", command(EV_DISPLAYTEXT, 0, msg))
         self.emit("TEXTEND", command(EV_ENDTEXT))
-        self.emit("REMA", command(EV_DISPLAYTEXT, 2))
+        if not self.in_bg:
+            self.emit("REMA", command(EV_DISPLAYTEXT, 2))
+
+    @staticmethod
+    def _is_dialogue(node):
+        return node.kind == "say" or (node.kind == "command" and node.name in PORTRAIT_COMMANDS)
+
+    def _expand_calls(self, nodes, calls):
+        """Inline helper calls before grouping dialogue runs so helpers share the stage."""
+        expanded = []
+        for node in nodes:
+            if node.kind == "call":
+                if node.args:
+                    self.report(node, "helper arguments need dynamic values, which FE8 events lack")
+                helper = self.helpers.get(node.name)
+                if helper is None:
+                    self.report(node, f"unknown script {node.name!r}")
+                elif node.name in calls:
+                    self.report(node, f"recursive call of {node.name!r}")
+                elif len(calls) > 8:
+                    self.report(node, "helper calls expand to too much code")
+                else:
+                    body = helper.body
+                    if node.name in self.external:  # another file: its line numbers mean nothing here
+                        body = [replace(n, line=node.line, col=node.col, end_col=node.end_col) for n in body]
+                    expanded.extend(self._expand_calls(body, calls | {node.name}))
+            else:
+                expanded.append(node)
+        return expanded
 
     def block(self, nodes, calls):
+        nodes = self._expand_calls(nodes, calls)
         i = 0
         while i < len(nodes):
             node = nodes[i]
-            if node.kind == "say":
+            if self._is_dialogue(node):
                 j = i
-                while j < len(nodes) and nodes[j].kind == "say":
-                    j += 1
+                while j < len(nodes):
+                    if self._is_dialogue(nodes[j]):
+                        j += 1
+                    elif (nodes[j].kind == "command" and nodes[j].name == "waitMs"
+                          and any(self._is_dialogue(n) for n in nodes[j + 1:]
+                                  if not (n.kind == "command" and n.name == "waitMs"))
+                          and j + 1 < len(nodes)
+                          and (self._is_dialogue(nodes[j + 1])
+                               or (nodes[j + 1].kind == "command" and nodes[j + 1].name == "waitMs"))):
+                        j += 1
+                    else:
+                        break
+                # Do not swallow trailing waitMs at the end of a dialogue run.
+                while j > i and nodes[j - 1].kind == "command" and nodes[j - 1].name == "waitMs":
+                    j -= 1
                 run = nodes[i:j]
-                culprit = next((n for n in run if not self.line_encodes(n.text)), run[0])
-                self.show_text(culprit, *self.conversation(run))
+                raw, summary = self.conversation(run)
+                if raw:
+                    culprit = next((n for n in run if n.kind == "say" and not self.line_encodes(n.text)), run[0])
+                    self.show_text(culprit, raw, summary)
                 i = j
                 continue
             if node.kind == "if":
                 self.conditional(node, calls)
-            elif node.kind == "call":
-                if node.args:
-                    self.report(node, "helper arguments need dynamic values, which FE8 events lack")
-                self.call(node, node.name, calls)
             else:
                 self.command(node, calls)
             i += 1
@@ -565,6 +830,16 @@ class Compiler:
                 return
             self.emit(f"LOAD1 {wave}", command(EV_LOADUNIT, 0, 1, [self.env.unit_group(wave)]))
             self.emit("ENUN", command(EV_ENUN))
+            groups = getattr(self.env, "groups", None)
+            asmc = groups[wave].get("item_uses_asmc") if groups and wave in groups else None
+            if asmc is not None:
+                self.emit(f"ASMC itemUses {wave}", command(0x0D, 0, 0, [asmc | 1]))
+            basmc = groups[wave].get("bonuses_asmc") if groups and wave in groups else None
+            if basmc is not None:
+                self.emit(f"ASMC bonuses {wave}", command(0x0D, 0, 0, [basmc | 1]))
+            self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                               "portrait": None, "pages": [], "cast": [],
+                               "action": f"+loadUnits({wave})", "event": {"kind": "loadUnits", "wave": wave}})
         elif name == "moveUnit":
             unit = self.unit(node, args[0])
             x, y = self.tile(node, args[1], args[2])
@@ -572,21 +847,60 @@ class Compiler:
                 self.emit(f"MOVE {unquote(args[0])} ({x},{y})",
                           command(EV_MOVEUNIT, 0, 0, [unit["character"] | (x | y << 8) << 16]))
                 self.emit("ENUN", command(EV_ENUN))
+                self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                   "portrait": None, "pages": [], "cast": [],
+                                   "action": f"+moveUnit({unquote(args[0])}, {x}, {y})",
+                                   "event": {"kind": "moveUnit", "unit": unquote(args[0]).lower(), "x": x, "y": y}})
         elif name == "camera":
             if len(args) == 1:
                 unit = self.unit(node, args[0])
                 if unit:
                     self.emit(f"CUMO_CHAR {unquote(args[0])}", command(EV_CAMERA, 1, unit["character"]))
+                    self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                       "portrait": None, "pages": [], "cast": [],
+                                       "action": f"+camera({unquote(args[0])})",
+                                       "event": {"kind": "camera", "unit": unquote(args[0]).lower()}})
             else:
                 x, y = self.tile(node, *args)
                 self.emit(f"CAMERA ({x},{y})", command(EV_CAMERA, 0, x | y << 8))
+                self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                   "portrait": None, "pages": [], "cast": [],
+                                   "action": f"+camera({x}, {y})",
+                                   "event": {"kind": "camera", "x": x, "y": y}})
         elif name == "waitMs":
-            frames = max(1, round(self.number(node, args[0], 0, 60000, "ms") * 60 / 1000))
+            ms = self.number(node, args[0], 0, 60000, "ms")
+            frames = max(1, round(ms * 60 / 1000))
             self.emit(f"STAL {frames}", command(EV_STALL, 0, frames))
+            self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                               "portrait": None, "pages": [], "cast": [],
+                               "action": f"+waitMs({ms})", "event": {"kind": "wait", "ms": ms}})
         elif name in ("fadeIn", "fadeOut"):
             speed = self.number(node, args[0], 1, 64, "speed") if args else 16
             out = name == "fadeOut"
             self.emit(f"{'FADI' if out else 'FADU'} {speed}", command(EV_FADE, int(out), speed))
+            self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                               "portrait": None, "pages": [], "cast": [],
+                               "action": f"+{name}({speed})", "event": {"kind": name, "speed": speed}})
+        elif name == "setBackground":
+            raw_arg = unquote(args[0]).strip()
+            key = re.sub(r"[^a-z0-9]+", "_", raw_arg.lower()).strip("_")
+            if key in BACKGROUND_IDS:
+                bg = BACKGROUND_IDS[key]
+            else:
+                bg = self.number(node, args[0], 0, len(BACKGROUND_NAMES) - 1, "bg")
+            self.emit(f"SVAL s2, {bg}", command(EV_SVAL, 0, 2, [bg]))
+            self.emit(f"CALL SetBackground ({bg})", command(EV_CALL, 0, 0, [EVENT_SET_BG]))
+            self.in_bg = True
+            self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                               "portrait": None, "pages": [], "cast": [],
+                               "action": f"+setBackground({BACKGROUND_NAMES[bg] if 0 <= bg < len(BACKGROUND_NAMES) else bg})",
+                               "event": {"kind": "setBackground", "bg": bg}})
+        elif name == "clearBackground":
+            self.emit("CALL ClearBackground", command(EV_CALL, 0, 0, [EVENT_CLEAR_BG]))
+            self.in_bg = False
+            self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                               "portrait": None, "pages": [], "cast": [],
+                               "action": "+clearBackground()", "event": {"kind": "clearBackground"}})
         elif name == "playBgm":
             song = self.number(node, args[0], 0, 0x3FF, "song")
             self.emit(f"MUSC {song}", command(EV_MUSIC, 0, song))
@@ -644,14 +958,15 @@ class Compiler:
         yes_no = [label.lower() for label, _ in options] == ["yes", "no"]
         self.stage.append({"line": node.line, "speaker": speaker, "emote": "normal",
                            "portrait": face or None, "pages": [prompt],
-                           "options": [label for label, _ in options]})
+                           "options": [label for label, _ in options],
+                           "cast": [{"slot": "midLeft", "speaker": speaker, "portrait": face or None}]})
         end = self.label()
         for i, (label, target) in enumerate(options[:-1]):
             question = "" if yes_no else f"{label}?"
             if len(question) > 24:
                 self.report(node, f"option label {label!r} is too long (23 characters)")
             text = f"{prompt[:LINE_WIDTH]}\x01{question[:24]}".encode("ascii", "replace")
-            raw = bytes([FACE_SLOTS[0], TEXT_LOADFACE, face, 0x01, FACE_SLOTS[0]]) + text + bytes([TEXT_YES])
+            raw = bytes([FACE_SLOTS[0], TEXT_LOADFACE, face & 0xFF, (face >> 8) + 1, FACE_SLOTS[0]]) + text + bytes([TEXT_YES])
             self.show_text(node, raw, f"choice: {prompt} {question}")
             following = self.label()
             self.emit("SVAL s7 1", command(EV_SVAL, 0, 7, [1]))
@@ -677,6 +992,7 @@ class Compiler:
         """
         self.code, self.listing, self.labels = list(prefix), [], 0
         self.file = script.file
+        self.in_bg = False
         self.block(script.body, {script.name})
         self.code += suffix
         self.emit("ENDA", command(EV_END))
@@ -707,12 +1023,16 @@ def lint(source, context, library=(), filename=""):
     helpers.update({s.name: s for s in scripts})
     env = PreviewEnv()
     compiler = Compiler(context, helpers, env)
+    compiler.external = {s.name for s in library} - {s.name for s in scripts}
     compiled = []
     for script in scripts:
         if script.trigger:
             check_trigger(compiler, script)
+        stage_start = len(compiler.stage)
         _, listing = compiler.compile(script)
+        script_stage = compiler.stage[stage_start:]
         compiled.append({"name": script.name, "trigger": script.trigger, "line": script.line,
+                         "stage": script_stage,
                          "code": [{"offset": offset * 4, "text": name,
                                    "words": [f"{w:08X}" for w in words]}
                                   for offset, name, words in listing]})
@@ -779,7 +1099,10 @@ def vanilla_speakers(base_rom=None):
             return False
         return True
 
-    return speakers, set(rom_assets.portrait_ids()), encodable
+    def unencodable_detail(raw):
+        return build_rom.find_unencodable(codes, raw + b"\0")
+
+    return speakers, set(rom_assets.portrait_ids()), encodable, unencodable_detail
 
 
 def _load(path, default):
@@ -805,12 +1128,17 @@ def read_script(path):
 def project_context(project, speakers, chapter_id=None):
     """Context for one chapter, or the union of all chapters when chapter_id is None."""
     project = Path(project)
-    units, portraits, encodable = speakers
+    units, portraits, encodable, *rest = speakers
+    unencodable_detail = rest[0] if rest else None
     units = dict(units)
     for key, unit in _load(project / "units.json", {}).get("units", {}).items():
         units[key.lower()] = unit
+    custom_portraits = _load(project / "portraits.json", {}).get("portraits", {})
+    if isinstance(custom_portraits, dict):
+        portraits = set(portraits) | {int(k) for k in custom_portraits if str(k).isdigit()}
     campaign = _load(project / "campaign.json", {})
-    context = Context(units=units, portraits=portraits, waves={"player"}, encodable=encodable)
+    context = Context(units=units, portraits=portraits, waves={"player"},
+                      encodable=encodable, unencodable_detail=unencodable_detail)
     flags = campaign.get("flags", {})
     if isinstance(flags, dict):
         context.global_flags = {k: v for k, v in flags.items() if v in GLOBAL_FLAGS}

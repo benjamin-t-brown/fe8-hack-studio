@@ -6,10 +6,12 @@ are the FE8 US symbols (super-sacred-stones port/data/rom_symbols_us.txt).
 """
 import hashlib
 import os
+import re
 import struct
 import sys
 import threading
 import zlib
+import base64
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +29,9 @@ ITEM_TABLE, ITEM_SIZE = 0x809B10, 0x24
 ITEM_ICONS, ITEM_ICON_PALETTES = 0x5926F4, 0x5996F4
 PORTRAIT_TABLE, PORTRAIT_SIZE = 0x8ACBE0, 0x1C
 MAP_SPRITE_TABLE = 0x8AF880
+MOVING_MAP_SPRITE_TABLE = 0x9A2E00
+CONVO_BG_TABLE, CONVO_BG_COUNT = 0x95DD1C, 54
+BATTLE_ANIM_TABLE, BATTLE_ANIM_SIZE, BATTLE_ANIM_COUNT = 0xC00008, 32, 202
 MAP_SPRITE_PALETTES = {"player": 0x59EE20, "enemy": 0x59EE40, "npc": 0x59EE60}
 AFFINITIES = ("fire", "thunder", "wind", "ice", "dark", "light", "anima")
 AFFINITY_ICON_BASE = 0x79
@@ -102,8 +107,9 @@ class Canvas:
                 if colour or opaque:
                     px = x + (7 - col if hflip else col)
                     py = y + (7 - row if vflip else row)
-                    at = (py * self.width + px) * 4
-                    self.rgba[at:at + 4] = palette[colour]
+                    if 0 <= px < self.width and 0 <= py < self.height:
+                        at = (py * self.width + px) * 4
+                        self.rgba[at:at + 4] = palette[colour]
 
     def png(self):
         return png(self.width, self.height, self.rgba)
@@ -334,9 +340,31 @@ def characters():
     result = []
     for i in _numbered(CHARACTER_TABLE, CHARACTER_SIZE, 4):
         record = CHARACTER_TABLE + (i - 1) * CHARACTER_SIZE
-        result.append({"id": i, "name": message(rom, rom.u16(record)),
-                       "portraitId": rom.u16(record + 6), "affinity": rom.data[record + 9]})
+        base_level, hp, pow_, skl, spd, def_, res, lck, con = struct.unpack_from("<9b", rom.data, record + 0x0B)
+        g_hp, g_pow, g_skl, g_spd, g_def, g_res, g_lck = rom.data[record + 0x1C:record + 0x23]
+        result.append({
+            "id": i,
+            "name": message(rom, rom.u16(record)),
+            "description": message(rom, rom.u16(record + 2), "\n").strip(),
+            "defaultClass": rom.data[record + 5],
+            "portraitId": rom.u16(record + 6),
+            "affinity": rom.data[record + 9],
+            "baseLevel": base_level,
+            "baseStats": {"hp": hp, "pow": pow_, "skl": skl, "spd": spd,
+                          "def": def_, "res": res, "lck": lck, "con": con},
+            "growths": {"hp": g_hp, "pow": g_pow, "skl": g_skl, "spd": g_spd,
+                        "def": g_def, "res": g_res, "lck": g_lck},
+            "weaponRanks": list(rom.data[record + 0x14:record + 0x1C]),
+            "attributes": rom.u32(record + 0x28),
+        })
     return result
+
+
+def _battle_anim_name(rom, anim_id):
+    if not (1 <= anim_id <= BATTLE_ANIM_COUNT):
+        return ""
+    entry = BATTLE_ANIM_TABLE + (anim_id - 1) * BATTLE_ANIM_SIZE
+    return bytes(rom.data[entry:entry + 12]).split(b"\0", 1)[0].decode("ascii", errors="ignore").strip()
 
 
 @lru_cache(maxsize=1)
@@ -345,8 +373,44 @@ def classes():
     result = []
     for i in _numbered(CLASS_TABLE, CLASS_SIZE, 4):
         record = CLASS_TABLE + (i - 1) * CLASS_SIZE
-        result.append({"id": i, "name": message(rom, rom.u16(record)),
-                       "spriteId": rom.data[record + 6]})
+        b_hp, b_pow, b_skl, b_spd, b_def, b_res, b_con, b_mov = struct.unpack_from("<8b", rom.data, record + 0x0B)
+        m_hp, m_pow, m_skl, m_spd, m_def, m_res, m_con = rom.data[record + 0x13:record + 0x1A]
+        g_hp, g_pow, g_skl, g_spd, g_def, g_res, g_lck = rom.data[record + 0x1B:record + 0x22]
+        p_hp, p_pow, p_skl, p_spd, p_def, p_res = struct.unpack_from("<6b", rom.data, record + 0x22)
+        battle_anims = []
+        anim_ptr = rom.pointer(record + 0x34)
+        if anim_ptr is not None:
+            for k in range(16):
+                wtype, kind, anim_id = struct.unpack_from("<BBH", rom.data, anim_ptr + k * 4)
+                if wtype == 0 and kind == 0 and anim_id == 0:
+                    break
+                if 1 <= anim_id <= BATTLE_ANIM_COUNT:
+                    battle_anims.append({
+                        "weaponType": wtype,
+                        "isWeaponType": bool(kind),
+                        "animId": anim_id,
+                        "animName": _battle_anim_name(rom, anim_id),
+                    })
+        result.append({
+            "id": i,
+            "name": message(rom, rom.u16(record)),
+            "description": message(rom, rom.u16(record + 2), "\n").strip(),
+            "promotion": rom.data[record + 5],
+            "spriteId": rom.data[record + 6],
+            "slowWalking": rom.data[record + 7],
+            "defaultPortrait": rom.u16(record + 8),
+            "baseStats": {"hp": b_hp, "pow": b_pow, "skl": b_skl, "spd": b_spd,
+                          "def": b_def, "res": b_res, "con": b_con, "mov": b_mov},
+            "maxStats": {"hp": m_hp, "pow": m_pow, "skl": m_skl, "spd": m_spd,
+                         "def": m_def, "res": m_res, "con": m_con},
+            "growths": {"hp": g_hp, "pow": g_pow, "skl": g_skl, "spd": g_spd,
+                        "def": g_def, "res": g_res, "lck": g_lck},
+            "promoGains": {"hp": p_hp, "pow": p_pow, "skl": p_skl, "spd": p_spd,
+                           "def": p_def, "res": p_res},
+            "attributes": rom.u32(record + 0x28),
+            "weaponRanks": list(rom.data[record + 0x2C:record + 0x34]),
+            "battleAnims": battle_anims,
+        })
     return result
 
 
@@ -379,11 +443,47 @@ def portrait_ids():
     return ids
 
 
+def portrait_has_mini(portrait_id):
+    rom = load()
+    entry = PORTRAIT_TABLE + (portrait_id - 1) * PORTRAIT_SIZE
+    return rom.pointer(entry + 4) is not None
+
+
+@lru_cache(maxsize=1)
+def encodable_new_portrait_ids():
+    """Portrait IDs above vanilla (257..510) whose [LoadFace] bytes fit FE8's Huffman text tree."""
+    codes = build_rom.huffman_codes(load())
+    result = []
+    for low in range(1, 255):
+        try:
+            build_rom.huffman_encode(codes, bytes([0x09, 0x10, low, 0x02, 0x09, 0x00]))
+            result.append(256 + low)
+        except build_rom.BuildError:
+            pass
+    return result
+
+
+def map_sprite_palette_bgr555(faction="player"):
+    if faction not in MAP_SPRITE_PALETTES:
+        raise AssetNotFound(f"unknown faction {faction!r}")
+    rom = load()
+    offset = MAP_SPRITE_PALETTES[faction]
+    return [rom.u16(offset + 2 * i) for i in range(16)]
+
+
 # ---------- Images ----------
 
-@lru_cache(maxsize=64)
-def tileset_png(tileset_id):
-    """512x512 sheet of 32x32 metatiles; map tile value v is metatile v // 4."""
+def tileset_palette_bgr555(tileset_id):
+    """160 BGR555 integers (10 banks x 16 colors) for a vanilla FE8 tileset."""
+    entry = next((t for t in tilesets() if t["id"] == tileset_id), None)
+    if entry is None:
+        raise AssetNotFound(f"no tileset {tileset_id}")
+    rom = load()
+    offset = rom.pointer(ASSET_TABLE + 4 * entry["palette"])
+    return [rom.u16(offset + 2 * i) for i in range(160)]
+
+
+def _render_tileset_png(tileset_id, custom_bgr555=None):
     entry = next((t for t in tilesets() if t["id"] == tileset_id), None)
     if entry is None:
         raise AssetNotFound(f"no tileset {tileset_id}")
@@ -395,7 +495,11 @@ def tileset_png(tileset_id):
     gfx = bytearray(rom.graphics(asset(entry["obj1"])))
     if entry["obj2"] and asset(entry["obj2"]) is not None:
         gfx = gfx.ljust(0x4000, b"\0")[:0x4000] + rom.graphics(asset(entry["obj2"]))
-    colours = rom.palette(asset(entry["palette"]), 160)
+    if custom_bgr555 is not None:
+        colours = [((c & 0x1F) * 255 // 31, ((c >> 5) & 0x1F) * 255 // 31, ((c >> 10) & 0x1F) * 255 // 31, 255)
+                   for c in custom_bgr555]
+    else:
+        colours = rom.palette(asset(entry["palette"]), 160)
     config = rom.graphics(asset(entry["config"]))
     canvas = Canvas(512, 512)
     for metatile in range(1024):
@@ -409,21 +513,270 @@ def tileset_png(tileset_id):
     return canvas.png()
 
 
+@lru_cache(maxsize=64)
+def tileset_png(tileset_id):
+    """512x512 sheet of 32x32 metatiles; map tile value v is metatile v // 4."""
+    return _render_tileset_png(tileset_id)
+
+
+def tileset_png_with_palette(tileset_id, bgr555_list):
+    """Render a 512x512 tileset sheet using 160 custom BGR555 colors."""
+    return _render_tileset_png(tileset_id, custom_bgr555=bgr555_list)
+
+
 @lru_cache(maxsize=512)
-def map_sprite_png(sprite_id, faction="player"):
-    """First standing frame of a map sprite in the faction's palette."""
+def map_sprite_png(sprite_id, faction="player", frame=0):
+    """Standing frame (0..2) of a map sprite in the faction's palette."""
     if faction not in MAP_SPRITE_PALETTES:
         raise AssetNotFound(f"unknown faction {faction!r}")
     if sprite_id not in sprite_ids():
         raise AssetNotFound(f"no map sprite {sprite_id}")
+    if not (0 <= frame <= 2):
+        raise AssetNotFound(f"invalid map sprite frame {frame}")
     rom = load()
     entry = MAP_SPRITE_TABLE + 8 * sprite_id
     width, height = FRAME_SIZES[rom.u16(entry + 2)]
     gfx = rom.graphics(rom.pointer(entry + 4))
     colours = rom.palette(MAP_SPRITE_PALETTES[faction])
     canvas = Canvas(width, height)
-    for index in range(width * height // 64):
-        canvas.tile(gfx, index, index % (width // 8) * 8, index // (width // 8) * 8, colours)
+    tiles_per_frame = width * height // 64
+    base_tile = frame * tiles_per_frame
+    if (base_tile + tiles_per_frame) * 32 > len(gfx):
+        base_tile = 0
+    for index in range(tiles_per_frame):
+        canvas.tile(gfx, base_tile + index, index % (width // 8) * 8, index // (width // 8) * 8, colours)
+    return canvas.png()
+
+
+@lru_cache(maxsize=256)
+def moving_map_sprite_strip_png(class_id, faction="player"):
+    """All 15 32x32 moving map sprite frames packed horizontally (480x32 PNG).
+
+    Frame layout in FE8: 0..3 Walk Left, 4..7 Walk Down, 8..11 Walk Up, 12..14 Focus/Ready.
+    Walk Right is Walk Left horizontally flipped.
+    """
+    if faction not in MAP_SPRITE_PALETTES:
+        raise AssetNotFound(f"unknown faction {faction!r}")
+    if not (1 <= class_id <= 127):
+        raise AssetNotFound(f"no class {class_id}")
+    rom = load()
+    entry = MOVING_MAP_SPRITE_TABLE + (class_id - 1) * 8
+    img_ptr = rom.pointer(entry)
+    if img_ptr is None:
+        raise AssetNotFound(f"class {class_id} has no moving map sprite")
+    gfx = rom.graphics(img_ptr)
+    colours = rom.palette(MAP_SPRITE_PALETTES[faction])
+    frame_count = min(15, max(1, len(gfx) // 512))
+    canvas = Canvas(frame_count * 32, 32)
+    for f in range(frame_count):
+        base_tile = f * 16
+        for t in range(16):
+            canvas.tile(gfx, base_tile + t, f * 32 + (t % 4) * 8, (t // 4) * 8, colours)
+    return canvas.png()
+
+
+_OAM_TILES = (
+    ((1, 1), (2, 2), (4, 4), (8, 8)),  # square
+    ((2, 1), (4, 1), (4, 2), (8, 4)),  # wide
+    ((1, 2), (1, 4), (2, 4), (4, 8)),  # tall
+)
+_BATTLE_FACTION_IDX = {"player": 0, "enemy": 1, "npc": 2}
+
+
+def _render_battle_oam(sheet, oamr, oam_off, colours, width=160, height=112, ox=92, oy=82):
+    canvas = Canvas(width, height)
+    objs = []
+    pos = oam_off
+    while pos + 12 <= len(oamr) and len(objs) < 128:
+        attr0, attr1, attr2, x, y = struct.unpack_from("<HHHhh", oamr, pos)
+        pos += 12
+        if attr0 == 1:
+            break
+        if (attr0 & 0xFF) == 0xFF or (attr0 & 0x100):
+            continue
+        objs.append((attr0, attr1, attr2, x, y))
+    for attr0, attr1, attr2, x, y in reversed(objs):
+        shape = (attr0 >> 14) & 3
+        size = (attr1 >> 14) & 3
+        if shape > 2:
+            continue
+        tw, th = _OAM_TILES[shape][size]
+        hflip = bool(attr1 & 0x1000)
+        vflip = bool(attr1 & 0x2000)
+        base_tile = attr2 & 0x3FF
+        for ty in range(th):
+            for tx in range(tw):
+                dx = (tw - 1 - tx) if hflip else tx
+                dy = (th - 1 - ty) if vflip else ty
+                canvas.tile(sheet, base_tile + ty * 32 + tx, ox + x + dx * 8, oy + y + dy * 8,
+                            colours, hflip=hflip, vflip=vflip)
+    return canvas.png()
+
+
+def _load_battle_anim_parts(anim_id, faction):
+    if faction not in _BATTLE_FACTION_IDX:
+        raise AssetNotFound(f"unknown faction {faction!r}")
+    if not (1 <= anim_id <= BATTLE_ANIM_COUNT):
+        raise AssetNotFound(f"no battle animation {anim_id}")
+    rom = load()
+    entry = BATTLE_ANIM_TABLE + (anim_id - 1) * BATTLE_ANIM_SIZE
+    modes_p, scr_p, oamr_p, _oaml_p, pal_p = [rom.pointer(entry + 12 + 4 * i) for i in range(5)]
+    if not (modes_p and scr_p and oamr_p and pal_p):
+        raise AssetNotFound(f"battle animation {anim_id} has missing pointers")
+    modes = struct.unpack_from("<12I", rom.data, modes_p)
+    scr = rom.graphics(scr_p)
+    oamr = rom.graphics(oamr_p)
+    pal_raw = rom.graphics(pal_p)
+    f_idx = _BATTLE_FACTION_IDX[faction]
+    pal_off = f_idx * 32 if (f_idx + 1) * 32 <= len(pal_raw) else 0
+    colours = []
+    for i in range(16):
+        c = struct.unpack_from("<H", pal_raw, pal_off + i * 2)[0]
+        colours.append(((c & 31) * 255 // 31, (c >> 5 & 31) * 255 // 31, (c >> 10 & 31) * 255 // 31,
+                        0 if i == 0 else 255))
+    return rom, modes, scr, oamr, colours
+
+
+def _extract_mode_frames(rom, modes, scr, mode):
+    """Return (frames, hit_frame_idx) where frames is [(duration, sheet_ptr, oam_off), ...].
+
+    Prioritizes FE8's C01 (0x85000001, wait for HP depletion / hitstop) which marks
+    the exact frame where the engine pauses; falls back to C04/C08..C0B/C1A/C1F if
+    a mode has no C01.
+    """
+    if not (0 <= mode < 12):
+        return [], None
+    pos = modes[mode]
+    out = []
+    c01_frame = None
+    fallback_hit = None
+    pending_hit = False
+    steps = 0
+    while pos + 4 <= len(scr) and steps < 512:
+        w0 = struct.unpack_from("<I", scr, pos)[0]
+        if w0 == 0x80000000:
+            break
+        if (w0 >> 24) == 0x86 and pos + 12 <= len(scr):
+            duration = max(1, w0 & 0xFFFF)
+            sheet_ptr, oam_off = struct.unpack_from("<II", scr, pos + 4)
+            if build_rom.GBA <= sheet_ptr < build_rom.GBA + len(rom.data):
+                if pending_hit and fallback_hit is None:
+                    fallback_hit = len(out)
+                    pending_hit = False
+                out.append((duration, sheet_ptr, oam_off))
+            pos += 12
+        else:
+            if (w0 >> 24) == 0x85:
+                cmd = w0 & 0xFF
+                if cmd == 0x01 and out and c01_frame is None:
+                    c01_frame = len(out) - 1
+                elif cmd in (0x04, 0x08, 0x09, 0x0A, 0x0B, 0x1A, 0x1F) and fallback_hit is None:
+                    pending_hit = True
+            pos += 4
+        steps += 1
+    return out, (c01_frame if c01_frame is not None else fallback_hit)
+
+
+@lru_cache(maxsize=512)
+def battle_anim_png(anim_id, faction="player", mode=8):
+    """Render a single battle animation frame (mode 8=standing, 0=attack, 2=crit) onto a 128x96 PNG."""
+    rom, modes, scr, oamr, colours = _load_battle_anim_parts(anim_id, faction)
+    for try_mode in (mode, 8, 0, 4):
+        seq, _ = _extract_mode_frames(rom, modes, scr, try_mode)
+        if seq:
+            _, sheet_ptr, oam_off = seq[0]
+            sheet = rom.graphics(sheet_ptr - build_rom.GBA)
+            return _render_battle_oam(sheet, oamr, oam_off, colours, width=128, height=96, ox=72, oy=74)
+    raise AssetNotFound(f"battle animation {anim_id} has no renderable frame")
+
+
+@lru_cache(maxsize=128)
+def battle_anim_frames(anim_id, faction="player", mode=0):
+    """Extract a full battle animation sequence (mode 0=regular, 2=crit, 8=standing) as deduplicated PNG frames."""
+    rom, modes, scr, oamr, colours = _load_battle_anim_parts(anim_id, faction)
+    # Fall back from melee to ranged mode for bows/magic if melee has <= 1 frame.
+    candidates = (mode, 4, 8) if mode == 0 else (mode, 5, 0, 8) if mode == 2 else (mode, 8, 0)
+    seq, hit_frame = [], None
+    for try_mode in candidates:
+        seq, hit_frame = _extract_mode_frames(rom, modes, scr, try_mode)
+        if len(seq) > 1 or try_mode == 8:
+            break
+    if not seq:
+        raise AssetNotFound(f"battle animation {anim_id} has no frames for mode {mode}")
+
+    sheets = {}
+    image_index = {}
+    images = []
+    frames = []
+    for duration, sheet_ptr, oam_off in seq:
+        key = (sheet_ptr, oam_off)
+        idx = image_index.get(key)
+        if idx is None:
+            sheet = sheets.get(sheet_ptr)
+            if sheet is None:
+                sheet = rom.graphics(sheet_ptr - build_rom.GBA)
+                sheets[sheet_ptr] = sheet
+            png_bytes = _render_battle_oam(sheet, oamr, oam_off, colours, width=160, height=112, ox=96, oy=84)
+            idx = len(images)
+            image_index[key] = idx
+            images.append("data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii"))
+        frames.append({"duration": duration, "image": idx})
+    return {"width": 160, "height": 112, "images": images, "frames": frames, "hitFrame": hit_frame}
+
+
+BACKGROUND_NAMES = (
+    "House", "House (Dark)", "Village", "Village (Sunset)", "Village (Night)",
+    "Town", "Town (Sunset)", "Town (Night)", "Harbor", "Ship Deck",
+    "Castle Gate", "Castle Gate (Night)", "Castle Courtyard", "Castle Hall",
+    "Castle Hall (Sunset)", "Castle Hall (Night)", "Castle Corridor", "Castle Corridor (Night)",
+    "Castle Room", "Castle Room (Night)", "Throne Room", "Throne Room (Night)",
+    "Prison Cell", "Dungeon", "Plains", "Plains (Sunset)", "Plains (Night)",
+    "Plains (Fog)", "Forest", "Forest (Dense)", "Forest (Sunset)", "Forest (Night)",
+    "Mountain Pass", "Desert", "Desert (Night)", "Volcano", "Ruins",
+    "Ruins (Night)", "Temple Exterior", "Temple Interior", "Temple Altar", "Shrine",
+    "Tower Exterior", "Tower Interior", "Fortress Interior", "Fortress Gate", "Bridge",
+    "Riverside", "Tavern", "Shop", "Camp", "Camp (Night)", "Darkness", "Black",
+)
+
+
+@lru_cache(maxsize=1)
+def backgrounds():
+    rom = load()
+    out = []
+    for i in range(CONVO_BG_COUNT):
+        img, tsa, pal = [rom.pointer(CONVO_BG_TABLE + i * 12 + 4 * k) for k in range(3)]
+        if not (img and tsa and pal) or rom.data[img] != 0x10:
+            break
+        name = BACKGROUND_NAMES[i] if i < len(BACKGROUND_NAMES) else f"Background {i}"
+        key = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or f"bg_{i}"
+        out.append({"id": i, "key": key, "name": name})
+    return out
+
+
+@lru_cache(maxsize=64)
+def background_png(bg_id):
+    """Render a 240x160 FE8 conversation background PNG from gConvoBackgroundData."""
+    if not (0 <= bg_id < CONVO_BG_COUNT):
+        raise AssetNotFound(f"no background {bg_id}")
+    rom = load()
+    img_p, tsa_p, pal_p = [rom.pointer(CONVO_BG_TABLE + bg_id * 12 + 4 * k) for k in range(3)]
+    if not (img_p and tsa_p and pal_p) or rom.data[img_p] != 0x10:
+        raise AssetNotFound(f"background {bg_id} is empty")
+    gfx = rom.graphics(img_p)
+    w_tiles = rom.data[tsa_p] + 1
+    h_tiles = rom.data[tsa_p + 1] + 1
+    palettes = [[(r, g, b, 255) for r, g, b, _ in rom.palette(pal_p + bank * 32)] for bank in range(8)]
+    canvas = Canvas(w_tiles * 8, h_tiles * 8)
+    # FE8 TSA stores tile rows bottom-to-top.
+    for row in range(h_tiles):
+        ty = h_tiles - 1 - row
+        for col in range(w_tiles):
+            cell = struct.unpack_from("<H", rom.data, tsa_p + 2 + (row * w_tiles + col) * 2)[0]
+            tile_id = cell & 0x3FF
+            hflip = bool(cell & 0x400)
+            vflip = bool(cell & 0x800)
+            bank = (cell >> 12) & 7
+            canvas.tile(gfx, tile_id, col * 8, ty * 8, palettes[bank], hflip=hflip, vflip=vflip, opaque=True)
     return canvas.png()
 
 

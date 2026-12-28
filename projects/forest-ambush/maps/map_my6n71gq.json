@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "id": "map_my6n71gq",
+  "name": "New Map",
+  "tileset": {
+    "obj1": 136,
+    "obj2": 0,
+    "palette": 137,
+    "config": 138
+  },
+  "width": 15,
+  "height": 12,
+  "legend": {
+    ".": 908,
+    "A": 20,
+    "B": 664,
+    "C": 516,
+    "D": 792,
+    "E": 264,
+    "F": 140,
+    "G": 268,
+    "H": 640,
+    "I": 660,
+    "J": 12
+  },
+  "rows": [
+    "...............",
+    ".AAAAAAAAAAAAA.",
+    ".BCCCCCCCCCCBA.",
+    ".DAEAAAFAAEADA.",
+    ".DAAAAAGAAAADA.",
+    ".DAAAAAAAAAADA.",
+    ".HIIIIIJIIIIBA.",
+    ".AAAAAAAAAAAAA.",
+    ".AAAAAAAAAAAAA.",
+    ".AAAAAAAAAAAAA.",
+    ".AAAAAAAAAAAAA.",
+    "..............."
+  ],
+  "floorName": "Floor 0",
+  "floors": [],
+  "teleporters": [],
+  "pushBlocks": []
+}

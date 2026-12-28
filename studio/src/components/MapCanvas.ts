@@ -26,7 +26,7 @@ export interface CanvasScene {
   showGrid: boolean;
   showTriggers: boolean;
   showTerrain: boolean;
-  units: Array<Cell & { sprite: string | null; enemy: boolean; selected: boolean }>;
+  units: Array<Cell & { sprite: string | null; enemy: boolean; selected: boolean; reinforcement?: boolean }>;
   areas: Array<Rect & { selected: boolean }>;
   switches: Array<Cell & { selected: boolean }>;
   teleporters: Array<Cell & { pair: number }>;
@@ -57,6 +57,13 @@ export function loadImage(src: string): HTMLImageElement {
     images.set(src, image);
   }
   return image;
+}
+
+/** Drop cached images matching a URL prefix (e.g. after a palette edit). */
+export function dropImages(prefix: string): void {
+  for (const key of [...images.keys()]) {
+    if (key.startsWith(prefix)) images.delete(key);
+  }
 }
 
 const icon = (svg: string, color: string) =>
@@ -209,11 +216,22 @@ export class MapCanvas {
     // Standing sprites are 16x16, 16x32 or 32x32, anchored to the tile's bottom centre.
     for (const unit of [...scene.units].sort((a, b) => a.y - b.y)) {
       if (unit.selected) box(cellBox(unit), "#ffe878");
+      if (unit.reinforcement) {
+        context.save();
+        context.setLineDash([Math.max(2, zoom * 2), Math.max(2, zoom * 2)]);
+        context.strokeStyle = unit.enemy ? "rgba(255, 136, 96, 0.85)" : "rgba(112, 232, 255, 0.85)";
+        context.lineWidth = Math.max(1.5, zoom * 0.75);
+        context.strokeRect(unit.x * size + 1, unit.y * size + 1, size - 2, size - 2);
+        context.restore();
+      }
       const image = unit.sprite ? loadImage(unit.sprite) : null;
       if (image && ready(image)) {
         const width = image.naturalWidth * zoom;
         const height = image.naturalHeight * zoom;
+        context.save();
+        if (unit.reinforcement) context.globalAlpha = 0.52;
         context.drawImage(image, unit.x * size + (size - width) / 2, (unit.y + 1) * size - height, width, height);
+        context.restore();
       } else {
         // Sprite still loading, or a template whose class is unknown.
         box(cellBox(unit), unit.enemy ? "#ff6860" : "#60a4ff");

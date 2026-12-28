@@ -158,6 +158,28 @@ server's lint and the build run the same compiler.
   - **1-Click "Test in Native Engine":** launches the freshly built `MyHack.gba` in
     `C:/progs/super-sacred-stones` for widescreen, touch/mouse, and E2E verification.
 
+### 4. Compile-Time QoL & UI Feature Toggles (`campaign.json` → `features`)
+Future hacks can opt into GBA ROM-level QoL and UI patches at compile time via a `features`
+object in `campaign.json` (toggled in the Studio's **Campaign / Build Settings** panel). All
+toggles default to `false` so baseline hacks stay vanilla, while enabled features compile
+directly into both `MyHack.gba` and `MyHack.bps`:
+
+- **Tier 1 (Small ROM / Thumb Patches):**
+  - `defaultFastConfig`: New Game defaults to Text Speed = Max, Game Speed = Fast, and/or Combat Animations = Off (`InitPlayConfig` patch).
+  - `stationaryMapBattleBanner`: Unified 8×8 GBA HUD map-battle banner (when animations are off) that stays stationary instead of sliding or flipping.
+  - `uiPolish`: Eliminate stat-screen black flash, soften combat hit flash, and fix cancel SFX priority.
+  - `crashGuards`: Bounds-check vanilla map/AI unit loops (`RefreshUnitsOnBmMap`, `AiGetFriendZoneCombatScoreComponent`, etc.) for safer custom maps.
+- **Tier 2 (C / Thumb Hooks in `mechanics/`):**
+  - `dangerZone`: Awakening/Conquest-style toggleable enemy attack-range overlay on the map (e.g. `Select`), auto-hidden over menus, trade, and battle forecast.
+  - `supportHearts`: Subtle floating pink support heart OAM sprite over adjacent units when they gain support points on Turn 2+.
+  - `enemyPhaseSkip`: `Start` skips the current enemy-phase battle or fast-skips Enemy/NPC phase animations/delays, stopping immediately on Player Phase, blue unit death, dialogue, or events.
+  - `mapHpBars`: Tiny OAM HP bars and drop/talk/warning icons rendered on map sprites.
+  - `growthDisplay`: Press `Select` on the Stat Screen to toggle stat values ↔ color-coded growth rates (%).
+
+*(Native-only features — 16:9 widescreen, docked live unit side panel, touch/mouse R-info
+HelpBox, host fast-forward, save states, and 60 fps GPU rendering — remain in
+`super-sacred-stones`.)*
+
 ## OMCL Task Breakdown
 
 | ID | Summary |
@@ -168,3 +190,5 @@ server's lint and the build run the same compiler.
 | `HACK-04` | Web Hack Studio: visual Trigger Editor (`AREA`, `LOCA`, pressure plates, turn/talk) and structured Cutscene & Script Editor with live portrait previews & event compiler. |
 | `HACK-05` | 1-click incremental build + embedded **mGBA-WASM** "Test in Browser" (auto-booting active chapter) + "Test in Native Engine" launcher. |
 | `HACK-06` | Custom Portrait & Sprite Importer, 10-chapter campaign scaffold (`ch01`–`ch10`), 2-chapter playable showcase exercising all custom mechanics, and E2E sweep integration. |
+| `HACK-07` | Compile-time QoL/UI feature-toggle framework (`campaign.json` `features` + Studio Campaign Settings UI) and Tier 1 ROM patches (`defaultFastConfig`, `stationaryMapBattleBanner`, `uiPolish`, `crashGuards`). |
+| `HACK-08` | Tier 2 compile-time GBA UI/QoL hooks (`dangerZone`, `supportHearts`, `enemyPhaseSkip`, `mapHpBars`, `growthDisplay`). |

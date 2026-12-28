@@ -1,0 +1,63 @@
+// Forest Ambush — Full E2E Chapter 1 Script
+// Opening cutscene -> Initial bandits (with item-drop raider & stationary boss)
+// -> Turn 2 Franz joins -> Area ambush trigger -> Victory celebration cutscene
+
+#load@opening
+@this
+  +setBackground(forest)
+  +fadeIn(16)
+  +showPortrait(Eirika, left)
+  +waitMs(250)
+  +showPortrait(Seth, farLeft)
+  Eirika: "These woods are awfully quiet, Seth. Are we still on the road?"
+  Seth: "Stay close, Princess. Bandits often hide among these trees."
+  Eirika: "Wait... did you hear that? Footsteps ahead!"
+  +clearPortraits()
+  +clearBackground()
+  +camera(2, 6)
+  +loadUnits(player)
+  +camera(11, 6)
+  +loadUnits(initial_bandits)
+  +camera(boss)
+  +waitMs(350)
+  +showPortrait(Boss, farRight)
+  Boss: "Heh, look what wandered into our woods! Take them down, boys!"
+  +showPortrait(Seth, left)
+  Seth: "Princess, ready your blade. Their leader is holding the east road."
+  +camera(eirika)
+
+#turn@franz_arrives(2, blue)
+@this
+  +loadUnits(franz_reinforce)
+  +camera(franz)
+  +waitMs(300)
+  +showPortrait(Franz, farLeft)
+  +showPortrait(Eirika, right)
+  Franz: "Princess Eirika! Sir Seth! I rode as fast as I could!"
+  Eirika&smile: "Franz! Thank goodness you are safe."
+  +showPortrait(Seth, farRight)
+  Seth: "Good timing, Franz. Help us clear these bandits from the road."
+  Franz: "Yes, sir! You can count on me!"
+
+#area@forest_ambush(8, 0, 14, 11, ambush)
+@this
+  +camera(11, 6)
+  +loadUnits(ambush)
+  +waitMs(300)
+  +showPortrait(Boss, farRight)
+  Boss: "Think you can just march past me? Now, boys! Surround them!"
+  +showPortrait(Eirika, left)
+  Eirika: "More bandits from the trees! Hold the line, everyone!"
+
+@victory
+  +setBackground(forest)
+  +showPortrait(Eirika, farLeft)
+  +showPortrait(Seth, left)
+  +showPortrait(Franz, right)
+  Eirika&smile: "That was the last of them. Is everyone all right?"
+  Seth: "Not a scratch, Princess. You fought well today."
+  Franz&smile: "The forest road is clear! Let us keep moving onward."
+  Eirika&smile: "Right. Together, we can make it through anything."
+  +clearPortraits()
+  +fadeOut(16)
+  +nextChapter(title)

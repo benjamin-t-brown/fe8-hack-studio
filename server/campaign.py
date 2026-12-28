@@ -13,6 +13,8 @@ CHAPTER_KINDS = ("playable", "cutscene")
 VICTORY_TYPES = ("defeat_all", "defeat_boss", "seize", "survive", "escape")
 TEXT_FIELDS = ("title", "objective", "goal")
 ENTITY_KEYS = ("units", "waves", "triggers", "flags")
+ROM_FEATURES = ("defaultFastConfig", "stationaryMapBattleBanner", "uiPolish", "crashGuards",
+                "dangerZone", "supportHearts", "enemyPhaseSkip", "mapHpBars", "growthDisplay")
 
 FIRST_NEW_ITEM, LAST_NEW_ITEM = rom_assets.FIRST_FREE_ITEM, 0xFE
 ITEM_RANGES = {"weaponType": 255, "might": 255, "hit": 255, "crit": 255, "weight": 255,
@@ -86,7 +88,9 @@ class CampaignMixin:
                 path = directory / "chapters" / f"{check_id(key)}.json"
                 if path.is_file():
                     chapters.append(self._chapter_view(key, read_json(path), strings))
-            return {"name": campaign.get("name", slug), "chapters": chapters}
+            raw_features = campaign.get("features") or {}
+            features = {k: bool(raw_features.get(k, False)) for k in ROM_FEATURES}
+            return {"name": campaign.get("name", slug), "chapters": chapters, "features": features}
 
     @staticmethod
     def _chapter_view(key, doc, strings):
@@ -101,6 +105,7 @@ class CampaignMixin:
             "prepScreen": doc.get("prepScreen", False), "saveScreen": doc.get("saveScreen", False),
             "victory": doc.get("victory", {}).get("type", "defeat_all"),
             "next": doc.get("next"), "branches": doc.get("branches", []),
+            "openingScript": doc.get("openingScript") or None,
             "opening": doc.get("scripts", {}).get("opening", [])})
         return view
 
@@ -124,6 +129,9 @@ class CampaignMixin:
                 isinstance(b, dict) and isinstance(b.get("flag"), str)
                 and 1 <= len(b["flag"].strip()) <= 32 and b.get("next") in ids for b in branches)):
             raise ProjectError(f"{key}: each route branch needs a flag and an existing chapter")
+        opening_script = view.get("openingScript")
+        if opening_script is not None and not (isinstance(opening_script, str) and len(opening_script.strip()) <= 64):
+            raise ProjectError(f"{key}: openingScript must be a script function name or null")
         opening = view.get("opening", [])
         if not (isinstance(opening, list) and all(isinstance(s, dict) for s in opening)):
             raise ProjectError(f"{key}: opening script must be a list of steps")
@@ -143,6 +151,15 @@ class CampaignMixin:
         ids = [check_id(v["id"]) for v in views]
         if len(set(ids)) != len(ids):
             raise ProjectError("duplicate chapter id")
+        raw_features = data.get("features")
+        if raw_features is not None:
+            if not isinstance(raw_features, dict):
+                raise ProjectError("features must be an object")
+            for fkey, fval in raw_features.items():
+                if fkey not in ROM_FEATURES:
+                    raise ProjectError(f"unknown feature {fkey!r}")
+                if not isinstance(fval, bool):
+                    raise ProjectError(f"feature {fkey!r} must be true or false")
         with self.lock:
             directory = self.path(slug)
             for view in views:
@@ -157,13 +174,21 @@ class CampaignMixin:
             docs = {v["id"]: self._merge_chapter(v, old.get(v["id"]), text.get("strings", {}))
                     for v in views}
             self._move_entities(slug, directory, old, docs)
+            self._assign_rom_slots(slug, directory, docs, text.setdefault("strings", {}))
             for key, doc in docs.items():
                 write_json(directory / "chapters" / f"{key}.json", doc)
             for key in old:
                 if key not in docs:
                     (directory / "chapters" / f"{key}.json").unlink()
             write_json(directory / "text.json", text)
-            write_json(directory / "campaign.json", {**campaign, "chapters": ids})
+            next_campaign = {**campaign, "chapters": ids}
+            if raw_features is not None:
+                enabled = {k: True for k in ROM_FEATURES if raw_features.get(k)}
+                if enabled:
+                    next_campaign["features"] = enabled
+                else:
+                    next_campaign.pop("features", None)
+            write_json(directory / "campaign.json", next_campaign)
             self._touch(directory)
             return self.get_campaign(slug)
 
@@ -179,6 +204,11 @@ class CampaignMixin:
         for field, default in (("bgm", 0), ("fog", False), ("saveScreen", False), ("next", None)):
             doc[field] = view.get(field, default)
         doc["branches"] = [{"flag": b["flag"].strip(), "next": b["next"]} for b in view.get("branches", [])]
+        opening_script = (view.get("openingScript") or "").strip() or None
+        if opening_script:
+            doc["openingScript"] = opening_script
+        else:
+            doc.pop("openingScript", None)
         opening = view.get("opening", [])
         if opening or "opening" in doc.get("scripts", {}):
             doc["scripts"] = {**doc.get("scripts", {}), "opening": opening}
@@ -193,6 +223,82 @@ class CampaignMixin:
             else:
                 doc.pop("map", None)
         return doc
+
+    def _assign_rom_slots(self, slug, directory, docs, strings):
+        """Auto-assign a free FE8 rom_chapter slot + metadata/scripts to new playable chapters."""
+        import struct
+        try:
+            rom_path = rom_assets.base_rom_path()
+            rom_data = rom_path.read_bytes()
+        except Exception:
+            return
+        used_slots = {d["rom_chapter"] for d in docs.values() if isinstance(d.get("rom_chapter"), int)}
+        msg_to_key = {entry["msg"]: k for k, entry in strings.items() if isinstance(entry, dict) and "msg" in entry}
+        CHAPTER_TABLE, CHAPTER_SIZE, CHAPTER_COUNT = 0x8B0890, 0x94, 79
+
+        for key, doc in docs.items():
+            if doc.get("kind") == "cutscene" or isinstance(doc.get("rom_chapter"), int):
+                continue
+            map_id = doc.get("map")
+            if not isinstance(map_id, str):
+                continue
+            try:
+                map_doc = self.get_document(slug, "maps", map_id)
+            except NotFound:
+                continue
+            ts = map_doc.get("tileset") or {}
+            want = (ts.get("obj1"), ts.get("obj2"), ts.get("palette"), ts.get("config"))
+            chosen = None
+            for slot in range(CHAPTER_COUNT):
+                if slot in used_slots:
+                    continue
+                rec = CHAPTER_TABLE + slot * CHAPTER_SIZE
+                if tuple(rom_data[rec + 4:rec + 8]) != want:
+                    continue
+                t_msg = struct.unpack_from("<H", rom_data, rec + 0x70)[0]
+                o_msg = struct.unpack_from("<H", rom_data, rec + 0x88)[0]
+                g_msg = struct.unpack_from("<H", rom_data, rec + 0x8A)[0]
+                if t_msg == 0 or o_msg == 0 or g_msg == 0:
+                    continue
+                if t_msg in msg_to_key:
+                    continue
+                chosen = (slot, t_msg, o_msg, g_msg)
+                break
+            if chosen is None:
+                continue
+            slot, t_msg, o_msg, g_msg = chosen
+            used_slots.add(slot)
+            doc["rom_chapter"] = slot
+            meta = {}
+            for field, msg_id, fallback in (
+                ("title", t_msg, doc.get("title") or key.upper()),
+                ("objective", o_msg, doc.get("objective") or "Defeat all enemies"),
+                ("goal", g_msg, doc.get("goal") or "Rout"),
+            ):
+                if msg_id in msg_to_key:
+                    meta[field] = msg_to_key[msg_id]
+                else:
+                    skey = f"{key}_{field}"
+                    strings[skey] = {"msg": msg_id, "text": fallback}
+                    msg_to_key[msg_id] = skey
+                    meta[field] = skey
+            doc["metadata"] = meta
+            if not doc.get("flags"):
+                doc["flags"] = {"started": 8}
+            victory = doc.setdefault("victory", {"type": "defeat_all"})
+            victory.setdefault("requires_flag", next(iter(doc["flags"])))
+            victory.setdefault("script", "victory")
+            scripts = doc.setdefault("scripts", {})
+            if not scripts.get("opening"):
+                steps = []
+                if doc.get("units", {}).get("player"):
+                    steps.append({"load": "player"})
+                for wname, wlist in (doc.get("waves") or {}).items():
+                    if wlist:
+                        steps.append({"load": wname})
+                steps.append({"set_flag": victory["requires_flag"]})
+                scripts["opening"] = steps
+            scripts.setdefault("victory", [{"return_to_title": True}])
 
     def _move_entities(self, slug, directory, old, docs):
         """Keep units/waves/triggers with their map when chapters gain or lose it.

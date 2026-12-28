@@ -170,7 +170,7 @@
       "id": "HACK-02",
       "phase": "Phase 1: Buildfile Pipeline & Shared-C Mechanics",
       "title": "Implement shared-C custom mechanics (GBA Thumb hooks + native engine bridge)",
-      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 2.\n\nImplement clean, portable C mechanics under `mechanics/` that compile both to bare-metal GBA ARM7TDMI Thumb hooks injected by `tools/build_rom.py` into `build/MyHack.gba` AND as a portable C module ready to link into `super-sacred-stones`:\n1. **Inventory-gated retaliation (`mechanics/counter_rule.c`):** Hook `BattleInitTargetCanCounter` so a defender can only counter-attack if they have a weapon with the configurable `COUNTER_ELIGIBLE` flag/type in their inventory.\n2. **Rankless new weapon type (`mechanics/rankless_weapon.c`):** Add a dedicated weapon type ID + 16x16 icon that bypasses `CanUnitUseWeapon` rank checks and skips WExp gain.\n3. **Teleporters (`mechanics/teleporter.c`):** Paired `(x1,y1) <-> (x2,y2)` tile action/ASMC that warps the active unit to the paired tile with Warp flash/SFX.\n4. **Destructible & Pushable tiles (`mechanics/push_blocks.c`):** Support attackable destructible obstacles plus a 'Push' unit command when adjacent to a pushable block (checking passability behind the block, moving the block sprite/terrain, and firing an event flag when pushed onto a pressure-plate coordinate).\n5. **Multi-floor maps (`mechanics/multi_floor.c`):** Support switching between floors on a map (either clean multi-region floor switching with camera pan or floor-ID unit visibility + tilemap swap), configurable per chapter in `project/chapters/*.json`.\n6. Add unit/integration tests in `tools/test_mechanics.py` verifying all 5 mechanics compile cleanly for GBA Thumb and pass host-side + ROM verification tests.",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 2.\n\nImplement clean, portable C mechanics under `mechanics/` that compile both to bare-metal GBA ARM7TDMI Thumb hooks injected by `tools/build_rom.py` into `build/MyHack.gba` AND as a portable C module ready to link into `super-sacred-stones`:\n1. **Inventory-gated retaliation (`mechanics/counter_rule.c`):** Hook `BattleInitTargetCanCounter` so a defender can only counter-attack if they have a weapon with the configurable `COUNTER_ELIGIBLE` flag/type in their inventory.\n2. **Rankless new weapon type (`mechanics/rankless_weapon.c`):** Add a dedicated weapon type ID + 16x16 icon that bypasses `CanUnitUseWeapon` rank checks and skips WExp gain.\n3. **Teleporters (`mechanics/teleporter.c`):** Paired `(x1,y1) <-> (x2,y2)` tile action/ASMC that warps the active unit to the paired tile with Warp flash/SFX.\n4. **Destructible & Pushable tiles (`mechanics/push_blocks.c`):** Support attackable destructible obstacles plus a 'Push' unit command when adjacent to a pushable block (checking passability behind the block, moving the block sprite/terrain, and firing an event flag when pushed onto a pressure-plate coordinate).\n5. Add unit/integration tests in `tools/test_mechanics.py` verifying all 4 mechanics compile cleanly for GBA Thumb and pass host-side + ROM verification tests.",
       "depends_on": [
         "HACK-01"
       ],
@@ -180,14 +180,13 @@
         "mechanics/rankless_weapon.c",
         "mechanics/teleporter.c",
         "mechanics/push_blocks.c",
-        "mechanics/multi_floor.c",
         "tools/build_rom.py",
         "tools/test_mechanics.py"
       ],
       "acceptance_criteria": [
-        "All 5 mechanics compile cleanly to GBA Thumb hooks (injected into `build/MyHack.gba`) AND compile cleanly as standard host C (zero warnings).",
+        "All 4 mechanics compile cleanly to GBA Thumb hooks (injected into `build/MyHack.gba`) AND compile cleanly as standard host C (zero warnings).",
         "`python tools/build_rom.py` injects all hooks and updates `build/hooks.json`.",
-        "`python tools/test_mechanics.py` verifies every mechanic (counter-weapon gating, rankless weapon, teleporter warp, pushable block + pressure plate, multi-floor switch) and passes."
+        "`python tools/test_mechanics.py` verifies every mechanic (counter-weapon gating, rankless weapon, teleporter warp, pushable block + pressure plate) and passes."
       ],
       "verification_commands": [
         "python tools/build_rom.py",
@@ -1247,7 +1246,7 @@
       "id": "HACK-06",
       "phase": "Phase 3: In-Browser & Native Playtest Integration",
       "title": "Custom Portrait & Sprite Importer, 10-chapter scaffold, and 2-chapter mechanics showcase",
-      "description": "Follow docs/DESIGN-HACK-STUDIO.md.\n\n1. **Portrait & Sprite Importer (`server/assets.py` + `studio/src/views/AssetsView.ts`):**\n   - Import standard PNGs for custom portraits (auto-quantize to 16-color GBA palette, slice to FE8 80x72 mug + 32x32 mini-mug) and standing map sprites (16x16 / 16x32 / 32x32 16-color sheets), preview in Studio, and pack into `build/MyHack.gba` via `tools/build_rom.py`.\n2. **10-Chapter Campaign Scaffold (`project/chapters/ch01.json`..`ch10.json`):**\n   - Scaffold all 10 chapters in `project/campaign.json`.\n   - Author a polished 2-chapter playable showcase (`ch01` + `ch02`) exercising EVERY custom mechanic: enemy-less ambush spawn, teleporter pair, destructible wall + pushable block on pressure plate, multi-floor switch, inventory-gated retaliation, rankless weapon type, custom portrait/sprite, and an authored RPGScript cutscene.\n3. **End-to-End Verification (`tools/test_rom.py`):**\n   - Verify full build (`MyHack.gba` + `MyHack.bps`), BPS round-trip, all mechanics, and clean boot/playthrough of the 2-chapter showcase.",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md.\n\n1. **Portrait & Sprite Importer (`server/assets.py` + `studio/src/views/AssetsView.ts`):**\n   - Import standard PNGs for custom portraits (auto-quantize to 16-color GBA palette, slice to FE8 80x72 mug + 32x32 mini-mug) and standing map sprites (16x16 / 16x32 / 32x32 16-color sheets), preview in Studio, and pack into `build/MyHack.gba` via `tools/build_rom.py`.\n2. **10-Chapter Campaign Scaffold (`project/chapters/ch01.json`..`ch10.json`):**\n   - Scaffold all 10 chapters in `project/campaign.json`.\n   - Author a polished 2-chapter playable showcase (`ch01` + `ch02`) exercising EVERY custom mechanic: enemy-less ambush spawn, teleporter pair, destructible wall + pushable block on pressure plate, inventory-gated retaliation, rankless weapon type, custom portrait/sprite, and an authored RPGScript cutscene.\n3. **End-to-End Verification (`tools/test_rom.py`):**\n   - Verify full build (`MyHack.gba` + `MyHack.bps`), BPS round-trip, all mechanics, and clean boot/playthrough of the 2-chapter showcase.",
       "depends_on": [
         "HACK-02",
         "STUDIO-05"
@@ -1283,6 +1282,356 @@
       "attempts": 0,
       "blocked_reason": null,
       "history": []
+    },
+    {
+      "id": "HACK-08",
+      "phase": "Phase 4: Compile-Time QoL & UI Feature Toggles",
+      "title": "Tier 2 compile-time GBA UI/QoL hooks (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay)",
+      "description": "Follow docs/DESIGN-HACK-STUDIO.md section 4. Tier 1 (`HACK-07`) is already implemented in `tools/build_rom.py` (`FEATURE_PATCHES` + `build_features`), `server/campaign.py` (`ROM_FEATURES`), and `studio/src/views/CampaignView.ts` (`FEATURE_META`).\n\nImplement all 5 Tier 2 opt-in compile-time GBA ROM feature toggles (all default `false` so existing hacks stay vanilla; when enabled in `campaign.json` `features`, compiled into BOTH `MyHack.gba` and `MyHack.bps` before `make_bps()`):\n\n1. **`dangerZone`**: Awakening/Conquest-style toggleable enemy attack-range overlay on the map (e.g. `Select` on Player Phase map idle), computing union of all red enemy attack ranges and drawing a clean red danger overlay that auto-hides over menus, trade, battle forecast, and non-map screens.\n2. **`supportHearts`**: Subtle floating pink support heart OAM sprite over adjacent units when they gain support points on Turn 2+ (hooked into `ProcessSupportGains` / turn-start support gain).\n3. **`enemyPhaseSkip`**: Pressing `Start` during Enemy/NPC phase (`gProcScr_CpPhase`) or an enemy-phase battle skips animations/delays until Player Phase, a blue unit death/lethal combat, dialogue/event, or Game Over.\n4. **`mapHpBars`**: Tiny OAM HP bars (and drop/talk indicator if space permits) rendered on damaged map sprites in `PutUnitSpriteForClassId` / `RefreshUnitSprites`.\n5. **`growthDisplay`**: Pressing `Select` on the Stat Screen (`StatScreen_OnIdle` / `DisplayPage0`) toggles stat values <-> unit growth rates (%) cleanly.\n\nImplementation notes:\n- Note: `arm-none-eabi-gcc` is NOT installed on this machine. Emit clean, self-contained Thumb-1 machine code directly in Python (in `tools/build_rom.py` or a dedicated `tools/fe8_features.py` module imported by `build_rom.py`), following the exact pattern of `build_item_uses_asmc` and `patch_ui_polish` with exact-byte `require(...)` guards against the clean FE8 US ROM.\n- Reference `C:/progs/super-sacred-stones/src/` and `include/` for exact FE8 US struct layouts, symbols, and reference implementations (commits `55efd0d`, `8017ee6`, `fd3765f`, `4b3d55a`, `ee79732`).\n- Wire all 5 feature keys into `server/campaign.py` (`ROM_FEATURES`) and `studio/src/views/CampaignView.ts` (`FEATURE_META`) with clear labels and descriptions.\n- Verify every enabled feature boots cleanly in libmgba (`tools/test_rom.py`'s `Emulator`) with no crashes, BPS reproduces GBA byte-for-byte, and disabled features leave the ROM untouched.",
+      "depends_on": [
+        "STUDIO-05"
+      ],
+      "target_files": [
+        "tools/build_rom.py",
+        "tools/fe8_features.py",
+        "server/campaign.py",
+        "server/test_server.py",
+        "studio/src/views/CampaignView.ts"
+      ],
+      "acceptance_criteria": [
+        "All 5 Tier 2 keys (`dangerZone`, `supportHearts`, `enemyPhaseSkip`, `mapHpBars`, `growthDisplay`) are supported in `tools/build_rom.py` (`FEATURE_PATCHES`), `server/campaign.py` (`ROM_FEATURES`), and `studio/src/views/CampaignView.ts` (`FEATURE_META`), all defaulting to `false`.",
+        "Enabling all Tier 1 + Tier 2 features compiles cleanly into both `MyHack.gba` and `MyHack.bps` (BPS matches GBA byte-for-byte when built without `--chapter`/`--playtest`) and every ROM patch site is guarded by exact-byte `require(...)` checks.",
+        "Live libmgba verification (`tools/test_rom.py` `Emulator`) confirms a ROM built with all 5 Tier 2 features enabled boots cleanly into gameplay, exercises the hooked paths (map render, Select danger-zone toggle, Stat Screen Select growth toggle, Enemy Phase Start skip) without crashing, and verifies `MyHack.gba` with all features off stays untouched.",
+        "`python server/test_server.py`, `python tools/test_rpgscript.py`, `python tools/build_rom.py`, and `npm.cmd --prefix studio run build` all pass."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "python tools/test_rpgscript.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Five GBA Thumb-1 ROM hooks requiring exact FE8 US disassembly verification, OAM/BG register safety, and live libmgba testing."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 1,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T01:13:31Z",
+          "finished_at": "2026-12-28T01:44:00Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-08/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1269.05,
+            "status": "DONE",
+            "summary": "All five Tier 2 toggles (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are implemented, default off, and wired into build_rom.py, campaign.py and CampaignView.ts. All required commands pass.\n\nHow it is built: the hooks are Thumb-1 code written in C (tools/fe8_features_src/features.c) and checked in as a hex blob (tools/fe8_features_blob.py), so building a hack needs no ARM compiler. Regenerate with tools/gen_fe8_features.py, which uses the vitasdk GCC, the super-sacred-stones headers and an FE8U symbol file. I took that file (fireemblem8.sym) from the public MokhaLeee/FE-CLib-Mokha repository on GitHub; it is not committed. Every hook site is guarded by exact-byte checks.\n\nVerified in libmgba with all features on:\n- Danger zone: Select shows and hides the overlay, and it hides when the map menu opens.\n- Support hearts: two appeared on turn 2.\n- HP bar: drawn under a damaged unit.\n- Growth display: Select toggles growth rates and back.\n- Enemy phase skip: the phase went from 1172 to 372 frames (about 3x, limited by the CPU, not instant). Start during a battle skipped just that battle, and a blue unit death stopped the skip.\n- The existing mGBA scenario passes on the all-features ROM, and each feature alone boots into gameplay.\n\nNot exercised: skipping a full battle animation (test ROMs had animations off), and the overlay on the trade and battle forecast screens. It is cleared on the A press that leads to them.\n\nLimitations:\n- A unit's HP bar is hidden while the cursor hovers over it.\n- No talk indicator, only the drop-item marker.\n- Bars and hearts are not drawn if a chapter loads so many map sprite types that the sprite sheet has no spare tiles.\n- HP growth appears on the left panel in place of current/max HP.\n\nOutside this task's scope: python server/test_server.py was failing in test_scripts because helper lines from other script files appeared in the cutscene preview under their own line numbers. My feature changes don't touch that code; it looked like it came from earlier uncommitted editor work. I fixed it with a small preview-only change in tools/rpgscript_fe8.py.",
+            "files_changed": [
+              "tools/build_rom.py",
+              "tools/fe8_features.py",
+              "tools/fe8_features_blob.py",
+              "tools/fe8_features_src/features.c",
+              "tools/gen_fe8_features.py",
+              "tools/rpgscript_fe8.py",
+              "server/campaign.py",
+              "server/test_server.py",
+              "studio/src/views/CampaignView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "25 tests OK, including a new test_rom_features: all flags, BPS equals GBA, hook sites vanilla when off, blob matches its source."
+              },
+              {
+                "command": "python tools/test_rpgscript.py",
+                "passed": true,
+                "notes": "17 tests OK."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Default project (features off) builds: 644 bytes of new data, no Tier 2 hooks."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Vite build succeeded."
+              },
+              {
+                "command": "libmgba scripted playthroughs (tools/test_rom.py Emulator) on a ROM with all features on",
+                "passed": true,
+                "notes": "Exercised all five hooks with screenshots; existing test_mgba passes; each feature alone boots into gameplay. Temporary scripts under build/ were removed afterwards."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 560.18,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "All 5 Tier 2 compile-time features are cleanly wired into build_rom.py, campaign.py, and CampaignView.ts with exact-byte guards, BPS/GBA parity, and all 4 verification commands passing. However, independent audit and live libmgba testing uncovered a major OBJ VRAM sprite-sheet collision bug in tools/fe8_features_src/features.c (affecting mapHpBars and supportHearts): LoadTiles() writes 16 horizontally consecutive tiles (0x10C..0x11B) across sSlotToChrLut slots 0x2C..0x3A while MapSprites() only guards gSMS16xGfxIndexCounter >= 0x2E, causing live 16x16 unit map sprites to be corrupted in VRAM on any chapter with 6+ distinct 16x16 unit classes. Requesting changes to pack the 16 overlay tiles into a 4x4 block (slots 0x2C..0x2F) with a matching >= 0x2F guard and regenerate tools/fe8_features_blob.py.",
+            "acceptance_checks": [
+              {
+                "criterion": "All 5 Tier 2 keys (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are supported in tools/build_rom.py (FEATURE_PATCHES), server/campaign.py (ROM_FEATURES), and studio/src/views/CampaignView.ts (FEATURE_META), all defaulting to false.",
+                "evidence": "Verified directly in tools/fe8_features.py (FEATURES), tools/build_rom.py (FEATURE_PATCHES merges fe8_features.FEATURES), server/campaign.py (ROM_FEATURES + get_campaign defaulting to False), and studio/src/views/CampaignView.ts (FEATURE_META with labels and descriptions for all 5 Tier 2 keys). Also verified via server/test_server.py test_rom_features.",
+                "passed": true
+              },
+              {
+                "criterion": "Enabling all Tier 1 + Tier 2 features compiles cleanly into both MyHack.gba and MyHack.bps (BPS matches GBA byte-for-byte when built without --chapter/--playtest) and every ROM patch site is guarded by exact-byte require(...) checks.",
+                "evidence": "Verified in tools/fe8_features.py (exact-byte require checks on 0x59AB54, 0x59D934, 0x205B24, 0x205B30, 0xA00A54, 0x28290, 0x152F4), tools/build_rom.py (build_features runs before make_bps), and live build with all 9 Tier 1+2 features enabled (3460 bytes used, 3684-byte BPS reproduces MyHack.gba byte-for-byte via apply_bps). Also verified blob SOURCE_SHA1 matches tools/fe8_features_src/features.c.",
+                "passed": true
+              },
+              {
+                "criterion": "Live libmgba verification (tools/test_rom.py Emulator) confirms a ROM built with all 5 Tier 2 features enabled boots cleanly into gameplay, exercises the hooked paths (map render, Select danger-zone toggle, Stat Screen Select growth toggle, Enemy Phase Start skip) without crashing, and verifies MyHack.gba with all features off stays untouched.",
+                "evidence": "On the starter Ch01 slice in libmgba, all 5 features booted and ran without crashing (dangerZone bg2_nonzero 368->0 in menu->368->0 off; mapHpBars 2 OAM bar tiles on damaged Eirika; growthDisplay 44 BG0 tiles toggled and restored identically; enemyPhaseSkip reached Turn 2 with 491 skipTicks; supportHearts showed 2 hearts on Turn 2), and off-state hook sites matched vanilla. However, independent libmgba verification on a chapter with 6+ distinct 16x16 map sprite classes (gSMS16xGfxIndexCounter=0x39, gSMS32xGfxIndexCounter=0x6) confirmed a major VRAM corruption bug: LoadTiles() overwrote live unit map sprite pixels at OBJ tile 0x11A (slot 0x3A) with HeartRow (0x660660, 0x6776786, ...) and tile 0x118 with BarRow while the MapSprites() guard (gSMS16xGfxIndexCounter >= 0x2E) still passed.",
+                "passed": false
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/test_rpgscript.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "evidence": "Ran all four commands directly: python server/test_server.py (25 tests OK, exit 0), python tools/test_rpgscript.py (17 tests OK, exit 0), python tools/build_rom.py (built MyHack.gba, 644 bytes new data, patch 733 bytes, exit 0), npm.cmd --prefix studio run build (tsc --noEmit && vite build succeeded, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "In MapSprites()/LoadTiles(), the 16 overlay tiles (HP bar left/right, heart, drop icon) are written linearly across 16 horizontal tiles starting at OBJ_TILE=0x10C (tiles 0x10C..0x11B, row 4 cols 0x0C..0x1B of the 2D standing-map-sprite sheet), which spans sSlotToChrLut slots 0x2C, 0x2E, 0x30, 0x32, 0x34, 0x36, 0x38, and 0x3A. Because gSMS16xGfxIndexCounter starts at 0x3F and decrements by 1 per distinct 16x16 map sprite class, any chapter with 6 or more distinct 16x16 unit classes allocates slot 0x3A (tiles 0x11A..0x11B) while gSMS16xGfxIndexCounter is 0x39 (still >= 0x2E). Live libmgba testing confirmed that damaging a unit causes LoadTiles() to overwrite the top half of live 16x16 unit map sprites in VRAM and gSMSGfxBuffer with heart/bar tiles.",
+                "file": "tools/fe8_features_src/features.c",
+                "required_fix": "Lay out the 16 overlay tiles as a 4x4 2D tile block occupying only 4 sSlotToChrLut slots (e.g., slots 0x2C..0x2F: rows 4..7, cols 0x0C..0x0F, mapping tile index k in 0..15 to tile 0x10C + ((k >> 2) * 0x20) + (k & 3)), update Upload()/LoadTiles()/PutTile() accordingly, and tighten the MapSprites() guard to gSMS32xGfxIndexCounter <= 0x2C && gSMS16xGfxIndexCounter >= 0x2F (supporting up to 22 distinct 16x32 classes and 16 distinct 16x16 classes with zero VRAM overlap). Regenerate tools/fe8_features_blob.py via tools/gen_fe8_features.py and verify in libmgba with 6+ distinct 16x16 classes that no unit sprite VRAM tiles are overwritten.",
+                "severity": "major"
+              },
+              {
+                "description": "When growthDisplay is toggled on (growthOn=1) on Stat Screen Page 0 and the player switches to Page 1 or Page 2 (Left/Right), DisplayLeftPanel() is not re-called, so the left panel continues showing the unit's HP growth percentage instead of current/max HP on Pages 1 and 2. Additionally, for units with >=100% stat growth, PutGrowth(..., +5) places the hundreds digit at x=3, overlapping the right edge of the 3-tile stat label (e.g. 'Luck').",
+                "file": "tools/fe8_features_src/features.c",
+                "required_fix": "Restore the left panel (DisplayLeftPanel()) when leaving Page 0 while growthOn is enabled (or refresh on page switch), and consider shifting the growth number/percent right by 1 tile (x=6 for PutGrowth, x=7 for '%') so 3-digit growths (100%+) never touch stat labels.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-28T01:44:00Z",
+          "finished_at": "2026-12-28T02:03:01Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-08/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 277.19,
+            "status": "DONE",
+            "summary": "All five Tier 2 toggles (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are implemented, default off, and both reviewer findings from attempt 1 are fixed. All four required commands pass.\n\nFixes in tools/fe8_features_src/features.c, with the blob regenerated:\n- **Sprite-sheet collision (major):** the 16 overlay tiles are now a 4x4 block covering only 16x16 sprite slots 0x2C-0x2F. Overlays draw only when the 16x32 counter is <= 0x2C and the 16x16 counter is >= 0x2F.\n- **HP growth left on other pages:** leaving stat page 0 now restores current/max HP, and returning to page 0 shows the growth again.\n- **3-digit growths:** stat growth numbers and \"%\" moved one tile right.\n\nLive libmgba results with every Tier 1 and Tier 2 feature on:\n- **Crowded sprite sheet:** with 9 distinct 16x16 classes (counter 0x36), all three animation buffers matched the all-features-off build everywhere outside the 4x4 block. HP bars rendered under damaged units.\n- **Other hooks:** 2 support hearts appeared on turn 2, the danger zone toggled on and off and hid under the map menu, growth display toggled across page switches, and Start skipped the enemy phase back to turn 2.\n- **Existing scenario:** the Chapter 1 mGBA playthrough passes on an all-features build.\n- **Features off:** every Tier 2 hook site is byte-identical to the clean ROM, and BPS reproduces the GBA file.\n\nNot exercised live:\n- Skipping a full battle animation.\n- The danger overlay on the trade and battle forecast screens.\n- A growth of 100% or more (the new position was not checked on screen).\n- The sprite-sheet-full case where overlays are not drawn.\n\nRemaining limitations:\n- A unit's HP bar is hidden while the cursor hovers over it.\n- There is no talk indicator, only the drop-item marker.\n- Bars and hearts are not drawn when a chapter's map sprites fill the four reserved slots.\n\nRegenerating the blob needs fireemblem8.sym from the public MokhaLeee/FE-CLib-Mokha repository. It is not committed; I downloaded it to a temp directory and removed it afterwards. Building a hack does not need it.\n\nThe attempt 1 change to tools/rpgscript_fe8.py (a preview-only fix that made test_server.py pass) is still in place and listed below.",
+            "files_changed": [
+              "tools/build_rom.py",
+              "tools/fe8_features.py",
+              "tools/fe8_features_blob.py",
+              "tools/fe8_features_src/features.c",
+              "tools/gen_fe8_features.py",
+              "tools/rpgscript_fe8.py",
+              "server/campaign.py",
+              "server/test_server.py",
+              "studio/src/views/CampaignView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "25 tests OK"
+              },
+              {
+                "command": "python tools/test_rpgscript.py",
+                "passed": true,
+                "notes": "17 tests OK"
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built MyHack.gba and MyHack.bps"
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Vite build succeeded"
+              },
+              {
+                "command": "temporary libmgba verification script (all features on vs. all off, 9 distinct 16x16 classes)",
+                "passed": true,
+                "notes": "No unit sprite pixels changed outside the overlay block; all five hooks exercised; hook sites vanilla with features off; BPS matches GBA"
+              },
+              {
+                "command": "tools/test_rom.py test_mgba() against an all-features build",
+                "passed": true,
+                "notes": "Chapter 1 boot, triggers and victory pass"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 862.9,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "Independent review of HACK-08 (Attempt 2): All 5 Tier 2 feature toggles are cleanly wired across build_rom.py, campaign.py, and CampaignView.ts, all 4 required test/build commands pass, the attempt-1 sprite-sheet collision and HP page-switch fixes are verified, and dangerZone, supportHearts, mapHpBars, and map-battle enemyPhaseSkip work in libmgba. However, three major defects remain in tools/fe8_features_src/features.c (and tools/fe8_features.py): (1) STATE at 0x0203F000 overlaps vanilla gLoadUnitBuffer (0x0203EFB8), corrupting cutscene background-fade palettes and random unit loads; (2) enemyPhaseSkip only hooks OnMain and does nothing during full-animation battles (InBattleMainRoutine), failing the spec requirement to skip enemy-phase battles on Start; and (3) growthDisplay overflows gDefaultFont VRAM past tile 0x220 (0x06004400), overwriting Img_StatscreenHalo tiles when a unit has mixed white/blue/green growth digits.",
+            "acceptance_checks": [
+              {
+                "criterion": "All 5 Tier 2 keys (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are supported in tools/build_rom.py (FEATURE_PATCHES), server/campaign.py (ROM_FEATURES), and studio/src/views/CampaignView.ts (FEATURE_META), all defaulting to false.",
+                "evidence": "Verified directly in tools/fe8_features.py (FEATURES), tools/build_rom.py (FEATURE_PATCHES), server/campaign.py (ROM_FEATURES, defaulting false in get_campaign), and studio/src/views/CampaignView.ts (FEATURE_META with labels/descriptions); test_rom_features confirms all keys default to false.",
+                "passed": true
+              },
+              {
+                "criterion": "Enabling all Tier 1 + Tier 2 features compiles cleanly into both MyHack.gba and MyHack.bps (BPS matches GBA byte-for-byte when built without --chapter/--playtest) and every ROM patch site is guarded by exact-byte require(...) checks.",
+                "evidence": "Verified build_features runs before make_bps in tools/build_rom.py, every pointer/entry site in tools/fe8_features.py has an exact-byte require(...) check against rom.base, and independent build + apply_bps round-trip matched MyHack.gba byte-for-byte for both all-features-on and all-features-off builds.",
+                "passed": true
+              },
+              {
+                "criterion": "Live libmgba verification (tools/test_rom.py Emulator) confirms a ROM built with all 5 Tier 2 features enabled boots cleanly into gameplay, exercises the hooked paths (map render, Select danger-zone toggle, Stat Screen Select growth toggle, Enemy Phase Start skip) without crashing, and verifies MyHack.gba with all features off stays untouched.",
+                "evidence": "Independent live libmgba testing confirmed clean boot, untouched hook sites with features off, working dangerZone (including auto-hide on menus/stat screen), supportHearts (Turn 2 OAM hearts), mapHpBars (4x4 block math verified, OAM bars + drop marker), and map-battle enemyPhaseSkip; however, three major runtime defects were reproduced/verified: (1) enemyPhaseSkip does not work during full-animation battles (ekrBattle) because InBattleMainRoutine replaces OnMain (skipMode stayed 0 on Start), (2) growthDisplay overflows gDefaultFont VRAM past 0x06004400 into Img_StatscreenHalo (chr_counter reached 210 / tile 0x224, overwriting 109 bytes at 0x06004411..0x0600447F), and (3) STATE at 0x0203F000 overlaps gLoadUnitBuffer (0x0203EFB8), which ConvoBackgroundFadeProc (sub_800BA04(0, 6)) uses across 0x0203EFBC..0x0203F07B.",
+                "passed": false
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/test_rpgscript.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "evidence": "All four verification commands passed directly: python server/test_server.py (25 tests OK), python tools/test_rpgscript.py (17 tests OK), python tools/build_rom.py (built MyHack.gba and MyHack.bps, exit 0), and npm.cmd --prefix studio run build (tsc --noEmit && vite build succeeded, exit 0).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "STATE is placed at EWRAM 0x0203F000 (0x0203F000..0x0203F037), only 0x48 bytes past gLoadUnitBuffer (0x0203EFB8 in super-sacred-stones/ldscript.txt). In vanilla FE8 US, ConvoBackgroundFadeProc (eventscr.c:1556) calls sub_800BA04(0, 6) (eventscr_utils.c:64) to back up 6 BG palettes (0xC0 bytes) into 0x0203EFBC..0x0203F07B, directly overwriting STATE. On the next frame MainLoop()/MapSprites() calls State(), sees magic != STATE_MAGIC, zeroes 0x0203F000..0x0203F037, and writes 0x51A7E008; when sub_800BA34() restores the buffer, BG palettes 2-4 are corrupted. Random/skirmish unit loading (eventscr.c:2437) also writes 20-byte UnitDefinitions into gLoadUnitBuffer starting at 0x0203EFB8, colliding with 0x0203F000 at 4+ units.",
+                "file": "tools/fe8_features_src/features.c",
+                "required_fix": "Move STATE to unused EWRAM near the top of the 256 KB EWRAM well clear of gLoadUnitBuffer (e.g., 0x0203FF80) and regenerate tools/fe8_features_blob.py.",
+                "severity": "major"
+              },
+              {
+                "description": "enemyPhaseSkip only hooks OnMain (0x080152F4). When full combat animations are enabled (the vanilla FE8 default without defaultFastConfig), banim-ekrbattlestarting.c (MainUpdate_8055C68) and NewEkrBattle (banim-ekrbattle.c:186) call SetMainUpdateRoutine(InBattleMainRoutine), replacing OnMain for the entire battle. Verified live in libmgba: pressing Start during an enemy-phase full-animation battle (ekrBattle/ekrBattleDeamon) leaves skipMode=0 and skipTicks=0, and an active phase skip (skipMode=1) neither skips full battle animations nor runs SkipActive during them.",
+                "file": "tools/fe8_features_src/features.c",
+                "required_fix": "Hook InBattleMainRoutine (and MainUpdate_8055C68 for battle fade-in) in addition to OnMain with exact-byte require(...) guards in tools/fe8_features.py, running the same Start-trigger / extra-tick / SkipBlocked logic during full-animation battles so Start skips a single enemy-phase battle (skipMode=2), phase skip (skipMode=1) skips non-lethal full battles, and lethal combat or battle events stop skipping immediately. Regenerate tools/fe8_features_blob.py and verify live in libmgba with combat animations enabled.",
+                "severity": "major"
+              },
+              {
+                "description": "growthDisplay draws colored growth numbers via PutNumber across 3 colors (white, blue, green) plus gold '%', allocating a 64-byte special-char VRAM tile pair per (color, digit) in gDefaultFont (starting at 0x06001000 / tile 0x80). Because InitTexts() + Page 0 already consume up to tile 0x20C (chr_counter=198) and Img_StatscreenHalo starts at 0x06004400 (tile 0x220), toggling growths on a unit with mixed white/blue/green digits (or after viewing Page 1/2) overflows chr_counter past 208 (tile 0x220). Verified live in libmgba: toggling Select on Eirika with varied growths (HP 105%, Pow 12%, Skl 45%, Spd 67%, Def 28%, Res 89%, Lck 93%) pushed chr_counter to 210 (tile 0x224) and overwrote 109 bytes of Img_StatscreenHalo VRAM (0x06004411..0x0600447F).",
+                "file": "tools/fe8_features_src/features.c",
+                "required_fix": "Avoid allocating unbounded new special-char tiles past 0x06004400 when displaying growths (for example, format and draw the 7 colored growth strings via ClearText + PutDrawText into existing gStatScreen.text handles unused on Page 0, such as STATSCREEN_TEXT_ITEM0..4 and STATSCREEN_TEXT_SUPPORT0..1, which are already allocated below tile 0x1F0 and redrawn when Pages 1/2 display). Regenerate tools/fe8_features_blob.py and verify Img_StatscreenHalo VRAM (0x06004400+) stays untouched in libmgba.",
+                "severity": "major"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "event": "facilitator_unblock",
+          "timestamp": "2026-12-28T02:18:32Z",
+          "note": "Fix the 3 attempt-2 reviewer findings in tools/fe8_features_src/features.c and regenerate tools/fe8_features_blob.py: (1) move STATE off 0x0203F000 (overlaps gLoadUnitBuffer 0x0203EFB8) to truly unused EWRAM, (2) hook InBattleMainRoutine for enemyPhaseSkip during full-animation battles, and (3) prevent growthDisplay gDefaultFont VRAM overflow past tile 0x220 (0x06004400).",
+          "reset_attempts": true
+        },
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T02:18:45Z",
+          "finished_at": "2026-12-28T02:39:58Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-08/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 423.31,
+            "status": "DONE",
+            "summary": "All five Tier 2 toggles (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are implemented, default off, and the three attempt-2 reviewer findings are fixed. All four required commands pass.\n\nFixes in tools/fe8_features_src/features.c, with the blob regenerated:\n- **Hook state memory:** it moved from 0x0203F000 to 0x0203FF80, well above the gLoadUnitBuffer scratch area that starts at 0x0203EFB8.\n- **Skip in full-animation battles:** InBattleMainRoutine and MainUpdate_8055C68 are now hooked as well as OnMain, each behind an exact-byte check. All three go to one loop that runs extra ticks of whichever routine is current.\n- **Growth display tile overflow:** growths are now drawn into text tiles the stat screen already allocates for item and support lines, so no new digit tiles are created. Pages 1 and 2 are also hooked to clear those texts before drawing over them.\n\nLive mGBA results on a build with every feature on, combat animations enabled:\n- **Halo graphics:** 0 words changed at 0x06004400 and above while toggling growths, switching pages and switching units. Eirika's growths were patched to include 105% and 100%, and both displayed cleanly.\n- **Enemy phase with one battle:** 1032 frames without skipping. Start during the battle took 612 (battle part 572 down to 152). Start during the phase took 324.\n- **Lethal combat:** the skip turned itself off when the battle would kill a blue unit, and the death quote played normally.\n- **Other checks:** the danger zone still toggles. The Chapter 1 mGBA playthrough passes, each feature alone boots into gameplay, BPS reproduces the GBA file, and hook sites are vanilla with features off.\n\nA test that gave a unit seven supports garbled the name on the stat screen. That is more than the game allows, and with three valid supports the screen was clean.\n\nNot re-exercised in this attempt: support heart and HP bar rendering (their drawing code is unchanged apart from the state address), and the danger overlay on the trade and battle forecast screens.\n\nRemaining limitations:\n- A unit's HP bar is hidden while the cursor hovers over it.\n- There is no talk indicator, only the drop-item marker.\n- Bars and hearts are not drawn when a chapter's map sprites fill the four reserved slots.\n\nRegenerating the blob needs fireemblem8.sym from the public MokhaLeee/FE-CLib-Mokha repository. It is not committed; I downloaded it to a temp directory and removed it afterwards. Building a hack does not need it. The earlier preview-only change in tools/rpgscript_fe8.py, made so test_server.py would pass, is still in place.",
+            "files_changed": [
+              "tools/fe8_features_src/features.c",
+              "tools/fe8_features_blob.py",
+              "tools/fe8_features.py",
+              "tools/gen_fe8_features.py",
+              "tools/build_rom.py",
+              "tools/rpgscript_fe8.py",
+              "server/campaign.py",
+              "server/test_server.py",
+              "studio/src/views/CampaignView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "25 tests OK"
+              },
+              {
+                "command": "python tools/test_rpgscript.py",
+                "passed": true,
+                "notes": "17 tests OK"
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba and MyHack.bps with features off"
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Vite build succeeded"
+              },
+              {
+                "command": "Temporary libmgba harness on an all-features ROM (tools/test_rom.py Emulator)",
+                "passed": true,
+                "notes": "Growth display with halo tiles intact, full-animation battle skip, phase skip, lethal stop, danger zone toggle, Chapter 1 playthrough, each feature alone boots, BPS matches GBA, hook sites vanilla when off"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 849.17,
+            "verdict": "APPROVE",
+            "summary": "Independent code audit, test-suite execution, and live libmgba verification confirm all five Tier 2 compile-time GBA UI/QoL feature toggles (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are cleanly implemented, guarded with exact-byte require() checks, wired across build_rom.py/campaign.py/CampaignView.ts defaulting to false, and verified live with zero critical or major issues. The previous attempt's fixes (state relocated to 0x0203FF80, full-animation battle loops hooked for enemyPhaseSkip, and growthDisplay reusing stat-screen text slots with zero halo VRAM corruption) all hold up under independent testing.",
+            "acceptance_checks": [
+              {
+                "criterion": "All 5 Tier 2 keys (dangerZone, supportHearts, enemyPhaseSkip, mapHpBars, growthDisplay) are supported in tools/build_rom.py (FEATURE_PATCHES), server/campaign.py (ROM_FEATURES), and studio/src/views/CampaignView.ts (FEATURE_META), all defaulting to false.",
+                "evidence": "Verified in tools/build_rom.py (FEATURE_PATCHES merges fe8_features.FEATURES), tools/fe8_features.py (FEATURES defines all 5 keys), server/campaign.py (ROM_FEATURES includes all 5 keys and get_campaign defaults each to False), and studio/src/views/CampaignView.ts (FEATURE_META lists all 5 keys with labels and descriptions). Also verified by server/test_server.py test_rom_features.",
+                "passed": true
+              },
+              {
+                "criterion": "Enabling all Tier 1 + Tier 2 features compiles cleanly into both MyHack.gba and MyHack.bps (BPS matches GBA byte-for-byte when built without --chapter/--playtest) and every ROM patch site is guarded by exact-byte require(...) checks.",
+                "evidence": "Verified build_rom.build() runs build_features() before make_bps(). Verified all 11 Tier 2 hook sites in tools/fe8_features.py (7 pointer sites + 4 entry sites) are guarded by exact-byte require() checks matching the clean FE8 US ROM, and fe8_features_blob.py SOURCE_SHA1 (f98fec66e414070e39875d4b9c7a40e89f312130) matches tools/fe8_features_src/features.c. Independently built all 9 Tier 1 + Tier 2 features and confirmed test_rom.apply_bps(base, MyHack.bps) == MyHack.gba (4254-byte patch).",
+                "passed": true
+              },
+              {
+                "criterion": "Live libmgba verification (tools/test_rom.py Emulator) confirms a ROM built with all 5 Tier 2 features enabled boots cleanly into gameplay, exercises the hooked paths (map render, Select danger-zone toggle, Stat Screen Select growth toggle, Enemy Phase Start skip) without crashing, and verifies MyHack.gba with all features off stays untouched.",
+                "evidence": "Ran an independent live libmgba verification harness exercising all 5 Tier 2 features (both Tier-2-only with full combat animations and all-9-features combined): confirmed clean boot and state at 0x0203FF80; mapHpBars rendered 2 HP bar OAM sprites on damaged Eirika (0 at full HP) and enemy drop-item marker; supportHearts rendered live floating pink heart OAM sprites on Turn 2 adjacent Eirika+Seth (heartsShown=2, palette 0xB colors set); dangerZone drew 368 BG2 overlay tiles on Select, auto-hid over Map Menu, Unit Action/Trade, and Battle Forecast, restored on close/cancel, and cleared on Select OFF; growthDisplay toggled cleanly on Stat Screen Page 0, restored HP on Page 1/2, survived unit switch, and left halo VRAM (0x06004400+) untouched (0 words changed); enemyPhaseSkip accelerated Enemy Phase and full-animation battles by 1419 extra ticks returning cleanly to Player Phase (skipMode=0), paused on drop-item popups, and aborted on lethal combat against Eirika. Confirmed features-off ROM leaves all Tier 2 hook sites byte-identical to clean FE8 US ROM.",
+                "passed": true
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/test_rpgscript.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "evidence": "Ran all 4 commands directly: python server/test_server.py (25 tests OK in 41.828s), python tools/test_rpgscript.py (17 tests OK in 1.030s), python tools/build_rom.py (exit 0, 644 bytes new data, 9 repointed entries, 733-byte BPS matching GBA byte-for-byte), and npm.cmd --prefix studio run build (exit 0, tsc --noEmit && vite build in 1.97s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 4242.79
     }
   ]
 }

@@ -39,9 +39,15 @@ class ScriptMixin:
         with self.lock:
             directory = self.path(slug)
             chapters = self._script_chapters(directory)
-            return {"scripts": [{"name": p.stem, "chapter": chapters.get(p.stem)}
-                                for p in rpgscript_fe8.script_files(directory)],
-                    "chapters": [{"id": key, "script": stem} for stem, key in chapters.items()]}
+            files = rpgscript_fe8.script_files(directory)
+            functions = []
+            for p in files:
+                parsed, _ = rpgscript_fe8.parse(rpgscript_fe8.read_script(p), p.name)
+                for sc in parsed:
+                    functions.append({"name": sc.name, "file": p.stem, "trigger": sc.trigger})
+            return {"scripts": [{"name": p.stem, "chapter": chapters.get(p.stem)} for p in files],
+                    "chapters": [{"id": key, "script": stem} for stem, key in chapters.items()],
+                    "functions": functions}
 
     def get_script(self, slug, name):
         with self.lock:
@@ -103,6 +109,8 @@ class ScriptMixin:
             "conditionals": [{"name": n, "doc": d} for n, d in rpgscript_fe8.CONDITIONALS.items()],
             "triggers": list(rpgscript_fe8.TRIGGERS),
             "emotes": list(rpgscript_fe8.EMOTES),
+            "portraitSlots": list(rpgscript_fe8.PORTRAIT_SLOTS),
+            "backgrounds": rom_assets.backgrounds(),
             "units": [{"name": n, "portrait": u.get("portrait"), "project": n in project}
                       for n, u in context.units.items()],
             "portraits": sorted(context.portraits),

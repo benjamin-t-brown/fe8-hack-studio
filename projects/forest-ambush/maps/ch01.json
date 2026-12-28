@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": "ch01",
+  "name": "Forest Road",
+  "width": 15,
+  "height": 12,
+  "tileset": { "obj1": 1, "obj2": 0, "palette": 2, "config": 3 },
+  "legend": {
+    ".": 396,
+    "R": 2896,
+    "F": 2880,
+    "M": 2608,
+    "P": 1716,
+    "W": 2552,
+    "H": 3216
+  },
+  "rows": [
+    "FFFFMMMMMFFFFFF",
+    "FFF..FFF...FFFF",
+    "FF.........F.FF",
+    "F...FF......F.F",
+    "F....F....FF..F",
+    "......FF......F",
+    "RRRRRRRRRRRRRRR",
+    "....F....F.....",
+    "F.......FF...FF",
+    "FF..WW.......FF",
+    "FFFWWWW..F..FFF",
+    "FFFFWWFFFFFFFFF"
+  ]
+}

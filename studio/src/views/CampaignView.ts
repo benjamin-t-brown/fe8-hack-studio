@@ -3,20 +3,73 @@
  * progression. Edits are a draft until Save Campaign; units, waves and triggers
  * stay with the Map Editor.
  */
-import { api, CampaignChapter, Catalog, FolderNode } from "../api";
+import { api, CampaignChapter, Catalog, FolderNode, ScriptList } from "../api";
 import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
+import { loadViewState, saveViewState } from "../ui/persist";
 import { dropMapSession, mapIsDirty, setMapFolders } from "./MapEditorView";
 
 interface Draft {
   chapters: CampaignChapter[];
+  features: Record<string, boolean>;
   saved: string;
   selected: string | null;
 }
 
+const FEATURE_META: Array<{ key: string; label: string; desc: string }> = [
+  {
+    key: "defaultFastConfig",
+    label: "Default Fast Options",
+    desc: "New Game starts with Text Speed Max, Game Speed Fast, and Combat Animations Off.",
+  },
+  {
+    key: "stationaryMapBattleBanner",
+    label: "Stationary Map-Battle Banner",
+    desc: "Keeps the no-animation map-battle HUD fixed at the bottom instead of jumping.",
+  },
+  {
+    key: "uiPolish",
+    label: "UI Polish (Soft Hit Flash)",
+    desc: "Replaces harsh pure-white combat hit flash with a softer white palette tint.",
+  },
+  {
+    key: "crashGuards",
+    label: "Vanilla Crash Guards",
+    desc: "Bounds-checks vanilla AI map lookups before indexing gBmMapUnit.",
+  },
+  {
+    key: "dangerZone",
+    label: "Danger Zone Overlay",
+    desc: "Press Select on the map in Player Phase to show or hide every enemy's attack range in red. Hidden while menus and other screens are open.",
+  },
+  {
+    key: "supportHearts",
+    label: "Support Hearts",
+    desc: "A small pink heart floats over units that gain support points at the start of a turn (turn 2 onwards).",
+  },
+  {
+    key: "enemyPhaseSkip",
+    label: "Enemy Phase Skip (Start)",
+    desc: "Press Start in Enemy or NPC phase to fast-forward it. In a battle it skips only that battle. Stops for dialogue, events, a blue unit's death, Game Over and Player Phase.",
+  },
+  {
+    key: "mapHpBars",
+    label: "Map HP Bars",
+    desc: "Tiny HP bars under damaged map sprites, plus a marker on enemies that drop an item.",
+  },
+  {
+    key: "growthDisplay",
+    label: "Growth Rate Display (Select)",
+    desc: "Press Select on the first stat screen page to swap stat values for growth rates (%).",
+  },
+];
+
+const snapshot = (chapters: CampaignChapter[], features: Record<string, boolean>) =>
+  JSON.stringify({ chapters, features });
+
 const drafts = new Map<string, Draft>();
 let activeSave: (() => Promise<boolean> | null) | null = null;
 
-const isDirty = (draft: Draft) => JSON.stringify(draft.chapters) !== draft.saved;
+const isDirty = (draft: Draft) => snapshot(draft.chapters, draft.features) !== draft.saved;
 
 window.addEventListener("beforeunload", (e) => {
   if ([...drafts.values()].some(isDirty)) e.preventDefault();
@@ -35,10 +88,14 @@ export function saveActiveCampaign(): Promise<boolean> | null {
 export async function savePendingCampaign(slug: string): Promise<void> {
   const draft = drafts.get(slug);
   if (!draft || !isDirty(draft)) return;
-  const sent = JSON.stringify(draft.chapters);
-  const result = await api.putCampaign(slug, JSON.parse(sent) as CampaignChapter[]);
-  if (JSON.stringify(draft.chapters) === sent) draft.chapters = result.chapters;
-  draft.saved = JSON.stringify(result.chapters);
+  const sent = snapshot(draft.chapters, draft.features);
+  const parsed = JSON.parse(sent) as { chapters: CampaignChapter[]; features: Record<string, boolean> };
+  const result = await api.putCampaign(slug, parsed.chapters, parsed.features);
+  if (snapshot(draft.chapters, draft.features) === sent) {
+    draft.chapters = result.chapters;
+    draft.features = { ...(result.features ?? {}) };
+  }
+  draft.saved = snapshot(result.chapters, result.features ?? {});
   dropMapSession(slug);
 }
 
@@ -81,6 +138,7 @@ interface Data {
   draft: Draft;
   catalog: Catalog;
   folders: FolderNode[];
+  scriptFunctions: NonNullable<ScriptList["functions"]>;
 }
 
 export function renderCampaign(ctx: CampaignViewContext): HTMLElement {
@@ -90,15 +148,22 @@ export function renderCampaign(ctx: CampaignViewContext): HTMLElement {
   if (!slug) return root;
   void (async () => {
     await ctx.ready;
-    const [campaign, catalog, folders] = await Promise.all([api.getCampaign(slug), api.getCatalog(slug), api.getFolders(slug)]);
+    const [campaign, catalog, folders, scripts] = await Promise.all([
+      api.getCampaign(slug),
+      api.getCatalog(slug),
+      api.getFolders(slug),
+      api.listScripts(slug),
+    ]);
     let draft = drafts.get(slug);
     if (!draft || !isDirty(draft)) {
-      const selected = draft?.selected ?? campaign.chapters[0]?.id ?? null;
-      draft = { chapters: campaign.chapters, saved: JSON.stringify(campaign.chapters), selected };
+      const savedSelected = loadViewState(slug, "campaign", { selected: null as string | null }).selected;
+      const selected = draft?.selected ?? savedSelected ?? campaign.chapters[0]?.id ?? null;
+      const features = { ...(campaign.features ?? {}) };
+      draft = { chapters: campaign.chapters, features, saved: snapshot(campaign.chapters, features), selected };
       drafts.set(slug, draft);
     }
     if (!root.isConnected) return; // the user switched tabs while this was loading
-    mount(root, { slug, draft, catalog, folders: folders.maps }, ctx);
+    mount(root, { slug, draft, catalog, folders: folders.maps, scriptFunctions: scripts.functions ?? [] }, ctx);
   })().catch((error) => {
     root.replaceChildren(
       feWindow("Campaign / Chapters", [note(`Could not load the campaign: ${error instanceof Error ? error.message : error}`)]),
@@ -123,6 +188,7 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
   const chapterLabel = (chapter: CampaignChapter) => `${chapter.id.toUpperCase()} — ${chapter.title || "Untitled"}`;
 
   const renderStatus = () => {
+    saveViewState(slug, "campaign", { selected: draft.selected });
     statusHost.replaceChildren(isDirty(draft) ? feBadge("UNSAVED CHANGES", "enemy") : feBadge("SAVED", "npc"));
   };
   /** After a change that shows up in the list. */
@@ -141,11 +207,15 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
       showToast("Save your Map Editor changes before saving the campaign", "danger");
       return false;
     }
-    const sent = JSON.stringify(draft.chapters);
+    const sent = snapshot(draft.chapters, draft.features);
     try {
-      const result = await api.putCampaign(slug, JSON.parse(sent) as CampaignChapter[]);
-      if (JSON.stringify(draft.chapters) === sent) draft.chapters = result.chapters;
-      draft.saved = JSON.stringify(result.chapters);
+      const parsed = JSON.parse(sent) as { chapters: CampaignChapter[]; features: Record<string, boolean> };
+      const result = await api.putCampaign(slug, parsed.chapters, parsed.features);
+      if (snapshot(draft.chapters, draft.features) === sent) {
+        draft.chapters = result.chapters;
+        draft.features = { ...(result.features ?? {}) };
+      }
+      draft.saved = snapshot(result.chapters, result.features ?? {});
       dropMapSession(slug); // the Map Editor reloads chapters and map assignments
       showToast("Campaign saved", "success");
       if (root.isConnected) renderAll();
@@ -183,6 +253,7 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
       victory: "defeat_all",
       next: null,
       branches: [],
+      openingScript: null,
       opening: [],
     });
     draft.selected = id;
@@ -389,6 +460,17 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
       );
     });
 
+    const scriptOpts: Array<[string, string]> = [
+      ["", "(Default — chapter JSON / #load@)"],
+      ...data.scriptFunctions.map((fn): [string, string] => [
+        fn.name,
+        `${fn.trigger ? `#${fn.trigger}@` : "@"}${fn.name}  (${fn.file}.rpgscript)`,
+      ]),
+    ];
+    if (chapter.openingScript && !scriptOpts.some(([v]) => v === chapter.openingScript)) {
+      scriptOpts.push([chapter.openingScript, `@${chapter.openingScript} (missing)`]);
+    }
+
     const mapId = chapter.map;
     const mapWindow = feWindow(
       "Map",
@@ -447,6 +529,13 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
         check("Save Screen before next chapter", "saveScreen"),
       ),
       playable ? mapWindow : note("Runs the opening script, then NEXT_CHAPTER. No map required."),
+      field(
+        "On Chapter Start (RPGScript Function)",
+        select(scriptOpts, chapter.openingScript ?? "", (value) => {
+          chapter.openingScript = value || null;
+          touched();
+        }),
+      ),
       feWindow(
         "Progression",
         [
@@ -483,26 +572,55 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
     );
   }
 
+  const featuresHost = el("div", { class: "showcase-col", style: "gap: 8px;" });
+  const renderFeatures = () => {
+    featuresHost.replaceChildren(
+      ...FEATURE_META.map((feat) => {
+        const box = el("input", { type: "checkbox" });
+        box.checked = Boolean(draft.features[feat.key]);
+        box.addEventListener("change", () => {
+          draft.features[feat.key] = box.checked;
+          renderStatus();
+        });
+        return el(
+          "div",
+          { class: "showcase-col", style: "gap: 2px;" },
+          el("label", { class: "fe-check" }, box, feat.label),
+          note(feat.desc),
+        );
+      }),
+    );
+  };
+
   activeSave = () => (root.isConnected ? save() : null);
   root.replaceChildren(
     el(
       "div",
       { class: "mockup-2pane fe-campaign" },
-      feWindow("Chapter Order", [
-        el(
-          "div",
-          { class: "showcase-col" },
-          row(
-            feButton("+ Add Chapter", { variant: "gold", onClick: addChapter }),
-            feButton("Save Campaign", { variant: "success", onClick: () => void save() }),
+      el(
+        "div",
+        { class: "showcase-col" },
+        feWindow("Chapter Order", [
+          el(
+            "div",
+            { class: "showcase-col" },
+            row(
+              feButton("+ Add Chapter", { variant: "gold", onClick: addChapter }),
+              feButton("Save Campaign", { variant: "success", onClick: () => void save() }),
+            ),
+            statusHost,
+            listHost,
+            note("Drag or use ▲▼ to reorder."),
           ),
-          statusHost,
-          listHost,
-          note("Drag or use ▲▼ to reorder."),
-        ),
-      ]),
+        ]),
+        feWindow("Compile-Time ROM Features", [
+          featuresHost,
+          note("Compiled into both MyHack.gba and MyHack.bps when enabled (all off by default)."),
+        ]),
+      ),
       feWindow("Chapter Settings", [detailHost]),
     ),
   );
+  renderFeatures();
   renderAll();
 }

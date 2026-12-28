@@ -30,15 +30,24 @@ import {
 } from "../autotile";
 import { Cell, drawMetatile, loadImage, MapCanvas, Rect } from "../components/MapCanvas";
 import { feTilesetPicker, feTilesetPreview } from "../components/TilesetPicker";
-import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
+import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feIconSelect, feWindow, showConfirmModal, showToast } from "../ui/components";
 import { IconName } from "../ui/icons";
 
 // ---------- Document shapes ----------
+
+type StatBonusKey = "hp" | "pow" | "skl" | "spd" | "def" | "res" | "lck" | "con";
+const BONUS_KEYS: readonly StatBonusKey[] = ["hp", "pow", "skl", "spd", "def", "res", "lck", "con"];
 
 interface Placement {
   unit: string;
   x: number;
   y: number;
+  faction?: "player" | "enemy" | "npc";
+  drop?: boolean;
+  level?: number;
+  bonuses?: Partial<Record<StatBonusKey, number>>;
+  spawn?: [number, number];
+  delay?: number;
 }
 interface Trigger {
   type: "area" | "switch";
@@ -369,6 +378,7 @@ export interface MapViewContext {
   ready: Promise<unknown>;
   workspace: () => WorkspaceState | null;
   saveState: () => void;
+  editClass?: (classId: number) => void;
 }
 
 export function renderMapEditor(ctx: MapViewContext): HTMLElement {
@@ -424,6 +434,8 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let sheetGrid = false;
   let stamp: { width: number; height: number; tiles: number[] } | null = null;
   let pickingRect = false;
+  const hiddenWaves = new Set<string>();
+  const expandedUnits = new Set<string>();
 
   const session = () => data.map!;
   const edit = () => session().edit;
@@ -432,7 +444,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   const brushes = () => data.brushes.get(tileset().id) ?? [];
   const terrainOf = (tile: number) => tileset().terrain[tile >> 2] ?? 0;
   const terrainName = (tile: number) => data.terrainNames[terrainOf(tile)] ?? `Terrain ${terrainOf(tile)}`;
-  const sheet = () => loadImage(assetUrl.tileset(tileset().id));
+  const sheet = () => loadImage(assetUrl.tileset(tileset().id, data.slug));
 
   // ----- Units -----
   const groups = () => ["player", ...Object.keys(edit().waves)];
@@ -440,7 +452,12 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   const unitsAt = (cell: Cell) =>
     floorIndex !== 0
       ? []
-      : groups().flatMap((g) => groupList(g).filter((p) => p.x === cell.x && p.y === cell.y).map((p) => ({ group: g, p })));
+      : groups()
+          .filter((g) => !hiddenWaves.has(g))
+          .flatMap((g) => groupList(g).filter((p) => p.x === cell.x && p.y === cell.y).map((p) => ({ group: g, p })));
+  const isEnemyUnit = (g: string, p: Placement) =>
+    (p.faction ?? data.units.units[p.unit]?.faction ?? (g === "player" ? "player" : "enemy")) !== "player";
+  const isReinforcementGroup = (g: string) => g !== "player" && !/^initial/i.test(g);
   const spriteUrl = (key: string, enemy: boolean): string | null => {
     const unit = data.units.units[key];
     const unitClass = data.catalog.classes.find((c) => c.id === unit?.class);
@@ -742,15 +759,18 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       showTriggers,
       showTerrain,
       units: onGround
-        ? groups().flatMap((g) =>
-            groupList(g).map((p) => ({
-              x: p.x,
-              y: p.y,
-              sprite: spriteUrl(p.unit, g !== "player"),
-              enemy: g !== "player",
-              selected: selected?.x === p.x && selected.y === p.y,
-            })),
-          )
+        ? groups()
+            .filter((g) => !hiddenWaves.has(g))
+            .flatMap((g) =>
+              groupList(g).map((p) => ({
+                x: p.x,
+                y: p.y,
+                sprite: spriteUrl(p.unit, isEnemyUnit(g, p)),
+                enemy: isEnemyUnit(g, p),
+                reinforcement: isReinforcementGroup(g),
+                selected: selected?.x === p.x && selected.y === p.y,
+              })),
+            )
         : [],
       areas: onGround
         ? edit().triggers.flatMap((t, i) =>
@@ -1025,14 +1045,30 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
 
   const removeButton = (onClick: () => void) => feButton("✕", { variant: "danger", title: "Remove", onClick });
 
-  const unitCard = (name: string, placement: Placement) => {
-    const enemy = name !== "player";
+  const unitCard = (name: string, placement: Placement, index: number, autoExpand = false) => {
+    const enemy = isEnemyUnit(name, placement);
+    const faction = placement.faction ?? data.units.units[placement.unit]?.faction ?? (name === "player" ? "player" : "enemy");
+    const reinforce = isReinforcementGroup(name);
+    const drops = Boolean(placement.drop || data.units.units[placement.unit]?.drop);
+    const tmpl = data.units.units[placement.unit];
+    const unitClass = data.catalog.classes.find((c) => c.id === tmpl?.class);
+    const charInfo = data.catalog.characters.find((c) => c.id === tmpl?.character);
+    const effectiveLevel = placement.level ?? tmpl?.level ?? 1;
+    const hasBonuses = Boolean(placement.bonuses && Object.values(placement.bonuses).some((v) => v && v !== 0));
+    const unitKey = `${name}:${index}`;
+    const isExpanded = autoExpand || expandedUnits.has(unitKey);
+    const isAtCursor = selected?.x === placement.x && selected?.y === placement.y;
+
     const coordinate = (axis: "x" | "y") => {
       const node = input(
         placement[axis],
         (v) => {
           const limit = (axis === "x" ? edit().floors[0].grid.width : edit().floors[0].grid.height) - 1;
-          mutate(() => (placement[axis] = Math.min(limit, Math.max(0, Math.round(Number(v)) || 0))));
+          const next = Math.min(limit, Math.max(0, Math.round(Number(v)) || 0));
+          mutate(() => {
+            placement[axis] = next;
+            selected = { x: placement.x, y: placement.y };
+          });
         },
         "number",
       );
@@ -1040,13 +1076,150 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       node.title = axis.toUpperCase();
       return node;
     };
-    return el(
-      "div",
-      { class: enemy ? "fe-unit-card fe-unit-card--enemy" : "fe-unit-card" },
-      sprite(placement.unit, enemy),
-      el("div", {}, el("strong", {}, placement.unit), row(coordinate("x"), coordinate("y"))),
-      removeButton(() => mutate(() => removeUnit(name, placement))),
+
+    const levelInput = input(
+      effectiveLevel,
+      (v) => {
+        const next = Math.min(20, Math.max(1, Math.round(Number(v)) || 1));
+        mutate(() => {
+          if (tmpl && next === tmpl.level) delete placement.level;
+          else placement.level = next;
+        });
+      },
+      "number",
     );
+    levelInput.classList.add("fe-coord");
+
+    const dropCheck = el("input", { type: "checkbox" });
+    dropCheck.checked = Boolean(placement.drop);
+    dropCheck.addEventListener("change", () => {
+      mutate(() => {
+        if (dropCheck.checked) placement.drop = true;
+        else delete placement.drop;
+      });
+    });
+
+    const bonusInputs = BONUS_KEYS.map((stat) => {
+      const val = placement.bonuses?.[stat] ?? 0;
+      const box = input(
+        val,
+        (raw) => {
+          const num = Math.max(-30, Math.min(30, Math.round(Number(raw)) || 0));
+          mutate(() => {
+            const next = { ...(placement.bonuses ?? {}) };
+            if (num === 0) delete next[stat];
+            else next[stat] = num;
+            if (Object.keys(next).length) placement.bonuses = next;
+            else delete placement.bonuses;
+          });
+        },
+        "number",
+      );
+      return el("div", { class: "fe-bonus-cell" }, el("label", {}, stat), box);
+    });
+
+    const invItems = (tmpl?.items ?? []).map((itemKey) => {
+      const itemId = data.items.items[itemKey]?.id;
+      const itemInfo = data.catalog.items.find((i) => i.id === itemId);
+      return el(
+        "span",
+        { class: "showcase-row", style: "gap: 4px; font-size: 12px;" },
+        itemId ? el("img", { class: "fe-sprite", src: assetUrl.itemIcon(itemId), width: "16", height: "16", alt: "" }) : null,
+        itemInfo?.name ?? itemKey,
+      );
+    });
+
+    const cardClass = [
+      "fe-unit-accordion",
+      faction === "npc" ? "fe-unit-accordion--npc" : enemy ? "fe-unit-accordion--enemy" : "",
+      isAtCursor ? "is-selected" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const header = el(
+      "div",
+      {
+        class: "fe-unit-accordion__header",
+        style: reinforce ? "opacity: 0.88;" : undefined,
+        onClick: (e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          if (!autoExpand) {
+            if (expandedUnits.has(unitKey)) expandedUnits.delete(unitKey);
+            else expandedUnits.add(unitKey);
+          }
+          selected = { x: placement.x, y: placement.y };
+          renderAll();
+        },
+      },
+      sprite(placement.unit, enemy),
+      el(
+        "div",
+        { class: "fe-unit-accordion__title" },
+        row(
+          el("strong", {}, placement.unit),
+          el("span", { style: "font-size: 12px; color: var(--fe-gold-bright);" }, `Lv.${effectiveLevel}`),
+          reinforce ? feBadge("REINFORCE", "saphryn") : null,
+          drops ? feBadge("DROP", "npc") : null,
+          hasBonuses ? feBadge("BONUS", "flag") : null,
+        ),
+        el(
+          "div",
+          { class: "fe-unit-accordion__sub" },
+          `${charInfo?.name ?? `Char #${tmpl?.character ?? "?"}`} • ${unitClass?.name ?? `Class #${tmpl?.class ?? "?"}`} • (${placement.x}, ${placement.y})`,
+        ),
+      ),
+      row(
+        !autoExpand ? el("span", { style: "font-size: 12px; color: var(--fe-text-dim);" }, isExpanded ? "▾" : "▸") : null,
+        removeButton(() => mutate(() => removeUnit(name, placement))),
+      ),
+    );
+
+    const body = isExpanded
+      ? el(
+          "div",
+          { class: "fe-unit-accordion__body" },
+          row(
+            el("span", { class: "fe-label", style: "margin: 0;" }, "Class:"),
+            el("span", { style: "font-size: 13px;" }, unitClass ? `${unitClass.name} (#${unitClass.id})` : "Unknown"),
+            unitClass && ctx.editClass
+              ? feButton("Edit Class →", {
+                  variant: "primary",
+                  onClick: () => ctx.editClass!(unitClass.id),
+                })
+              : null,
+          ),
+          row(
+            el("span", { class: "fe-label", style: "margin: 0;" }, "Pos:"),
+            el("span", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "X"),
+            coordinate("x"),
+            el("span", { style: "font-size: 12px; color: var(--fe-text-dim);" }, "Y"),
+            coordinate("y"),
+          ),
+          row(
+            el("span", { class: "fe-label", style: "margin: 0;" }, "Map Level:"),
+            levelInput,
+            tmpl && placement.level !== undefined ? note(`(template: ${tmpl.level})`) : null,
+          ),
+          el("label", { class: "fe-check-row", style: "font-size: 12px;" }, dropCheck, "Drop last item on defeat"),
+          el(
+            "div",
+            { class: "showcase-col", style: "gap: 4px;" },
+            el("div", { class: "fe-label", style: "margin: 0;" }, "Map Stat Bonuses"),
+            el("div", { class: "fe-bonus-grid" }, ...bonusInputs),
+          ),
+          invItems.length
+            ? el(
+                "div",
+                { class: "showcase-col", style: "gap: 4px;" },
+                el("div", { class: "fe-label", style: "margin: 0;" }, "Inventory"),
+                el("div", { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" }, ...invItems),
+              )
+            : null,
+        )
+      : null;
+
+    return el("div", { class: cardClass }, header, body);
   };
 
   const selectionPanel = (): Child[] => {
@@ -1065,8 +1238,11 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         input(tile, (v) => mutate(() => (grid.tiles[at] = Math.min(1023, Math.max(0, Number(v) >> 2)) * 4)), "number"),
       ),
       ...unitsAt(selected).flatMap(({ group: g, p }) => [
-        feBadge(g === "player" ? "PLAYER" : `WAVE ${g}`, g === "player" ? "player" : "enemy"),
-        unitCard(g, p),
+        feBadge(
+          g === "player" ? "PLAYER" : isReinforcementGroup(g) ? `REINFORCE: ${g}` : `START: ${g}`,
+          g === "player" ? "player" : isReinforcementGroup(g) ? "saphryn" : "enemy",
+        ),
+        unitCard(g, p, groupList(g).indexOf(p), true),
       ]),
       ...triggers.map((t) => triggerRow(t)),
     ];
@@ -1075,11 +1251,18 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   const newUnitModal = () => {
     const enemy = group !== "player";
     const key = input(enemy ? "soldier" : "hero");
-    const unitClass = select(
-      data.catalog.classes.map((c) => [String(c.id), `${c.id} — ${c.name}`]),
-      enemy ? "63" : "2",
-      () => preview(),
-    );
+    const faction = enemy ? "enemy" : "player";
+    const unitClass = feIconSelect({
+      options: data.catalog.classes.map((c) => ({
+        value: String(c.id),
+        label: c.name,
+        meta: `#${c.id}`,
+        iconUrl: c.spriteId !== undefined ? assetUrl.mapSprite(c.spriteId, faction, data.slug) : undefined,
+      })),
+      value: enemy ? "63" : "2",
+      iconScale: 2,
+      onChange: () => preview(),
+    });
     const generic: Array<[string, string]> = [["128", "Generic (128)"]];
     const character = select(
       [...generic, ...data.catalog.characters.filter((c) => c.id !== 128).map((c): [string, string] => [String(c.id), `${c.id} — ${c.name}`])],
@@ -1087,16 +1270,22 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       () => undefined,
     );
     const level = input(1, undefined, "number");
-    const weapon = select(
-      [["", "(no weapon)"], ...data.catalog.items.map((i): [string, string] => [String(i.id), i.name ?? `Item ${i.id}`])],
-      "",
-      () => undefined,
-    );
+    const slotControls = [0, 1, 2, 3].map((idx) => {
+      const sel = select(
+        [["", idx === 0 ? "(no weapon)" : "(empty)"], ...data.catalog.items.filter((i) => i.id < 0xbd).map((i): [string, string] => [String(i.id), i.name ?? `Item ${i.id}`])],
+        "",
+        () => undefined,
+      );
+      const uses = input("", undefined, "number");
+      uses.placeholder = "Full";
+      uses.style.width = "64px";
+      return { sel, uses };
+    });
     const shown = el("span", { class: "fe-sprite-box" });
     const preview = () => {
-      const spriteId = data.catalog.classes.find((c) => c.id === Number(unitClass.value))?.spriteId;
+      const spriteId = data.catalog.classes.find((c) => c.id === Number(unitClass.getValue()))?.spriteId;
       shown.replaceChildren(
-        spriteId === undefined ? "" : el("img", { class: "fe-sprite", src: assetUrl.mapSprite(spriteId, enemy ? "enemy" : "player"), alt: "" }),
+        spriteId === undefined ? "" : el("img", { class: "fe-sprite", src: assetUrl.mapSprite(spriteId, enemy ? "enemy" : "player", data.slug), alt: "" }),
       );
     };
     preview();
@@ -1104,8 +1293,10 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       const name = key.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
       if (!name || data.units.units[name]) throw new Error("Unit keys must be new and non-empty");
       const items: string[] = [];
-      if (weapon.value) {
-        const id = Number(weapon.value);
+      const itemUses: Record<string, number> = {};
+      for (const { sel, uses } of slotControls) {
+        if (!sel.value) continue;
+        const id = Number(sel.value);
         let item = Object.keys(data.items.items).find((k) => data.items.items[k].id === id);
         if (!item) {
           const label = data.catalog.items.find((i) => i.id === id)?.name ?? "";
@@ -1113,14 +1304,20 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           if (data.items.items[item]) item = `item_${id}`;
           data.items = await api.putItems(data.slug, { format: 1, items: { ...data.items.items, [item]: { id } } });
         }
+        const slotIdx = items.length;
         items.push(item);
+        const u = Number(uses.value);
+        if (uses.value.trim() !== "" && Number.isInteger(u) && u >= 1 && u <= 255) {
+          itemUses[String(slotIdx)] = u;
+        }
       }
       const portraitId = data.catalog.characters.find((c) => c.id === Number(character.value))?.portraitId;
       const unit = {
         character: Number(character.value),
-        class: Number(unitClass.value),
+        class: Number(unitClass.getValue()),
         level: Math.min(20, Math.max(1, Math.round(Number(level.value)) || 1)),
         items,
+        ...(Object.keys(itemUses).length ? { itemUses } : {}),
         ...(!enemy && portraitId && portraitId < 256 ? { portrait: portraitId } : {}),
       };
       data.units = await api.putUnits(data.slug, { format: 1, units: { ...data.units.units, [name]: unit } });
@@ -1135,10 +1332,10 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           { class: "showcase-col", style: "gap: 8px;" },
           row(shown, el("span", {}, enemy ? "Enemy unit" : "Player unit")),
           field("Key", key),
-          field("Class", unitClass),
+          field("Class", unitClass.element),
           field("Character", character),
           field("Level", level),
-          field("Weapon", weapon),
+          ...slotControls.map(({ sel, uses }, idx) => field(`Item ${idx + 1} / Uses`, row(sel, uses))),
         ),
       ],
       { onOkay: () => void create().catch(fail) },
@@ -1199,13 +1396,34 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       templates.length ? note(`Unit tool places "${template}". Drag to move, right-click to remove.`) : note("No unit templates yet."),
       ...groups().flatMap((g) => {
         const list = groupList(g);
+        const visible = !hiddenWaves.has(g);
+        const visBox = el("input", { type: "checkbox", title: "Show/hide this wave on the map canvas" });
+        visBox.checked = visible;
+        visBox.addEventListener("change", () => {
+          if (visBox.checked) hiddenWaves.delete(g);
+          else hiddenWaves.add(g);
+          renderAll();
+        });
         return [
-          row(
-            feBadge(g === "player" ? `PLAYER (${list.length})` : `WAVE ${g} (${list.length})`, g === "player" ? "player" : "enemy"),
+          el(
+            "div",
+            { class: "fe-wave-header" },
+            row(
+              el("label", { class: "fe-check-row", style: "margin: 0;" }, visBox),
+              feBadge(
+                g === "player"
+                  ? `PLAYER (${list.length})`
+                  : isReinforcementGroup(g)
+                    ? `REINFORCE: ${g} (${list.length})`
+                    : `START: ${g} (${list.length})`,
+                g === "player" ? "player" : isReinforcementGroup(g) ? "saphryn" : "enemy",
+              ),
+              !visible ? feBadge("HIDDEN", "flag") : null,
+            ),
             g !== "player" ? removeButton(() => mutate(() => delete edit().waves[g])) : null,
           ),
           list.length ? null : note("Empty: a script that loads an empty group will not build."),
-          ...list.map((p) => unitCard(g, p)),
+          ...list.map((p, idx) => unitCard(g, p, idx, false)),
         ];
       }),
     ];

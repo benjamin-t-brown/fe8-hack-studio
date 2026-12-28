@@ -23,7 +23,7 @@ export interface WorkspaceState {
 }
 
 export interface Catalog {
-  items: Array<{ id: number; name?: string }>;
+  items: Array<{ id: number; name?: string; uses?: number }>;
   characters: Array<{ id: number; name: string; portraitId: number }>;
   classes: Array<{ id: number; name: string; spriteId: number }>;
   portraits: Array<{ id: number }>;
@@ -58,7 +58,11 @@ export interface UnitTemplate {
   character: number;
   class: number;
   level: number;
+  faction?: "player" | "enemy" | "npc";
+  drop?: boolean;
   items?: string[];
+  /** Optional per-slot starting uses (slot index "0".."3" -> uses). */
+  itemUses?: Record<string, number>;
   portrait?: number;
   ai?: number[];
 }
@@ -88,12 +92,14 @@ export interface CampaignChapter {
   /** Null follows the campaign order; "end" finishes the campaign. */
   next: string | null;
   branches: Array<{ flag: string; next: string }>;
+  openingScript?: string | null;
   opening: Array<Record<string, unknown>>;
 }
 
 export interface Campaign {
   name: string;
   chapters: CampaignChapter[];
+  features?: Record<string, boolean>;
 }
 
 export interface ItemFields {
@@ -163,27 +169,73 @@ export interface TilesetConfig {
   brushes: Brush[];
 }
 
+export interface TilesetPalette {
+  tileset: number;
+  paletteAsset: number;
+  shared: number[];
+  vanilla: string[];
+  colors: string[];
+  edited: boolean;
+}
+
 export interface ScriptList {
   /** `chapter` is the chapter a script file belongs to; null for helper files. */
   scripts: Array<{ name: string; chapter: string | null }>;
   chapters: Array<{ id: string; script: string }>;
+  functions?: Array<{ name: string; file: string; trigger: string | null }>;
 }
 
 export interface ScriptDiagnostic {
   line: number;
   col: number;
   endCol: number;
-  severity: "error" | "warning";
+  severity: "error" | "warning" | "info";
   message: string;
+}
+
+export interface StagePortrait {
+  slot: string;
+  speaker: string;
+  portrait: number | null;
+}
+
+export interface StageEvent {
+  kind:
+    | "showPortrait"
+    | "movePortrait"
+    | "removePortrait"
+    | "clearPortraits"
+    | "fadeIn"
+    | "fadeOut"
+    | "setBackground"
+    | "clearBackground"
+    | "wait"
+    | "loadUnits"
+    | "moveUnit"
+    | "camera";
+  unit?: string;
+  slot?: string | null;
+  target?: string;
+  speed?: number;
+  bg?: number;
+  ms?: number;
+  wave?: string;
+  x?: number;
+  y?: number;
+  inline?: boolean;
+  immediate?: boolean;
 }
 
 export interface StageLine {
   line: number;
-  speaker: string;
+  speaker: string | null;
   emote: string;
   portrait: number | null;
   pages: string[];
   options?: string[];
+  cast?: StagePortrait[];
+  action?: string;
+  event?: StageEvent;
 }
 
 export interface LintResult {
@@ -193,6 +245,7 @@ export interface LintResult {
     name: string;
     trigger: string | null;
     line: number;
+    stage?: StageLine[];
     code: Array<{ offset: number; text: string; words: string[] }>;
   }>;
 }
@@ -202,6 +255,8 @@ export interface ScriptCatalog {
   conditionals: Array<{ name: string; doc: string }>;
   triggers: string[];
   emotes: string[];
+  portraitSlots: string[];
+  backgrounds?: Array<{ id: number; key: string; name: string }>;
   units: Array<{ name: string; portrait: number | null; project: boolean }>;
   portraits: number[];
   waves: string[];
@@ -209,6 +264,112 @@ export interface ScriptCatalog {
   globalFlags: string[];
   chapters: string[];
   helpers: string[];
+}
+
+export interface CharacterBaseStats {
+  hp: number;
+  pow: number;
+  skl: number;
+  spd: number;
+  def: number;
+  res: number;
+  lck: number;
+  con: number;
+}
+
+export interface CharacterGrowths {
+  hp: number;
+  pow: number;
+  skl: number;
+  spd: number;
+  def: number;
+  res: number;
+  lck: number;
+}
+
+export interface CharacterFields {
+  name: string;
+  description: string;
+  defaultClass: number;
+  portraitId: number;
+  affinity: number;
+  baseLevel: number;
+  baseStats: CharacterBaseStats;
+  growths: CharacterGrowths;
+  weaponRanks: number[];
+  attributes: number;
+}
+
+export interface CharacterDoc extends CharacterFields {
+  id: number;
+  status: "vanilla" | "edited" | "new";
+}
+
+export interface CharacterCatalog {
+  characters: CharacterDoc[];
+  nextId: number | null;
+  freePlayerSlots: number;
+}
+
+export interface ClassBattleAnim {
+  weaponType: number;
+  isWeaponType: boolean;
+  animId: number;
+  animName: string;
+}
+
+export interface ClassFields {
+  name: string;
+  description: string;
+  promotion: number;
+  spriteId: number;
+  slowWalking: number;
+  defaultPortrait: number;
+  baseStats: { hp: number; pow: number; skl: number; spd: number; def: number; res: number; con: number; mov: number };
+  maxStats: { hp: number; pow: number; skl: number; spd: number; def: number; res: number; con: number };
+  growths: { hp: number; pow: number; skl: number; spd: number; def: number; res: number; lck: number };
+  promoGains: { hp: number; pow: number; skl: number; spd: number; def: number; res: number };
+  attributes: number;
+  weaponRanks: number[];
+}
+
+export interface ClassDoc extends ClassFields {
+  id: number;
+  battleAnims: ClassBattleAnim[];
+  status: "vanilla" | "edited";
+}
+
+export interface ClassCatalog {
+  classes: ClassDoc[];
+}
+
+export interface BattleAnimFrames {
+  width: number;
+  height: number;
+  images: string[];
+  frames: Array<{ duration: number; image: number }>;
+  hitFrame: number | null;
+}
+
+export interface PortraitAsset {
+  id: number;
+  name: string;
+  status: "vanilla" | "edited" | "new";
+  hasMini: boolean;
+}
+
+export interface SpriteAsset {
+  id: number;
+  name: string;
+  size: number;
+  status: "vanilla" | "edited" | "new";
+}
+
+export interface ProjectAssets {
+  portraits: PortraitAsset[];
+  sprites: SpriteAsset[];
+  nextPortraitId: number | null;
+  nextSpriteId: number | null;
 }
 
 export interface BuildResult {
@@ -270,6 +431,17 @@ export const api = {
     request<LintResult>("POST", `${project(slug)}/scripts/lint`, { name, source }),
   scriptCatalog: (slug: string, name: string | null) =>
     request<ScriptCatalog>("GET", `${project(slug)}/scripts/catalog${name ? `?name=${encodeURIComponent(name)}` : ""}`),
+  getAssets: (slug: string) => request<ProjectAssets>("GET", `${project(slug)}/assets`),
+  importPortrait: (
+    slug: string,
+    body: { name: string; id?: number; pngBase64: string; registerSpeaker?: boolean },
+  ) => request<PortraitAsset & { speaker?: string | null }>("POST", `${project(slug)}/portraits`, body),
+  deletePortrait: (slug: string, id: number) => request<{ deleted: number }>("DELETE", `${project(slug)}/portraits/${id}`),
+  importSprite: (
+    slug: string,
+    body: { name: string; id?: number; size?: number; pngBase64: string },
+  ) => request<SpriteAsset>("POST", `${project(slug)}/sprites`, body),
+  deleteSprite: (slug: string, id: number) => request<{ deleted: number }>("DELETE", `${project(slug)}/sprites/${id}`),
   getCatalog: (slug: string) => request<Catalog>("GET", `${project(slug)}/catalog`),
   getFolders: (slug: string) => request<Record<string, FolderNode[]>>("GET", `${project(slug)}/folders`),
   putFolders: (slug: string, folders: Record<string, FolderNode[]>) =>
@@ -283,22 +455,40 @@ export const api = {
   getItems: (slug: string) => request<ItemsFile>("GET", `${project(slug)}/items`),
   putItems: (slug: string, data: ItemsFile) => request<ItemsFile>("PUT", `${project(slug)}/items`, data),
   getCampaign: (slug: string) => request<Campaign>("GET", `${project(slug)}/campaign`),
-  putCampaign: (slug: string, chapters: CampaignChapter[]) =>
-    request<Campaign>("PUT", `${project(slug)}/campaign`, { chapters }),
+  putCampaign: (slug: string, chapters: CampaignChapter[], features?: Record<string, boolean>) =>
+    request<Campaign>("PUT", `${project(slug)}/campaign`, features ? { chapters, features } : { chapters }),
   getItemCatalog: (slug: string) => request<ItemCatalog>("GET", `${project(slug)}/item-catalog`),
   createItem: (slug: string, fields: Partial<ItemFields> & { template: number }) =>
     request<ItemDoc>("POST", `${project(slug)}/items`, fields),
   putItem: (slug: string, id: number, fields: Partial<ItemFields>) =>
     request<ItemDoc>("PUT", `${project(slug)}/items/${id}`, fields),
   deleteItem: (slug: string, id: number) => request<unknown>("DELETE", `${project(slug)}/items/${id}`),
-  build: (slug: string, chapter?: string | null) =>
-    request<BuildResult>("POST", `${project(slug)}/build${chapter ? `?chapter=${encodeURIComponent(chapter)}` : ""}`, {}),
+  getCharacterCatalog: (slug: string) => request<CharacterCatalog>("GET", `${project(slug)}/character-catalog`),
+  createCharacter: (slug: string, body: Partial<CharacterFields> & { id?: number }) =>
+    request<CharacterDoc>("POST", `${project(slug)}/characters`, body),
+  putCharacter: (slug: string, id: number, patch: Partial<CharacterFields>) =>
+    request<CharacterDoc>("PUT", `${project(slug)}/characters/${id}`, patch),
+  deleteCharacter: (slug: string, id: number) => request<CharacterDoc>("DELETE", `${project(slug)}/characters/${id}`),
+  getClassCatalog: (slug: string) => request<ClassCatalog>("GET", `${project(slug)}/class-catalog`),
+  putClass: (slug: string, id: number, patch: Partial<ClassFields>) =>
+    request<ClassDoc>("PUT", `${project(slug)}/classes/${id}`, patch),
+  deleteClass: (slug: string, id: number) => request<ClassDoc>("DELETE", `${project(slug)}/classes/${id}`),
+  getBattleAnimFrames: (animId: number, faction: "player" | "enemy" | "npc", mode: number) =>
+    request<BattleAnimFrames>("GET", `/sprites/battle/${animId}/frames?faction=${faction}&mode=${mode}`),
+  build: (slug: string, chapter?: string | null, playtest = false) => {
+    const params = new URLSearchParams();
+    if (chapter) params.set("chapter", chapter);
+    if (playtest) params.set("playtest", "1");
+    const qs = params.toString();
+    return request<BuildResult>("POST", `${project(slug)}/build${qs ? `?${qs}` : ""}`, {});
+  },
   launchNative: (slug: string, chapter?: string | null) =>
     request<NativeLaunch>("POST", `${project(slug)}/launch-native`, chapter ? { chapter } : {}),
   getProjectTilesets: (slug: string) =>
     request<Array<TilesetInfo & { terrain: number[] }>>("GET", `${project(slug)}/tilesets`),
   getBrushes: (slug: string, tileset: number) => request<Brush[]>("GET", `${project(slug)}/tilesets/${tileset}/brushes`),
   getTerrainNames: (slug: string) => request<string[]>("GET", `${project(slug)}/terrain-names`),
+  getBackgrounds: () => request<Array<{ id: number; key: string; name: string }>>("GET", "/backgrounds"),
   getTerrains: (slug: string) => request<TerrainsData>("GET", `${project(slug)}/terrains`),
   putTerrains: (slug: string, terrains: TerrainsData["terrains"]) =>
     request<TerrainsData>("PUT", `${project(slug)}/terrains`, { terrains }),
@@ -306,12 +496,32 @@ export const api = {
     request<TilesetConfig>("GET", `${project(slug)}/tileset-configs/${tileset}`),
   putTilesetConfig: (slug: string, tileset: number, config: Pick<TilesetConfig, "terrain" | "brushes">) =>
     request<TilesetConfig>("PUT", `${project(slug)}/tileset-configs/${tileset}`, config),
+  getTilesetPalette: (slug: string, tileset: number) =>
+    request<TilesetPalette>("GET", `${project(slug)}/tileset-palettes/${tileset}`),
+  putTilesetPalette: (slug: string, tileset: number, colors: string[] | null) =>
+    request<TilesetPalette>("PUT", `${project(slug)}/tileset-palettes/${tileset}`, { colors }),
 };
 
 export const assetUrl = {
-  tileset: (id: number) => `/api/tilesets/${id}.png`,
-  mapSprite: (id: number, faction: "player" | "enemy" | "npc") => `/api/sprites/map/${id}.png?faction=${faction}`,
-  portrait: (id: number) => `/api/portraits/${id}.png`,
+  tileset: (id: number, slug?: string | null, rev?: number) => {
+    const base = slug ? `/api/projects/${encodeURIComponent(slug)}/tilesets/${id}.png` : `/api/tilesets/${id}.png`;
+    return rev ? `${base}?v=${rev}` : base;
+  },
+  mapSprite: (id: number, faction: "player" | "enemy" | "npc", slug?: string | null, rev?: number, frame?: number) => {
+    const base = slug && !frame ? `/api/projects/${encodeURIComponent(slug)}/sprites/map/${id}.png` : `/api/sprites/map/${id}.png`;
+    const params = [`faction=${faction}`, frame ? `frame=${frame}` : "", rev ? `v=${rev}` : ""].filter(Boolean).join("&");
+    return `${base}?${params}`;
+  },
+  battleAnim: (animId: number, faction: "player" | "enemy" | "npc", mode = 8) =>
+    `/api/sprites/battle/${animId}.png?faction=${faction}&mode=${mode}`,
+  movingSpriteStrip: (classId: number, faction: "player" | "enemy" | "npc") =>
+    `/api/sprites/moving/${classId}.png?faction=${faction}`,
+  portrait: (id: number, slug?: string | null, mini = false, rev?: number) => {
+    const base = slug ? `/api/projects/${encodeURIComponent(slug)}/portraits/${id}.png` : `/api/portraits/${id}.png`;
+    const params = [mini ? "mini=1" : "", rev ? `v=${rev}` : ""].filter(Boolean).join("&");
+    return params ? `${base}?${params}` : base;
+  },
   itemIcon: (id: number) => `/api/icons/item/${id}.png`,
   affinityIcon: (id: number) => `/api/icons/affinity/${id}.png`,
+  background: (id: number) => `/api/backgrounds/${id}.png`,
 };

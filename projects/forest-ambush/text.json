@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "strings": {
+    "ch01_title": {
+      "msg": 352,
+      "text": "Forest Ambush"
+    },
+    "ch01_objective": {
+      "msg": 418,
+      "text": "Defeat all bandits"
+    },
+    "ch01_goal": {
+      "msg": 413,
+      "text": "Rout foe"
+    },
+    "ch02_title": {
+      "msg": 388,
+      "text": "Chapter 2 Test"
+    },
+    "ch02_objective": {
+      "msg": 448,
+      "text": "Defeat all enemies"
+    },
+    "ch02_goal": {
+      "msg": 414,
+      "text": "Rout"
+    }
+  },
+  "dialogue": {}
+}

@@ -27,8 +27,26 @@ const fadeIn = (speed?: string) => {};
 /** Fade out to black (speed 1-64, default 16). */
 const fadeOut = (speed?: string) => {};
 
+/** Show an FE8 conversation background (by name like `castle_hall` or id 0-53). */
+const setBackground = (bg: string) => {};
+
+/** Clear the conversation background and return to the map. */
+const clearBackground = () => {};
+
 /** Start a song by FE8 song id. */
 const playBgm = (song: string) => {};
+
+/** Show a unit's portrait in a slot (`farLeft`, `midLeft`, `left`, `right`, `midRight`, `farRight`, `farFarLeft`, `farFarRight`). */
+const showPortrait = (unit: string, slot?: string) => {};
+
+/** Slide an on-screen unit's portrait to another slot. */
+const movePortrait = (unit: string, slot: string) => {};
+
+/** Remove a portrait from the scene by unit name or slot name. */
+const removePortrait = (unitOrSlot: string) => {};
+
+/** Remove all portraits currently on screen. */
+const clearPortraits = () => {};
 
 /** Set a chapter flag. */
 const setFlag = (flag: string) => {};
@@ -51,7 +69,13 @@ export const commands = {
   waitMs,
   fadeIn,
   fadeOut,
+  setBackground,
+  clearBackground,
   playBgm,
+  showPortrait,
+  movePortrait,
+  removePortrait,
+  clearPortraits,
   setFlag,
   setGlobalFlag,
   showChoice,

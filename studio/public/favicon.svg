@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- Outer border (#0a0f20) -->
+  <rect x="0" y="0" width="16" height="16" fill="#0a0f20"/>
+  <!-- Gold fill (#e0b038) -->
+  <rect x="1" y="1" width="14" height="14" fill="#e0b038"/>
+  <!-- Top & left bright bevel (#ffe878) -->
+  <rect x="1" y="1" width="14" height="1" fill="#ffe878"/>
+  <rect x="1" y="1" width="1" height="14" fill="#ffe878"/>
+  <!-- Bottom & right dark bevel (#946818) -->
+  <rect x="2" y="14" width="13" height="1" fill="#946818"/>
+  <rect x="14" y="2" width="1" height="13" fill="#946818"/>
+  <!-- Pixel "F" (#101830) -->
+  <rect x="3" y="4" width="2" height="7" fill="#101830"/>
+  <rect x="3" y="4" width="4" height="1" fill="#101830"/>
+  <rect x="3" y="7" width="3" height="1" fill="#101830"/>
+  <!-- Pixel "E" (#101830) -->
+  <rect x="9" y="4" width="2" height="7" fill="#101830"/>
+  <rect x="9" y="4" width="4" height="1" fill="#101830"/>
+  <rect x="9" y="7" width="3" height="1" fill="#101830"/>
+  <rect x="9" y="10" width="4" height="1" fill="#101830"/>
+</svg>

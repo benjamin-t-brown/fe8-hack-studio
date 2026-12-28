@@ -493,7 +493,20 @@
       "parentId": null
     }
   ],
-  "scripts": [],
+  "scripts": [
+    {
+      "id": "test1",
+      "name": "test1",
+      "kind": "asset",
+      "parentId": "dir_1798405204697"
+    },
+    {
+      "id": "dir_1798405204697",
+      "name": "utilities",
+      "kind": "folder",
+      "parentId": null
+    }
+  ],
   "items": [],
   "units": [],
   "portraits": [],

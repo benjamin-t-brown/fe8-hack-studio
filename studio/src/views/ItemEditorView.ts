@@ -4,6 +4,7 @@
  */
 import { api, assetUrl, FolderNode, ItemCatalog, ItemDoc, ItemFields } from "../api";
 import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
+import { loadViewState, saveViewState } from "../ui/persist";
 
 type Filter = "all" | "edited" | "new";
 
@@ -59,8 +60,10 @@ export function renderItemEditor(slug: string | null, ready: Promise<unknown>): 
 }
 
 function mount(root: HTMLElement, slug: string, catalog: ItemCatalog, stored: FolderNode[]): void {
-  const view = views.get(slug) ?? { selected: 1, filter: "all" as Filter, collapsed: new Set<string>() };
+  const persisted = loadViewState(slug, "items", { selected: 1, filter: "all" as Filter });
+  const view = views.get(slug) ?? { selected: persisted.selected, filter: persisted.filter, collapsed: new Set<string>() };
   views.set(slug, view);
+  const persist = () => saveViewState(slug, "items", { selected: view.selected, filter: view.filter });
 
   const current = () => catalog.items.find((i) => i.id === view.selected) ?? catalog.items[0];
 
@@ -115,6 +118,7 @@ function mount(root: HTMLElement, slug: string, catalog: ItemCatalog, stored: Fo
     onSelect: (node) => {
       if (node?.kind !== "asset") return;
       view.selected = Number(node.id.slice("item_".length));
+      persist();
       renderDetail();
     },
     onChange: saveFolders,
@@ -138,6 +142,7 @@ function mount(root: HTMLElement, slug: string, catalog: ItemCatalog, stored: Fo
             class: view.filter === filter ? "fe-tab is-active" : "fe-tab",
             onClick: () => {
               view.filter = filter;
+              persist();
               renderList();
             },
           },

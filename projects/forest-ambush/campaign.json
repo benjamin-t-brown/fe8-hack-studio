@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "name": "Forest Ambush",
+  "chapters": [
+    "ch02",
+    "ch01"
+  ],
+  "features": {
+    "defaultFastConfig": true
+  }
+}

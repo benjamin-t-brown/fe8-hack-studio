@@ -73,17 +73,43 @@ export const rpgscript = [language, syntaxHighlighting(highlight), theme];
 /** `seth` -> `Seth`; unit names are matched case-insensitively by the compiler. */
 export const displayName = (name: string) => name.replace(/(^|[\s_-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 
-function portraitImage(id: number): HTMLImageElement {
-  return el("img", { class: "fe-portrait-thumb", src: assetUrl.portrait(id), alt: `portrait ${id}`, width: "80", height: "72" });
+function portraitImage(id: number, slug?: string | null): HTMLImageElement {
+  return el("img", { class: "fe-portrait-thumb", src: assetUrl.portrait(id, slug), alt: `portrait ${id}`, width: "80", height: "72" });
+}
+
+function backgroundImage(id: number): HTMLImageElement {
+  return el("img", { class: "fe-portrait-thumb", src: assetUrl.background(id), alt: `background ${id}`, width: "180", height: "120" });
 }
 
 /** Values completed for argument `index` of a command. */
-function argumentOptions(catalog: ScriptCatalog, command: string, args: string[]): Completion[] {
+function argumentOptions(catalog: ScriptCatalog, command: string, args: string[], slug?: string | null): Completion[] {
   const index = args.length - 1;
   const list = (values: string[], type: string) => values.map((label) => ({ label, type }));
   const units = () => catalog.units.map((u) => ({ label: u.name, type: "variable", boost: u.project ? 2 : 0 }));
+  const portraitUnits = () =>
+    catalog.units
+      .filter((u) => u.portrait)
+      .map((u) => ({
+        label: displayName(u.name),
+        type: "class",
+        detail: `portrait ${u.portrait}`,
+        info: () => portraitImage(u.portrait!, slug),
+        boost: u.project ? 2 : 0,
+      }));
+  const slots = () => list(catalog.portraitSlots ?? [], "enum");
   if (command === "loadUnits" && index === 0) return list(catalog.waves, "variable");
   if ((command === "moveUnit" || command === "camera") && index === 0) return units();
+  if ((command === "showPortrait" || command === "movePortrait") && index === 0) return portraitUnits();
+  if ((command === "showPortrait" || command === "movePortrait") && index === 1) return slots();
+  if (command === "removePortrait" && index === 0) return [...portraitUnits(), ...slots()];
+  if (command === "setBackground" && index === 0) {
+    return (catalog.backgrounds ?? []).map((b) => ({
+      label: b.key,
+      type: "enum",
+      detail: `${b.name} (#${b.id})`,
+      info: () => backgroundImage(b.id),
+    }));
+  }
   if (command === "setFlag") return list(catalog.flags, "constant");
   if (command === "setGlobalFlag") return list(catalog.globalFlags, "constant");
   if (command === "nextChapter") return list(index === 0 ? [...catalog.chapters, "title"] : ["noSave"], "constant");
@@ -94,7 +120,7 @@ function argumentOptions(catalog: ScriptCatalog, command: string, args: string[]
   return [];
 }
 
-export function rpgscriptCompletion(getCatalog: () => ScriptCatalog | null) {
+export function rpgscriptCompletion(getCatalog: () => ScriptCatalog | null, slug?: string | null) {
   return (context: CompletionContext): CompletionResult | null => {
     const catalog = getCatalog();
     if (!catalog) return null;
@@ -127,7 +153,7 @@ export function rpgscriptCompletion(getCatalog: () => ScriptCatalog | null) {
     if ((match = before.match(/\+(\w+)\(([^)]*)$/))) {
       const args = match[2].split(",");
       const typed = args[args.length - 1].replace(/^\s*(.*:)?/, "");
-      const options = argumentOptions({ ...catalog, helpers }, match[1], args);
+      const options = argumentOptions({ ...catalog, helpers }, match[1], args, slug);
       return typed || context.explicit || /[(,]\s*$/.test(before) ? result(typed.length, options) : null;
     }
     if ((match = before.match(/\+(\w*)$/))) {
@@ -154,7 +180,7 @@ export function rpgscriptCompletion(getCatalog: () => ScriptCatalog | null) {
             label: displayName(u.name),
             type: "class",
             detail: `portrait ${u.portrait}`,
-            info: () => portraitImage(u.portrait!),
+            info: () => portraitImage(u.portrait!, slug),
             apply: `${displayName(u.name)}: "`,
             boost: u.project ? 2 : 0,
           })),
@@ -164,7 +190,7 @@ export function rpgscriptCompletion(getCatalog: () => ScriptCatalog | null) {
   };
 }
 
-export function rpgscriptHover(getCatalog: () => ScriptCatalog | null) {
+export function rpgscriptHover(getCatalog: () => ScriptCatalog | null, slug?: string | null) {
   return hoverTooltip((view, pos): Tooltip | null => {
     const catalog = getCatalog();
     if (!catalog) return null;
@@ -200,10 +226,18 @@ export function rpgscriptHover(getCatalog: () => ScriptCatalog | null) {
       return tooltip(
         m,
         el("strong", {}, `${displayName(unit.name)} (${unit.project ? "project unit" : "base ROM"})`),
-        unit.portrait ? portraitImage(unit.portrait) : el("div", {}, "No portrait"),
+        unit.portrait ? portraitImage(unit.portrait, slug) : el("div", {}, "No portrait"),
       );
     }
     if (catalog.waves.includes(word)) return tooltip(m, `Unit group "${word}"`);
+    const slot = (catalog.portraitSlots ?? []).find((s) => s.toLowerCase() === word);
+    if (slot) return tooltip(m, `Portrait slot "${slot}"`);
+    const bg = (catalog.backgrounds ?? []).find(
+      (b) => b.key === word || (/^\d+$/.test(word) && line.text.includes("+setBackground(") && b.id === Number(word)),
+    );
+    if (bg) {
+      return tooltip(m, el("strong", {}, `${bg.name} (${bg.key}, #${bg.id})`), backgroundImage(bg.id));
+    }
     if (catalog.flags.includes(word)) return tooltip(m, `Chapter flag "${word}"`);
     if (catalog.globalFlags.includes(word)) return tooltip(m, `Global flag "${word}"`);
     return null;
