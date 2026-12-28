@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import fe8_banim  # noqa: E402
 import fe8_gfx  # noqa: E402
 import rom_assets  # noqa: E402
 from storage import NotFound, ProjectError, read_json, require_object, write_json
@@ -456,6 +457,127 @@ class AssetsMixin:
                 saved.pop("spriteEditor", None)
             write_json(STUDIO_SETTINGS_PATH, saved)
         return self.get_studio_settings()
+
+    # ---------- Battle animations (projects/<slug>/battle_anims/<id>/) ----------
+
+    def _banim_dir(self, slug, anim_id):
+        if not (1 <= anim_id <= fe8_banim.MAX_ID):
+            raise ProjectError(f"battle animation id must be 1..{fe8_banim.MAX_ID}")
+        return self.path(slug) / "battle_anims" / str(anim_id)
+
+    def _banim_summary(self, slug, anim_id):
+        directory = self._banim_dir(slug, anim_id)
+        info = read_json(directory / "anim.json", None)
+        if not isinstance(info, dict):
+            raise NotFound(f"battle animation {anim_id} has not been exported")
+        modes = {}
+        for name, steps in (info.get("modes") or {}).items():
+            frames = [s for s in steps if "frame" in s]
+            modes[name] = {"frames": [{"frame": s["frame"], "duration": s.get("duration")} for s in frames],
+                           "strikeFrame": fe8_banim.hit_frame(steps)}
+        rel = f"battle_anims/{anim_id}"
+        return {"id": anim_id, "name": info.get("name", ""), "sourceAnimId": info.get("sourceAnimId"),
+                "file": f"{rel}/sheet.png", "path": str((directory / "sheet.png").resolve()),
+                "modes": modes}
+
+    def list_battle_anims(self, slug):
+        with self.lock:
+            ids = fe8_banim.anim_dirs(self.path(slug))
+            return {"anims": [self._banim_summary(slug, i) for i in ids]}
+
+    def get_battle_anim(self, slug, anim_id):
+        with self.lock:
+            return self._banim_summary(slug, anim_id)
+
+    def export_battle_anim(self, slug, anim_id, data=None, source_id=None):
+        """Export a vanilla animation for editing. Existing edits are kept unless overwrite."""
+        overwrite = require_object(data or {}).get("overwrite") is True
+        with self.lock:
+            directory = self._banim_dir(slug, anim_id)
+            exists = (directory / "anim.json").is_file()
+            if not exists or overwrite:
+                if source_id is None:
+                    info = read_json(directory / "anim.json", {}) if exists else {}
+                    source_id = info.get("sourceAnimId", anim_id)
+                try:
+                    fe8_banim.export_anim(rom_assets.load().data, source_id, directory, anim_id)
+                except fe8_banim.BanimError as error:
+                    raise ProjectError(str(error))
+                self._touch(self.path(slug))
+            return self._banim_summary(slug, anim_id)
+
+    def new_battle_anim(self, slug, data):
+        """Create the next free battle animation id as a copy of a vanilla one."""
+        source = require_object(data).get("sourceAnimId")
+        if type(source) is not int or not 1 <= source <= fe8_banim.VANILLA_COUNT:
+            raise ProjectError(f"sourceAnimId must be 1..{fe8_banim.VANILLA_COUNT}")
+        with self.lock:
+            used = fe8_banim.anim_dirs(self.path(slug))
+            anim_id = fe8_banim.VANILLA_COUNT + 1
+            while anim_id in used:
+                anim_id += 1
+            return self.export_battle_anim(slug, anim_id, {"overwrite": True}, source_id=source)
+
+    def put_battle_anim(self, slug, anim_id, data):
+        """Edit timing: {mode, frames?: [{frame, duration}], strikeFrame?: n}."""
+        require_object(data)
+        with self.lock:
+            directory = self._banim_dir(slug, anim_id)
+            info = read_json(directory / "anim.json", None)
+            if not isinstance(info, dict):
+                raise NotFound(f"battle animation {anim_id} has not been exported")
+            mode = data.get("mode")
+            if mode not in fe8_banim.MODE_NAMES:
+                raise ProjectError(f"mode must be one of {', '.join(fe8_banim.MODE_NAMES)}")
+            try:
+                if "frames" in data:
+                    fe8_banim.set_frames(info, mode, data["frames"])
+                if "strikeFrame" in data:
+                    fe8_banim.set_strike(info, mode, data["strikeFrame"])
+                    # The layer drawn behind the attacker must pause on the same frame.
+                    back = f"{mode}_back"
+                    if back in info["modes"] and fe8_banim.hit_frame(info["modes"][back]) is not None:
+                        fe8_banim.set_strike(info, back, data["strikeFrame"])
+            except fe8_banim.BanimError as error:
+                raise ProjectError(str(error))
+            previous = (directory / "anim.json").read_bytes()
+            fe8_banim.save_info(directory, info)
+            try:
+                fe8_banim.load_anim(directory)
+            except fe8_banim.BanimError as error:
+                (directory / "anim.json").write_bytes(previous)
+                raise ProjectError(str(error))
+            self._touch(self.path(slug))
+            return self._banim_summary(slug, anim_id)
+
+    def delete_battle_anim(self, slug, anim_id):
+        with self.lock:
+            directory = self._banim_dir(slug, anim_id)
+            if not directory.is_dir():
+                raise NotFound(f"battle animation {anim_id} has not been exported")
+            if anim_id > fe8_banim.VANILLA_COUNT:
+                classes = read_json(self.path(slug) / "classes.json", {}).get("classes", {})
+                users = [k for k, v in classes.items() if anim_id in v.get("battleAnims", {}).values()]
+                if users:
+                    raise ProjectError(f"battle animation {anim_id} is assigned to class {', '.join(users)}")
+            shutil.rmtree(directory)
+            self._touch(self.path(slug))
+            return {"deleted": anim_id}
+
+    def battle_anim_frames(self, slug, anim_id, faction="player", mode=0):
+        """Live preview: the project's edited animation, else the vanilla one."""
+        with self.lock:
+            directory = self._banim_dir(slug, anim_id)
+            if not (directory / "anim.json").is_file():
+                return rom_assets.battle_anim_frames(anim_id, faction, mode)
+            try:
+                result = fe8_banim.preview(directory, faction, mode)
+            except (fe8_banim.BanimError, OSError) as error:
+                raise ProjectError(str(error))
+        result["images"] = ["data:image/png;base64," + base64.b64encode(p).decode("ascii")
+                            for p in result["images"]]
+        result["custom"] = True
+        return result
 
     def open_asset_file(self, slug, data):
         """Open an exported project asset PNG in Aseprite (or default image editor)."""

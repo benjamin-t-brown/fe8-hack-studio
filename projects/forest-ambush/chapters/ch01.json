@@ -115,7 +115,15 @@
       }
     ]
   },
-  "triggers": [],
+  "startingWaves": ["initial_bandits"],
+  "triggers": [
+    {
+      "type": "area",
+      "rect": [8, 0, 14, 11],
+      "flag": "ambush",
+      "script": "forest_ambush"
+    }
+  ],
   "victory": {
     "type": "defeat_all",
     "requires_flag": "ambush",

@@ -23,6 +23,7 @@ import build_rom  # noqa: E402
 import test_rom  # noqa: E402
 import campaign as campaign_module  # noqa: E402
 import campaign  # noqa: E402
+import fe8_banim  # noqa: E402
 import projects  # noqa: E402
 import rom_assets  # noqa: E402
 
@@ -874,6 +875,125 @@ assert.equal(grown.tiles[21], 80);
 
         reset = self.ok("DELETE", "/api/projects/class-test/classes/15")
         self.assertEqual(reset["status"], "vanilla")
+
+    def test_battle_anim_pipeline(self):
+        self.ok("POST", "/api/projects", {"name": "Banim", "template": "starter"}, 201)
+        api = "/api/projects/banim/battle-anims"
+        directory = self.dir / "banim" / "battle_anims"
+        vanilla = self.ok("POST", f"{api}/1/export", {})
+        for name in ("sheet.png", "palette.pal", "anim.json"):
+            self.assertTrue((directory / "1" / name).is_file(), name)
+        self.assertIsInstance(vanilla["modes"]["melee_attack"]["strikeFrame"], int)
+
+        # Export -> compile -> decode reproduces every frame pixel for pixel.
+        anim = fe8_banim.load_anim(directory / "1")
+        out = fe8_banim.compile_anim(anim)
+        sheet_of = dict(out["relocations"])
+        for mode, steps in enumerate(anim["modes"]):
+            cells = [s[1] for s in steps if s[0] == "frame"]
+            at, ordinal = out["modes"][mode], 0
+            while (word := struct.unpack_from("<I", out["script"], at)[0]) != 0x80000000:
+                if word >> 24 != 0x86:
+                    at += 4
+                    continue
+                decoded = fe8_banim.render_oam(out["sheets"][sheet_of[at + 4]], out["oam_r"],
+                                               struct.unpack_from("<I", out["script"], at + 8)[0])
+                expected = {(x - anim["originX"], y - anim["originY"]): v
+                            for y, row in enumerate(anim["cells"][cells[ordinal]])
+                            for x, v in enumerate(row) if v}
+                self.assertEqual(decoded, expected, f"mode {mode} frame {ordinal}")
+                at, ordinal = at + 12, ordinal + 1
+
+        # New id: edit pixels, durations, frame count and the strike frame.
+        new = self.ok("POST", api, {"sourceAnimId": 1}, 201)
+        self.assertEqual(new["id"], 202)
+        folder = directory / "202"
+        width, height, pixels, colours = fe8_banim._indexed_pixels((folder / "sheet.png").read_bytes())
+        for y in range(20, 28):
+            pixels[y * width + 120:y * width + 128] = bytes([5]) * 8
+        (folder / "sheet.png").write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
+        attack = new["modes"]["melee_attack"]
+        frames = [{**f, "duration": f["duration"] + 1} for f in attack["frames"]]
+        frames.append({"frame": frames[-1]["frame"], "duration": 7})
+        edited = self.ok("PUT", f"{api}/202", {"mode": "melee_attack", "frames": frames})
+        self.assertEqual(edited["modes"]["melee_attack"]["frames"], frames)
+        strike = attack["strikeFrame"] - 1
+        edited = self.ok("PUT", f"{api}/202", {"mode": "melee_attack", "strikeFrame": strike})
+        self.assertEqual(edited["modes"]["melee_attack"]["strikeFrame"], strike)
+        preview = self.ok("GET", f"{api}/202/frames?mode=0")
+        self.assertTrue(preview["custom"])
+        self.assertEqual((len(preview["frames"]), preview["hitFrame"]), (len(frames), strike))
+
+        self.ok("PUT", "/api/projects/banim/classes/2", {"battleAnims": {"0": 999}}, 400)
+        updated = self.ok("PUT", "/api/projects/banim/classes/2", {"battleAnims": {"0": 202}})
+        self.assertEqual(updated["battleAnims"][0]["animId"], 202)
+        self.ok("DELETE", f"{api}/202", status=400)  # still assigned
+        self.ok("POST", "/api/projects/banim/build", {})
+        build = self.dir / "banim" / "build"
+        hooks = json.loads((build / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual([a["id"] for a in hooks["custom_battle_anims"]], [1, 202])
+        rom = (build / "MyHack.gba").read_bytes()
+        base = Path(rom_assets.base_rom_path()).read_bytes()
+        self.assertEqual(test_rom.apply_bps(base, (build / "MyHack.bps").read_bytes()), rom)
+
+        table = [r for r in hooks["repointed"] if r["table"] == "gBattleAnimTable"]
+        new_table = table[0]["new"] - build_rom.GBA
+        self.assertNotIn(struct.pack("<I", build_rom.GBA + fe8_banim.TABLE), rom[:fe8_banim.TABLE_SITES_SCAN])
+        entry = new_table + 201 * fe8_banim.ENTRY
+        modes, script = [struct.unpack_from("<I", rom, entry + 12 + 4 * i)[0] - build_rom.GBA for i in range(2)]
+        script = fe8_banim.unlz77(rom, script)
+        steps = fe8_banim.read_script(script, struct.unpack_from("<I", rom, modes)[0])
+        self.assertEqual([s[1] for s in steps if s[0] == "frame"], [f["duration"] for f in frames])
+        self.assertEqual(rom[entry + fe8_banim.ENTRY:entry + 2 * fe8_banim.ENTRY], bytes(fe8_banim.ENTRY))
+        record = build_rom.CLASS_TABLE + build_rom.CLASS_SIZE + 0x34
+        defs = struct.unpack_from("<I", rom, record)[0] - build_rom.GBA
+        self.assertEqual(struct.unpack_from("<H", rom, defs + 2)[0], 202)
+
+        # Hand edits to a front mode alone: the back layer follows (it would hang otherwise).
+        original = self.ok("POST", f"{api}/3/export", {})
+        folder3 = directory / "3"
+        pristine = (folder3 / "anim.json").read_text(encoding="utf-8")
+        info = json.loads(pristine)
+        for mode in ("melee_attack", "melee_crit"):
+            steps = info["modes"][mode]
+            for step in [s for s in steps if "frame" in s][:6]:
+                step["duration"] += 10
+            at = next(i for i, s in enumerate(steps) if "frame" in s)
+            steps[at:at] = [{"frame": steps[at]["frame"], "duration": 2} for _ in range(4)]
+        fe8_banim.save_info(folder3, info)
+        synced = fe8_banim.load_anim(folder3)["modes"]
+        for front, back in fe8_banim.LAYERED:
+            self.assertEqual(fe8_banim._timing_hash(synced[front]), fe8_banim._timing_hash(synced[back]))
+        backs = [s[1] for s in synced[1] if s[0] == "frame"]
+        old = [s["frame"] for s in info["modes"]["melee_attack_back"] if "frame" in s]
+        self.assertEqual(backs[4:], old)  # inserted frames do not shift the back pictures
+
+        # Timing edited in a back mode only cannot be honoured: say so.
+        info = json.loads(pristine)
+        next(s for s in info["modes"]["melee_attack_back"] if "frame" in s)["duration"] += 5
+        fe8_banim.save_info(folder3, info)
+        with self.assertRaisesRegex(fe8_banim.BanimError, "melee_attack_back.*melee_attack instead"):
+            fe8_banim.load_anim(folder3)
+        (folder3 / "anim.json").write_text(pristine, encoding="utf-8")
+
+        # The Class Editor can end an attack before its old hit frame; the hit moves along.
+        attack = original["modes"]["melee_attack"]
+        short = attack["frames"][:attack["strikeFrame"]]
+        edited = self.ok("PUT", f"{api}/3", {"mode": "melee_attack", "frames": short})
+        self.assertEqual(edited["modes"]["melee_attack"]["strikeFrame"], len(short) - 1)
+        fe8_banim.compile_anim(fe8_banim.load_anim(folder3))
+        self.ok("DELETE", f"{api}/3")
+
+        # A strike moved ahead of the hit command would freeze the game: refuse it.
+        text = (folder / "anim.json").read_text(encoding="utf-8")
+        info = json.loads(text)
+        for step in info["modes"]["melee_attack"]:
+            step.pop("strike", None)
+        next(s for s in info["modes"]["melee_attack"] if "frame" in s)["strike"] = True
+        fe8_banim.save_info(folder, info)
+        status, data = self.request("POST", "/api/projects/banim/build", {})
+        self.assertNotEqual(status, 200)
+        self.assertIn("strike frame", data["error"])
 
 
 if __name__ == "__main__":

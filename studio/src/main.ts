@@ -7,7 +7,7 @@ import { renderAssets } from "./views/AssetsView";
 import { dropCampaignSession, renderCampaign, saveActiveCampaign, savePendingCampaign, selectedChapter } from "./views/CampaignView";
 import { charactersSaved, dropCharacterSession, renderCharacterEditor } from "./views/CharacterEditorView";
 import { classesSaved, dropClassSession, renderClassEditor, selectClass } from "./views/ClassEditorView";
-import { dropScriptSession, openScriptName, renderCutsceneEditor, saveActiveScript, savePendingScript } from "./views/CutsceneEditorView";
+import { dropScriptSession, openScriptName, renderCutsceneEditor, saveActiveScript, savePendingScript, selectScript } from "./views/CutsceneEditorView";
 import { dropItemSession, itemsSaved, renderItemEditor } from "./views/ItemEditorView";
 import { closeOtherMap, dropMapSession, mapIsDirty, renderMapEditor, saveActiveMap, savePendingMap } from "./views/MapEditorView";
 import { renderProjectSelect } from "./views/ProjectSelectView";
@@ -525,10 +525,15 @@ const uiKitView = el(
 // --- Workspace: active project (this browser) + per-project state (server) ---
 const PROJECT_KEY = "fe-studio-project";
 const VIEW_KEY = "fe-studio-view";
+const urlParams = new URLSearchParams(window.location.search);
+const urlProject = urlParams.get("project");
+const urlApp = urlParams.get("app");
+const urlScript = urlParams.get("script");
 
-let activeSlug = window.localStorage.getItem(PROJECT_KEY);
+let activeSlug = urlProject || window.localStorage.getItem(PROJECT_KEY);
 let workspace: WorkspaceState | null = null;
-let activeView = window.localStorage.getItem(VIEW_KEY) || "projects";
+let activeView = urlApp || window.localStorage.getItem(VIEW_KEY) || "projects";
+if (urlScript && activeSlug) selectScript(activeSlug, urlScript);
 let saving: Promise<unknown> = Promise.resolve();
 let opening = 0;
 let workspaceReady: Promise<void> = Promise.resolve();
@@ -679,6 +684,7 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
         workspace: () => workspace,
         saveState,
         editClass,
+        editScript,
       }),
   },
   {
@@ -687,13 +693,26 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
     render: () => renderCampaign({ slug: activeSlug, ready: workspaceReady, editMap }),
   },
   { id: "terrains", label: "Terrains & Tilesets", render: () => renderTerrains(activeSlug, workspaceReady) },
-  { id: "cutscene", label: "Cutscene Editor", render: () => renderCutsceneEditor(activeSlug, workspaceReady) },
+  { id: "cutscene", label: "Script Editor", render: () => renderCutsceneEditor(activeSlug, workspaceReady) },
   { id: "assets", label: "Portraits & Sprites", render: () => renderAssets(activeSlug, workspaceReady) },
   { id: "characters", label: "Characters", render: () => renderCharacterEditor(activeSlug, workspaceReady) },
   { id: "classes", label: "Classes", render: () => renderClassEditor(activeSlug, workspaceReady) },
   { id: "items", label: "Item Editor", render: () => renderItemEditor(activeSlug, workspaceReady) },
   { id: "uikit", label: "UI Kit", render: () => uiKitView },
 ];
+
+/** Jump from another view to the Script Editor with `scriptFile` selected. */
+function editScript(scriptFile: string): void {
+  const slug = activeSlug;
+  if (!slug) return;
+  selectScript(slug, scriptFile);
+  activeView = "cutscene";
+  if (workspace) {
+    workspace.activeApp = "cutscene";
+    saveState();
+  }
+  renderView();
+}
 
 /** Jump from another view to the Class Editor with `classId` selected. */
 function editClass(classId: number): void {
@@ -759,6 +778,6 @@ const renderView = () => {
 };
 
 root.append(appBar, navBar, viewport);
-// Restore before the first render so the saved tab is what appears.
-if (activeSlug) workspaceReady = openProject(activeSlug, true);
+// Restore before the first render so the saved tab is what appears (unless URL specifies an app).
+if (activeSlug) workspaceReady = openProject(activeSlug, !urlApp);
 void workspaceReady.then(renderView);

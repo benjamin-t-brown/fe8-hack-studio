@@ -23,6 +23,7 @@ import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fe8_banim  # noqa: E402
 import fe8_features  # noqa: E402
 import fe8_gfx  # noqa: E402
 import rpgscript_fe8  # noqa: E402
@@ -1457,6 +1458,28 @@ def build_characters(rom, project, used_messages):
     return {"characters": built, "messages": messages}
 
 
+def assign_battle_anims(rom, project, record, assigned, label):
+    """Give a class its own copy of its BattleAnimDef list with some ids replaced.
+
+    `assigned` maps the slot number in the vanilla list to a battle animation id.
+    """
+    address = rom.u32(record + 0x34)
+    require(GBA < address < GBA + len(rom.data), f"{label}: class has no battle animation list")
+    start = address - GBA
+    end = start
+    while rom.u32(end):
+        end += 4
+    blob = bytearray(rom.data[start:end + 4])
+    custom = fe8_banim.anim_dirs(project)
+    for slot, anim_id in assigned.items():
+        require(str(slot).isdigit() and int(slot) < (end - start) // 4,
+                f"{label}: no battle animation slot {slot}")
+        require(type(anim_id) is int and (1 <= anim_id <= fe8_banim.VANILLA_COUNT or anim_id in custom),
+                f"{label}: battle animation {anim_id} does not exist (add battle_anims/{anim_id}/)")
+        struct.pack_into("<H", blob, 4 * int(slot) + 2, anim_id)
+    struct.pack_into("<I", rom.data, record + 0x34, rom.alloc(bytes(blob)))
+
+
 def build_classes(rom, project, used_messages):
     """Patch CLASS_TABLE in-place from project/classes.json."""
     path = project / "classes.json"
@@ -1521,6 +1544,8 @@ def build_classes(rom, project, used_messages):
             for idx, stat in enumerate(promo_keys):
                 if stat in entry["promoGains"]:
                     struct.pack_into("<b", rom.data, record + 0x22 + idx, entry["promoGains"][stat])
+        if "battleAnims" in entry:
+            assign_battle_anims(rom, project, record, entry["battleAnims"], f"class {cid}")
         if "attributes" in entry:
             struct.pack_into("<I", rom.data, record + 0x28, entry["attributes"])
         if "weaponRanks" in entry:
@@ -1833,6 +1858,10 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     used_messages |= set(terrain_manifest["names"].values())
     character_manifest = build_characters(rom, project, used_messages)
     used_messages |= set(character_manifest["messages"].values())
+    try:
+        custom_battle_anims = fe8_banim.build(rom, project)
+    except fe8_banim.BanimError as error:
+        raise BuildError(str(error))
     class_manifest = build_classes(rom, project, used_messages)
     used_messages |= set(class_manifest["messages"].values())
     # Before the chapters: triggers check the terrain under them.
@@ -1905,6 +1934,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "custom_portraits": custom_portraits,
         "custom_sprites": custom_sprites,
         "custom_moving_sprites": custom_moving_sprites,
+        "custom_battle_anims": custom_battle_anims,
         "custom_characters": character_manifest["characters"],
         "custom_classes": class_manifest["classes"],
         "features": enabled_features,

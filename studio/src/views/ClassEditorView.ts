@@ -188,7 +188,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
 
   const currentClass = () => catalog.classes.find((c) => c.id === view.selected) ?? catalog.classes[0];
 
-  const savePatch = (id: number, patch: Partial<ClassFields>) => {
+  const savePatch = (id: number, patch: Partial<ClassFields> & { battleAnims?: Record<string, number> }) => {
     saving = saving
       .then(async () => {
         const updated = await api.putClass(slug, id, patch);
@@ -381,7 +381,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       hitControlsHost.replaceChildren();
 
       void api
-        .getBattleAnimFrames(activeBattleAnim.animId, view.faction, romMode)
+        .getBattleAnimFrames(slug, activeBattleAnim.animId, view.faction, romMode)
         .then((data) => {
           if (!root.isConnected || token !== loadToken) return;
           const total = data.frames.length;
@@ -482,6 +482,90 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           stageHost.replaceChildren(el("div", { class: "fe-script-note" }, `Could not load battle animation: ${err instanceof Error ? err.message : err}`));
         });
     };
+
+    // --- Custom battle animation (battle_anims/<id>/) tools ---
+    const banimHost = el("div", { class: "showcase-col", style: "gap: 6px;" });
+    const openSheet = async (file: string) => {
+      const opened = await api.openAssetInAseprite(slug, file);
+      showToast(
+        opened.editor === "default"
+          ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
+          : `Opened ${file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
+        "success",
+      );
+    };
+    const renderBanimTools = async () => {
+      if (!activeBattleAnim) return;
+      const animId = activeBattleAnim.animId;
+      const { anims } = await api.listBattleAnims(slug);
+      const custom = anims.find((a) => a.id === animId);
+      const bar = row(
+        el("span", { class: "fe-script-note" }, custom ? `Editing battle_anims/${animId}/` : `Battle anim #${animId} (vanilla)`),
+        feButton("Export Battle Anim", {
+          onClick: () =>
+            void api
+              .exportBattleAnim(slug, animId)
+              .then(async (res) => {
+                await openSheet(res.file);
+                renderDetail();
+              })
+              .catch(fail),
+        }),
+        feButton("New Battle Anim", {
+          onClick: () =>
+            void api
+              .newBattleAnim(slug, custom ? custom.sourceAnimId : animId)
+              .then((res) => {
+                showToast(`Created battle anim #${res.id} and assigned it to ${cls.name}`, "success");
+                savePatch(cls.id, { battleAnims: { [String(view.animIndex)]: res.id } });
+              })
+              .catch(fail),
+        }),
+        feButton("Reload Preview", { variant: "saphryn", onClick: () => renderDetail() }),
+      );
+      const controls: Node[] = [bar];
+      if (custom) {
+        const modeName =
+          view.animMode === "battle-crit" ? "melee_crit" : view.animMode === "battle-attack" ? "melee_attack" : "stand";
+        const timing = custom.modes[modeName];
+        if (timing && timing.frames.length) {
+          const framesInput = el("textarea", { class: "fe-textarea", rows: "2", style: "width: 320px;" });
+          framesInput.value = timing.frames.map((f) => `${f.frame}:${f.duration}`).join(", ");
+          const strikeInput = el("input", { class: "fe-input", type: "number", min: "0", style: "width: 68px;" });
+          strikeInput.value = timing.strikeFrame === null ? "" : String(timing.strikeFrame);
+          const save = (body: { frames?: Array<{ frame: number; duration: number }>; strikeFrame?: number }) =>
+            void api
+              .putBattleAnim(slug, animId, { mode: modeName, ...body })
+              .then(() => {
+                delete view.hitOverrides[`${animId}:0`];
+                delete view.hitOverrides[`${animId}:2`];
+                renderDetail();
+              })
+              .catch(fail);
+          framesInput.addEventListener("change", () =>
+            save({
+              frames: framesInput.value
+                .split(",")
+                .map((part) => part.trim())
+                .filter(Boolean)
+                .map((part) => {
+                  const [frame, duration] = part.split(":").map(Number);
+                  return { frame, duration };
+                }),
+            }),
+          );
+          strikeInput.addEventListener("change", () => {
+            if (strikeInput.value !== "") save({ strikeFrame: Number(strikeInput.value) });
+          });
+          controls.push(
+            field(`${modeName} frames (cell:ticks)`, framesInput),
+            row(el("span", { class: "fe-script-note" }, "Strike frame (saved to anim.json):"), strikeInput),
+          );
+        }
+      }
+      banimHost.replaceChildren(...controls);
+    };
+    if (view.animMode.startsWith("battle-")) void renderBanimTools().catch(fail);
 
     const asepriteBar = row(
       el("span", { class: "fe-script-note" }, "Aseprite:"),
@@ -725,7 +809,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
             ),
             weaponTabs,
             row(
-              el("div", { class: "showcase-col", style: "align-items: center; gap: 4px;" }, stageHost, stageCaption, hitControlsHost, asepriteBar),
+              el("div", { class: "showcase-col", style: "align-items: center; gap: 4px;" }, stageHost, stageCaption, hitControlsHost, banimHost, asepriteBar),
               cardPortrait,
             ),
           ),

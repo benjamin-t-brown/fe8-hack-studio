@@ -1778,10 +1778,209 @@
         "rationale": "FE8 battle animation OAM slicing, 256x64 sheet packing, Banim bytecode generation, and live mGBA verification."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T16:28:15Z",
+          "finished_at": "2026-12-28T16:44:24Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-09/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 689.84,
+            "status": "DONE",
+            "summary": "The Aseprite battle animation pipeline is in place and all required checks pass.\n\n**What was built**\n- **`tools/fe8_banim.py` (new):** exports an animation to an indexed `sheet.png`, `palette.pal` (4 x 16 colours) and `anim.json` (12 modes with frames, durations, strike flag and FE8 commands).\n- **Compile:** it slices frames into OBJs, packs 256x64 LZ77 sheets and writes left and right OAM, the script and the palette. It updates `gBattleAnimTable`, moving the table and repointing its references for new ids from 202.\n- **Classes and build:** classes can be assigned a new animation id, and `build_rom.py` picks up `battle_anims/` automatically.\n- **Studio:** the API has routes to export, create, list, edit, preview and delete animations. The Class Editor has Export Battle Anim, New Battle Anim and Reload Preview buttons, plus frame list and strike frame fields.\n\n**Verification**\n- A one-off sweep compiled all 201 vanilla animations and decoded them back pixel-exact.\n- The new libmgba test (`tools/test_banim.py`) played a customized Eirika animation with edited pixels, durations, frame count and strike frame. The custom sheets reached video memory, the soldier's HP went from 20 to 0, and the game reached turn 2. I checked the screenshots by eye.\n\n**Things to know**\n- Named characters with their own battle palette still use it on custom art, matched by colour index.\n- New Battle Anim on an already-customized animation copies its vanilla source, not your edits.\n- The build rejects a strike frame placed before the hit command, because that would freeze the game. Changing the strike frame in the Class Editor moves the hit commands with it.\n- The new Class Editor controls pass the type-check and build, but I did not click through them in a browser.\n- A Studio server that is already running needs a restart to get the new routes.\n- `projects/forest-ambush` changed during the session (a portrait 18 export and `project.json`/`state.json` updates). My tests use temporary or `build/test` directories, so this looks like your own Studio use, and I left it alone.",
+            "files_changed": [
+              "tools/fe8_banim.py",
+              "tools/test_banim.py",
+              "tools/build_rom.py",
+              "tools/fe8_gfx.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/classes.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/ClassEditorView.ts",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "26 tests OK, including the new export -> edit -> compile -> decode round trip, new id, class assignment, BPS check and rejection of an unsafe strike frame."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built MyHack.gba and MyHack.bps."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc and vite build succeeded."
+              },
+              {
+                "command": "python tools/test_banim.py",
+                "passed": true,
+                "notes": "Live libmgba battle with the customized animation; attack, hit and finish completed and turn 2 was reached."
+              },
+              {
+                "command": "one-off round-trip sweep of vanilla animations 1..201",
+                "passed": true,
+                "notes": "No failures; largest OAM 8448 bytes and script 6124 bytes, both within engine limits. Temporary script removed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 279.11,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The pipeline is mostly solid. Export, OAM slicing, new-id table extension, class assignment and BPS output all work, and all three required commands plus tools/test_banim.py pass.\n\nOne major defect blocks approval: the documented workflow of hand-editing anim.json can build a ROM that hangs in battle, with no error or warning. Attack modes have a second script (`melee_attack_back`, `melee_crit_back`) that must stay in step with the front one. Only the Class Editor PUT route syncs it. I exported animation 3 and increased early frame durations, or added frames, in `melee_attack`/`melee_crit` only. build_rom accepted the edit, and in live libmgba Eirika's counter-attack never landed and the battle never ended. The same edits applied to both layers played cleanly, so the layer mismatch is the cause. The shipped live test misses this because it edits through `set_frames()`, which syncs the layers.\n\nThere is also a minor defect: the Class Editor cannot shorten an attack to end before its hit frame. I did not click through the Class Editor in a browser.",
+            "acceptance_checks": [
+              {
+                "criterion": "Exporting a vanilla battle animation writes sheet.png, palette.pal, and anim.json into projects/<slug>/battle_anims/<id>/.",
+                "passed": true,
+                "evidence": "test_battle_anim_pipeline POSTs /battle-anims/1/export and asserts that all three files exist; it passed in my run. I also called export_anim directly for ids 1, 3, 60 and 150 without errors."
+              },
+              {
+                "criterion": "Editing sheet.png or anim.json (frame count, durations, strike frame) and running build_rom.py compiles OAM-sliced 4bpp sheets, Banim scripts, and 4-faction palettes into both MyHack.gba and MyHack.bps.",
+                "passed": false,
+                "evidence": "Data is compiled into the GBA, and the unit test confirms that applying the BPS to the base ROM reproduces it. However, valid-looking anim.json edits produce a broken script. With animation 3, adding 10 ticks to the first 6 frames of melee_attack/melee_crit only, or inserting 4 frames there, built without a warning and then hung the battle: enemy HP stayed 20 and the battle never returned to turn 2 within 3600 frames. Controls with the same edits on the front and _back modes finished with HP 20 -> 0."
+              },
+              {
+                "criterion": "Adding a new battle animation ID extends gBattleAnimTable cleanly and can be assigned to a class.",
+                "passed": true,
+                "evidence": "A whole-ROM scan found 7 references to 0x08C00008, all below the 0x0E0000 scan limit, so all are repointed. The unit test confirms that id 202 gets an entry followed by a zero terminator, that no old table references remain in the scanned range, and that class 2's BattleAnimDef slot holds 202."
+              },
+              {
+                "criterion": "Live libmgba battle verification confirms a customized battle animation plays cleanly through attack + hit + finish without crashing, and python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "server/test_server.py: 26 tests OK. tools/build_rom.py: exit 0. Studio build: exit 0. tools/test_banim.py: passed, enemy HP 20 -> 0 and turn 2 reached. The live test only covers edits made through set_frames(), so it does not catch the hang from direct anim.json edits."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "tools/fe8_banim.py",
+                "description": "Editing only the front mode in anim.json can hang the game. load_anim() and _check_mode() validate each mode alone, and compile_anim() pairs front and back frames only by ordinal for sheet choice. Nothing checks that melee_attack/melee_attack_back (and melee_crit/melee_crit_back) have matching frame counts, durations and command timing. Reproduction: export animation 3, add 10 to the duration of the first 6 frames of melee_attack and melee_crit, build, and let an enemy attack Eirika. The build succeeds, but Eirika's counter-attack never lands and the battle never ends. Inserting 4 frames in the front modes only does the same. Applying either edit to both layers works. The README tells users to edit anim.json by hand and does not mention the _back modes.",
+                "required_fix": "At load/compile time, make the paired layers safe. Either derive the _back mode's frame count, durations, strike and command placement from the front mode, or reject mismatched pairs with a clear build error naming both modes and the first differing step. Deriving is preferable because editing the front mode is the natural workflow. Describe the behaviour in the README. Add a unit test for a front-only anim.json edit, and make tools/test_banim.py cover a direct front-only duration and frame-count edit in a live battle (or assert the build error if rejecting)."
+              },
+              {
+                "severity": "minor",
+                "file": "tools/fe8_banim.py",
+                "description": "_resize_mode() moves a lost strike to the last remaining frame but leaves the hit commands after that frame. The result then fails _check_mode() with 'the strike frame (C01) must come after the hit command'. In my probe, shortening melee_attack of animations 1, 3 and 150 to end before the hit commands always failed (for example, animation 3 cut to 1-9 of its 20 frames). The Class Editor therefore rejects the edit with a misleading message unless the user first moves the strike earlier.",
+                "required_fix": "When the strike frame is dropped, move the hit command cluster with it (for example, call the set_strike() logic for the new last frame before removing frames, on both layers). Add a test that shortens an attack to before its original strike frame."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-28T16:44:24Z",
+          "finished_at": "2026-12-28T17:03:34Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-09/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 838.31,
+            "status": "DONE",
+            "summary": "Both reviewer findings are fixed, and all required commands plus the live battle test pass.\n\n**Major: hang after editing only the front mode in anim.json (`tools/fe8_banim.py`)**\n- Export now records fingerprints of each front/back layer pair's timing in anim.json.\n- An untouched pair is kept as exported, because some vanilla pairs differ slightly.\n- Once the front timing changes, the `_back` mode takes durations, frame count, strike and commands from the front. It keeps its own pictures, and inserted frames do not shift them.\n- Changing timing in a `_back` mode alone is a build error that names both modes.\n- An anim.json exported before this change has no fingerprints, so its back layers always follow the front.\n- README documents the behaviour.\n\n**Minor: the Class Editor could not end an attack before its hit frame**\nThe hit commands now move in front of the new strike frame.\n\n**Verification**\n- `server/test_server.py` passes (26 tests), with new cases for front-only edits, back-only edits and shortening past the strike.\n- `tools/test_banim.py` now plays two live libmgba battles: direct front-only duration and frame-count edits, and a shortened attack. Both finish with enemy HP 20 -> 0 and reach turn 2.\n- With the layer sync disabled, the front-only battle never returned to the player phase, so the test catches the reported hang.\n- A one-off sweep over all 201 vanilla animations tried front-only duration and insertion edits plus several shortenings. All compiled except animation 198.\n\n**Known limit: animation 198**\nIts back layer is a single frame paired with a much longer front, and the frames are too large to share one 256x64 sheet. Timing edits (shortening or front-only) fail the build with a \"need more than one 256x64 sheet\" error rather than hanging. Unedited, it compiles. Shortening it also fails this way with the layer sync disabled.\n\n**Also worth knowing**\n- `studio/src/main.ts`, `CutsceneEditorView.ts`, `MapEditorView.ts` and some `projects/forest-ambush` files changed during this session. I did not make those edits and left them alone; the studio build passed with them present.\n- I did not click through the Class Editor in a browser.",
+            "files_changed": [
+              "tools/fe8_banim.py",
+              "tools/test_banim.py",
+              "tools/build_rom.py",
+              "tools/fe8_gfx.py",
+              "server/app.py",
+              "server/assets.py",
+              "server/classes.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/ClassEditorView.ts",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "26 tests OK, including the new front-only, back-only and shortening cases."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built MyHack.gba and MyHack.bps."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeeded."
+              },
+              {
+                "command": "python tools/test_banim.py",
+                "passed": true,
+                "notes": "Both live libmgba variants completed attack, hit and finish. With the layer sync disabled, the front-only variant hung as expected."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 311.6,
+            "verdict": "APPROVE",
+            "summary": "Both findings from attempt 1 are fixed, and every acceptance criterion holds in my own runs. Front-only timing edits in anim.json now carry over to the _back layer, or fail with a clear error if only the _back mode was changed. Shortening an attack past its strike moves the hit commands with it. All three required commands pass, as do tools/test_banim.py (two live libmgba battles) and tools/test_rom.py.\n\nOne new minor defect remains. On 6 of the 201 vanilla animations, the Class Editor rejects picture-only frame edits, and also rejects restoring the original timing after an edit. It fails with an error, writes no bad data, and has easy workarounds, so it does not block approval.\n\nNot verified: I did not click through the Class Editor in a browser; I only read its code and type-checked and built it. I did not re-check the implementor's stated limit that timing edits to animation 198 fail the build with a sheet-size error. Some files outside this task (studio/src/main.ts and CutsceneEditorView.ts among them) were changed by something else while I was reviewing. The studio build I ran is therefore a snapshot of a moving tree.",
+            "acceptance_checks": [
+              {
+                "criterion": "Exporting a vanilla battle animation writes sheet.png, palette.pal, and anim.json into projects/<slug>/battle_anims/<id>/.",
+                "passed": true,
+                "evidence": "test_battle_anim_pipeline POSTs /battle-anims/1/export and asserts all three files exist; it passed in my run. My own sweep exported all 201 vanilla animations, and each one loaded and compiled unedited without errors."
+              },
+              {
+                "criterion": "Editing sheet.png or anim.json (frame count, durations, strike frame) and running build_rom.py compiles OAM-sliced 4bpp sheets, Banim scripts, and 4-faction palettes into both MyHack.gba and MyHack.bps.",
+                "passed": true,
+                "evidence": "The unit test decodes compiled OAM and sheets back to identical pixels for every frame of animation 1, and checks edited durations and frame count in the built ROM. In my separate probe build, an enemy colour edited in palette.pal appeared in the ROM palette (0x1f as expected), a sheet re-saved as RGBA loaded with 0 colour mismatches, and applying MyHack.bps to the base ROM reproduced MyHack.gba exactly. The front-only edits that hung in attempt 1 now play through in the live 'hand' variant."
+              },
+              {
+                "criterion": "Adding a new battle animation ID extends gBattleAnimTable cleanly and can be assigned to a class.",
+                "passed": true,
+                "evidence": "I built a project with new id 205 (leaving 202-204 unused) plus an edited id 1. Vanilla entries 2..201 were unchanged and unused id 202 aliased vanilla animation 1. A whole-ROM scan found 7 references to the old table, all below the 0x0E0000 scan limit, so all are repointed. Assigning 205 to class 2 built; assigning the nonexistent 206 was rejected with a clear error. The unit test confirms the class's BattleAnimDef slot holds the new id."
+              },
+              {
+                "criterion": "Live libmgba battle verification confirms a customized battle animation plays cleanly through attack + hit + finish without crashing, and `python server/test_server.py`, `python tools/build_rom.py`, and `npm.cmd --prefix studio run build` all pass.",
+                "passed": true,
+                "evidence": "tools/test_banim.py exited 0: in both the 'hand' and 'short' variants the custom sheets reached VRAM, enemy HP went 20 -> 0 and turn 2 was reached. I viewed 12 of the screenshots; the painted block and fighter render cleanly. server/test_server.py: 26 tests OK. tools/build_rom.py built MyHack.gba and its patch. The studio build (tsc and vite) succeeded. tools/test_rom.py also passed all checks."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "tools/fe8_banim.py",
+                "description": "Some Class Editor edits are wrongly rejected on vanilla animations whose front and back layers differ slightly. set_frames() always rewrites the _back durations from the front. If the front timing still matches the export, _sync_layers() then sees a _back fingerprint matching neither recorded hash and raises 'its timing follows melee_attack; change ... in melee_attack instead', although the user did edit the front mode. My sweep of all 201 animations reproduced this for melee_attack on 58, 61, 135 and 197, and for melee_crit on 117 and 118. It happens when only a frame's picture is changed, and when a duration is changed and then set back to its original value. Re-saving the unchanged strike frame also fails on 135 (melee_attack), 117 and 118 (melee_crit). The PUT restores the previous anim.json, so no data is lost. Workarounds are changing any front duration by a tick or editing the frame number directly in anim.json.",
+                "required_fix": "Make editor writes unambiguous. For example, have set_frames()/set_strike() callers drop that pair's exportedLayers 'front' hash so the back layer is always derived from the front, or leave the _back mode untouched when the front timing is unchanged. Add a test on animation 58 or 117 covering a picture-only edit and a change-then-revert edit through the PUT route."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2119.41
     },
     {
       "id": "HACK-10",

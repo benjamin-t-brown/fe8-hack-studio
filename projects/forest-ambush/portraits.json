@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "portraits": {
+    "18": {
+      "name": "Portrait 18",
+      "file": "portraits/p_18.png",
+      "mini": "portraits/p_18_mini.png"
+    }
+  }
+}

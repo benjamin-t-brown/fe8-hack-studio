@@ -12,6 +12,7 @@ import {
   Catalog,
   FolderNode,
   ItemsFile,
+  ScriptList,
   TilesetIds,
   TilesetInfo,
   UnitsFile,
@@ -56,11 +57,13 @@ interface Trigger {
   y?: number;
   flag: string;
   script: string;
+  stopOnEntry?: boolean;
 }
 type ScriptStep = Record<string, unknown>;
 interface Entities {
   units?: { player?: Placement[] };
   waves?: Record<string, Placement[]>;
+  startingWaves?: string[];
   triggers?: Trigger[];
   flags?: Record<string, number>;
   scripts?: Record<string, ScriptStep[]>;
@@ -103,6 +106,7 @@ interface Edit {
   floors: Floor[];
   player: Placement[];
   waves: Record<string, Placement[]>;
+  startingWaves: string[];
   triggers: Trigger[];
   flags: Record<string, number>;
   scripts: Record<string, ScriptStep[]>;
@@ -129,6 +133,7 @@ interface ProjectData {
   items: ItemsFile;
   folders: FolderNode[];
   chapters: ChapterDoc[];
+  scriptFunctions: NonNullable<ScriptList["functions"]>;
   map: MapSession | null;
   buildError: string | null;
 }
@@ -200,13 +205,14 @@ async function loadProject(slug: string): Promise<ProjectData> {
     await refreshTerrain(cached);
     return cached;
   }
-  const [catalog, tilesets, terrainNames, units, items, folders] = await Promise.all([
+  const [catalog, tilesets, terrainNames, units, items, folders, scripts] = await Promise.all([
     api.getCatalog(slug),
     api.getProjectTilesets(slug),
     api.getTerrainNames(slug),
     api.getUnits(slug),
     api.getItems(slug),
     api.getFolders(slug),
+    api.listScripts(slug),
   ]);
   const chapters = await Promise.all(catalog.chapters.map((c) => api.getDocument<ChapterDoc>(slug, "chapters", c.id)));
   const data: ProjectData = {
@@ -219,6 +225,7 @@ async function loadProject(slug: string): Promise<ProjectData> {
     items,
     folders: folders.maps,
     chapters,
+    scriptFunctions: scripts.functions ?? [],
     map: null,
     buildError: null,
   };
@@ -228,10 +235,14 @@ async function loadProject(slug: string): Promise<ProjectData> {
 
 /** Pick up terrain and brush edits made in the Terrains & Tilesets app, keeping unsaved map edits. */
 async function refreshTerrain(data: ProjectData): Promise<void> {
-  [data.tilesets, data.terrainNames] = await Promise.all([
+  const [tilesets, terrainNames, scripts] = await Promise.all([
     api.getProjectTilesets(data.slug),
     api.getTerrainNames(data.slug),
+    api.listScripts(data.slug),
   ]);
+  data.tilesets = tilesets;
+  data.terrainNames = terrainNames;
+  data.scriptFunctions = scripts.functions ?? [];
   data.brushes.clear();
   if (data.map) await loadBrushes(data, data.map.edit.tileset);
 }
@@ -271,6 +282,9 @@ async function openMap(data: ProjectData, id: string): Promise<MapSession> {
     floors: [floor(doc.floorName ?? "Floor 0", doc), ...(doc.floors ?? []).map((f) => floor(f.name, f))],
     player: host.units?.player ?? [],
     waves: host.waves ?? {},
+    startingWaves:
+      host.startingWaves ??
+      Object.keys(host.waves ?? {}).filter((k) => /^initial/i.test(k)),
     triggers: host.triggers ?? [],
     flags: host.flags ?? {},
     scripts: host.scripts ?? {},
@@ -301,6 +315,7 @@ async function saveMap(data: ProjectData): Promise<void> {
   const entities: Entities = {
     units: { ...(map.chapter ?? map.doc).units, player: edit.player },
     waves: edit.waves,
+    startingWaves: edit.startingWaves,
     triggers: edit.triggers,
     flags: edit.flags,
     scripts: edit.scripts,
@@ -308,7 +323,7 @@ async function saveMap(data: ProjectData): Promise<void> {
   let chapter: ChapterDoc | null = null;
   if (map.chapter) {
     chapter = { ...map.chapter, ...structuredClone(entities) };
-    for (const key of ["units", "waves", "triggers", "flags", "scripts"] as const) delete doc[key];
+    for (const key of ["units", "waves", "startingWaves", "triggers", "flags", "scripts"] as const) delete doc[key];
   } else {
     Object.assign(doc, structuredClone(entities));
   }
@@ -379,6 +394,7 @@ export interface MapViewContext {
   workspace: () => WorkspaceState | null;
   saveState: () => void;
   editClass?: (classId: number) => void;
+  editScript?: (scriptFile: string) => void;
 }
 
 export function renderMapEditor(ctx: MapViewContext): HTMLElement {
@@ -435,6 +451,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let stamp: { width: number; height: number; tiles: number[] } | null = null;
   let pickingRect = false;
   const hiddenWaves = new Set<string>();
+  const hiddenTriggers = new Set<number>();
   const expandedUnits = new Set<string>();
 
   const session = () => data.map!;
@@ -457,7 +474,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           .flatMap((g) => groupList(g).filter((p) => p.x === cell.x && p.y === cell.y).map((p) => ({ group: g, p })));
   const isEnemyUnit = (g: string, p: Placement) =>
     (p.faction ?? data.units.units[p.unit]?.faction ?? (g === "player" ? "player" : "enemy")) !== "player";
-  const isReinforcementGroup = (g: string) => g !== "player" && !/^initial/i.test(g);
+  const isReinforcementGroup = (g: string) => g !== "player" && !edit().startingWaves.includes(g);
   const spriteUrl = (key: string, enemy: boolean): string | null => {
     const unit = data.units.units[key];
     const unitClass = data.catalog.classes.find((c) => c.id === unit?.class);
@@ -774,13 +791,15 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         : [],
       areas: onGround
         ? edit().triggers.flatMap((t, i) =>
-            t.type === "area"
+            t.type === "area" && !hiddenTriggers.has(i)
               ? [{ x1: t.rect![0], y1: t.rect![1], x2: t.rect![2], y2: t.rect![3], selected: i === selectedTrigger }]
               : [],
           )
         : [],
       switches: onGround
-        ? edit().triggers.flatMap((t, i) => (t.type === "switch" ? [{ x: t.x!, y: t.y!, selected: i === selectedTrigger }] : []))
+        ? edit().triggers.flatMap((t, i) =>
+            t.type === "switch" && !hiddenTriggers.has(i) ? [{ x: t.x!, y: t.y!, selected: i === selectedTrigger }] : [],
+          )
         : [],
       teleporters: [
         ...edit().teleporters.flatMap((t, i) => [t.a, t.b].filter((s) => s.floor === floorIndex).map((s) => ({ ...s, pair: i + 1 }))),
@@ -1346,16 +1365,25 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     let n = 1;
     while (edit().waves[`wave${n}`]) n++;
     const name = input(`wave${n}`);
-    showConfirmModal("New Reinforcement Wave", [field("Wave name", name)], {
-      onOkay: () => {
-        const key = name.value.trim();
-        if (!key || key === "player" || edit().waves[key]) return showToast("Wave names must be new", "danger");
-        mutate(() => {
-          edit().waves[key] = [];
-          group = key;
-        });
+    const isStart = el("input", { type: "checkbox" });
+    showConfirmModal(
+      "New Enemy Wave",
+      [
+        field("Wave name", name),
+        el("label", { class: "fe-check-row", style: "margin-top: 8px;" }, isStart, "Starting wave (opaque, present on turn 1)"),
+      ],
+      {
+        onOkay: () => {
+          const key = name.value.trim();
+          if (!key || key === "player" || edit().waves[key]) return showToast("Wave names must be new", "danger");
+          mutate(() => {
+            edit().waves[key] = [];
+            if (isStart.checked && !edit().startingWaves.includes(key)) edit().startingWaves.push(key);
+            group = key;
+          });
+        },
       },
-    });
+    );
   };
 
   const unitsPanel = (): Child[] => {
@@ -1418,9 +1446,30 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
                     : `START: ${g} (${list.length})`,
                 g === "player" ? "player" : isReinforcementGroup(g) ? "saphryn" : "enemy",
               ),
-              !visible ? feBadge("HIDDEN", "flag") : null,
             ),
-            g !== "player" ? removeButton(() => mutate(() => delete edit().waves[g])) : null,
+            row(
+              g !== "player"
+                ? feButton(isReinforcementGroup(g) ? "Make Start" : "Make Reinforce", {
+                    variant: "icon",
+                    title: "Toggle between starting enemy wave (opaque) and reinforcement wave (semi-transparent)",
+                    onClick: () =>
+                      mutate(() => {
+                        const listStart = edit().startingWaves;
+                        const idx = listStart.indexOf(g);
+                        if (idx >= 0) listStart.splice(idx, 1);
+                        else listStart.push(g);
+                      }),
+                  })
+                : null,
+              g !== "player"
+                ? removeButton(() =>
+                    mutate(() => {
+                      delete edit().waves[g];
+                      edit().startingWaves = edit().startingWaves.filter((w) => w !== g);
+                    }),
+                  )
+                : null,
+            ),
           ),
           list.length ? null : note("Empty: a script that loads an empty group will not build."),
           ...list.map((p, idx) => unitCard(g, p, idx, false)),
@@ -1431,30 +1480,172 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
 
   const triggerRow = (t: Trigger) => {
     const index = edit().triggers.indexOf(t);
-    const where = t.type === "area" ? `(${t.rect![0]},${t.rect![1]})-(${t.rect![2]},${t.rect![3]})` : `(${t.x},${t.y})`;
-    const node = el(
+    const where = t.type === "area" ? `(${t.rect![0]},${t.rect![1]})–(${t.rect![2]},${t.rect![3]})` : `(${t.x},${t.y})`;
+    const isSelected = index === selectedTrigger;
+    const isVisible = !hiddenTriggers.has(index);
+    const visBox = el("input", { type: "checkbox", title: "Show/hide this trigger on the map canvas" });
+    visBox.checked = isVisible;
+    visBox.addEventListener("change", (e) => {
+      e.stopPropagation();
+      if (visBox.checked) hiddenTriggers.delete(index);
+      else hiddenTriggers.add(index);
+      renderAll();
+    });
+
+    const header = el(
       "div",
-      { class: index === selectedTrigger ? "fe-script-step is-selected-row" : "fe-script-step" },
+      {
+        class: "fe-unit-accordion__header",
+        onClick: (e) => {
+          if ((e.target as HTMLElement).closest("button, input, label")) return;
+          selectedTrigger = isSelected ? -1 : index;
+          setFloor(0);
+        },
+      },
+      el("label", { class: "fe-check-row", style: "margin: 0;" }, visBox),
       el(
         "div",
-        { class: "fe-script-step__left" },
-        feBadge(t.type === "area" ? "AREA" : "LOCA", t.type === "area" ? "area" : "loca"),
-        el("span", {}, `${where} → ${t.script}`),
-        feBadge(`${t.flag} ${edit().flags[t.flag] ?? "?"}`, "flag"),
+        { class: "fe-unit-accordion__title" },
+        row(
+          feBadge(t.type === "area" ? "AREA" : "LOCA", t.type === "area" ? "area" : "loca"),
+          el("strong", {}, t.script || "(no script)"),
+          t.stopOnEntry ? feBadge("INTERCEPT", "enemy") : null,
+        ),
+        el(
+          "div",
+          { class: "fe-unit-accordion__sub" },
+          `${where} • flag: ${t.flag} (${edit().flags[t.flag] ?? "?"})`,
+        ),
       ),
-      removeButton(() =>
-        mutate(() => {
-          edit().triggers.splice(index, 1);
-          selectedTrigger = -1;
-        }),
+      row(
+        el("span", { style: "font-size: 12px; color: var(--fe-text-dim);" }, isSelected ? "▾" : "▸"),
+        removeButton(() =>
+          mutate(() => {
+            edit().triggers.splice(index, 1);
+            hiddenTriggers.clear();
+            selectedTrigger = -1;
+          }),
+        ),
       ),
     );
-    node.addEventListener("click", (e) => {
-      if ((e.target as HTMLElement).closest("button")) return;
-      selectedTrigger = index;
-      setFloor(0);
+
+    const maxX = edit().floors[0].grid.width - 1;
+    const maxY = edit().floors[0].grid.height - 1;
+    const coord = (val: number, max: number, set: (n: number) => void) => {
+      const box = input(val, (raw) => mutate(() => set(Math.min(max, Math.max(0, Math.round(Number(raw)) || 0)))), "number");
+      box.classList.add("fe-coord");
+      return box;
+    };
+
+    const ensureFlag = (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      if (!(clean in edit().flags)) {
+        const used = new Set(Object.values(edit().flags));
+        let id = 8;
+        while (used.has(id)) id++;
+        if (id <= 39) edit().flags[clean] = id;
+      }
+      t.flag = clean;
+    };
+
+    const interceptCheck = el("input", { type: "checkbox" });
+    interceptCheck.checked = Boolean(t.stopOnEntry);
+    interceptCheck.addEventListener("change", () => {
+      mutate(() => {
+        if (interceptCheck.checked) t.stopOnEntry = true;
+        else delete t.stopOnEntry;
+      });
     });
-    return node;
+
+    const scriptOptions = (currentVal: string) => {
+      const seen = new Set<string>();
+      const opts: Array<{ value: string; label: string; meta?: string }> = [];
+      for (const fn of data.scriptFunctions) {
+        if (seen.has(fn.name)) continue;
+        seen.add(fn.name);
+        opts.push({ value: fn.name, label: fn.name, meta: fn.file });
+      }
+      for (const key of Object.keys(edit().scripts)) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        opts.push({ value: key, label: key, meta: "JSON script" });
+      }
+      if (currentVal && !seen.has(currentVal)) {
+        opts.unshift({ value: currentVal, label: currentVal, meta: "custom" });
+      }
+      return opts;
+    };
+
+    const scriptPicker = feIconSelect({
+      options: scriptOptions(t.script),
+      value: t.script,
+      placeholder: "Search scripts…",
+      onChange: (v) => mutate(() => (t.script = v)),
+    });
+    const scriptFile =
+      data.scriptFunctions.find((fn) => fn.name === t.script)?.file ??
+      session().chapter?.id ??
+      data.scriptFunctions[0]?.file ??
+      null;
+
+    const body = isSelected
+      ? el(
+          "div",
+          { class: "fe-unit-accordion__body" },
+          field(
+            "Script",
+            el(
+              "div",
+              { class: "showcase-col", style: "gap: 4px;" },
+              scriptPicker.element,
+              scriptFile && ctx.editScript
+                ? feButton(`Edit Script (${scriptFile}) →`, {
+                    variant: "primary",
+                    onClick: () => ctx.editScript!(scriptFile),
+                  })
+                : null,
+            ),
+          ),
+          field("Flag", input(t.flag, (v) => mutate(() => ensureFlag(v)))),
+          t.type === "area"
+            ? el(
+                "div",
+                { class: "showcase-col", style: "gap: 4px;" },
+                el("div", { class: "fe-label", style: "margin: 0;" }, "Rect Bounds"),
+                row(
+                  el("span", { style: "font-size: 12px; color: var(--fe-text-dim); width: 22px;" }, "X1"),
+                  coord(t.rect![0], maxX, (n) => (t.rect = [Math.min(n, t.rect![2]), t.rect![1], Math.max(n, t.rect![2]), t.rect![3]])),
+                  el("span", { style: "font-size: 12px; color: var(--fe-text-dim); width: 22px;" }, "Y1"),
+                  coord(t.rect![1], maxY, (n) => (t.rect = [t.rect![0], Math.min(n, t.rect![3]), t.rect![2], Math.max(n, t.rect![3])])),
+                ),
+                row(
+                  el("span", { style: "font-size: 12px; color: var(--fe-text-dim); width: 22px;" }, "X2"),
+                  coord(t.rect![2], maxX, (n) => (t.rect = [Math.min(t.rect![0], n), t.rect![1], Math.max(t.rect![0], n), t.rect![3]])),
+                  el("span", { style: "font-size: 12px; color: var(--fe-text-dim); width: 22px;" }, "Y2"),
+                  coord(t.rect![3], maxY, (n) => (t.rect = [t.rect![0], Math.min(t.rect![1], n), t.rect![2], Math.max(t.rect![1], n)])),
+                ),
+                el(
+                  "label",
+                  { class: "fe-check-row", style: "font-size: 12px; margin-top: 4px;" },
+                  interceptCheck,
+                  "Stop unit mid-move on entry (intercept & end turn)",
+                ),
+              )
+            : row(
+                el("span", { class: "fe-label", style: "margin: 0;" }, "Tile:"),
+                coord(t.x!, maxX, (n) => (t.x = n)),
+                coord(t.y!, maxY, (n) => (t.y = n)),
+              ),
+        )
+      : null;
+
+    return el(
+      "div",
+      { class: isSelected ? "fe-unit-accordion is-selected" : "fe-unit-accordion" },
+      header,
+      body,
+    );
   };
 
   const triggersPanel = (): Child[] => {
@@ -1474,15 +1665,24 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       ),
       field("Flag (fires once)", suggest("fe-flags", Object.keys(edit().flags), triggerFlag, (v) => (triggerFlag = v))),
       field("Script", suggest("fe-scripts", Object.keys(edit().scripts), triggerScript, (v) => (triggerScript = v))),
-      feButton("+ Draw Trigger", {
-        variant: "gold",
-        icon: "trigger",
-        onClick: () => {
-          tool = "trigger";
-          setFloor(0);
-          showToast("Drag on the map to place the trigger");
-        },
-      }),
+      row(
+        feButton("+ Draw Trigger", {
+          variant: "gold",
+          icon: "trigger",
+          onClick: () => {
+            tool = "trigger";
+            setFloor(0);
+            showToast("Drag on the map to place the trigger");
+          },
+        }),
+        feButton(showTriggers ? "Hide All" : "Show All", {
+          onClick: () => {
+            showTriggers = !showTriggers;
+            if (showTriggers) hiddenTriggers.clear();
+            renderAll();
+          },
+        }),
+      ),
       ...edit().triggers.map((t) => triggerRow(t)),
       el("div", { class: "fe-label" }, "Teleporters & push blocks"),
       ...edit().teleporters.map((t, i) =>
@@ -1723,16 +1923,31 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let folderSaves: Promise<unknown> = Promise.resolve();
 
   function openLoadModal(): void {
-    const known = new Set(data.catalog.maps.map((m) => m.id));
-    const stored = data.folders.filter((n) => n.kind === "folder" || known.has(n.id));
-    const missing = [...known].filter((id) => !stored.some((n) => n.id === id));
-    const nodes: AssetTreeNode[] = [
-      ...stored.map((n) => ({ ...n })),
-      ...missing.map((id): AssetTreeNode => ({ id, name: id, kind: "asset", parentId: null })),
-    ];
-    for (const node of nodes) node.badge = data.chapters.find((c) => c.map === node.id)?.id.toUpperCase();
-    const names = new Map(nodes.map((n) => [n.id, n.name]));
-    let picked: AssetTreeNode | null = nodes.find((n) => n.id === data.map?.id) ?? null;
+    let showVanilla = false;
+    const projectMapIds = new Set(
+      data.catalog.maps
+        .filter((m) => (m as { source?: string }).source !== "base")
+        .map((m) => m.id),
+    );
+    const allMapIds = new Set(data.catalog.maps.map((m) => m.id));
+    let picked: AssetTreeNode | null = null;
+    const treeHost = el("div", {});
+
+    const buildNodes = (): AssetTreeNode[] => {
+      const allowed = showVanilla ? allMapIds : projectMapIds;
+      const stored = data.folders.filter((n) => n.kind === "folder" || allowed.has(n.id));
+      const missing = [...allowed].filter((id) => !stored.some((n) => n.id === id));
+      const nodes: AssetTreeNode[] = [
+        ...stored.map((n) => ({ ...n })),
+        ...missing.map((id): AssetTreeNode => ({ id, name: id, kind: "asset", parentId: null })),
+      ];
+      for (const node of nodes) node.badge = data.chapters.find((c) => c.map === node.id)?.id.toUpperCase();
+      return nodes;
+    };
+
+    const initialNodes = buildNodes();
+    const names = new Map(initialNodes.map((n) => [n.id, n.name]));
+    picked = initialNodes.find((n) => n.id === data.map?.id) ?? null;
 
     const saveTree = (next: AssetTreeNode[]) => {
       data.folders = next.map(({ id, name, kind, parentId }) => ({ id, name, kind, parentId }));
@@ -1764,22 +1979,40 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       showConfirmModal("Discard Unsaved Changes?", [el("p", {}, `${data.map!.edit.name} has unsaved edits.`)], { onOkay: go });
     };
 
-    const tree = feAssetTree({
-      nodes,
-      selectedId: picked?.id ?? null,
-      assetLabel: "maps",
-      onSelect: (node) => (picked = node),
-      onDoubleClickAsset: (node) => {
-        close();
-        load(node);
-      },
-      onChange: saveTree,
+    let closeModal: () => void = () => undefined;
+    const renderTree = () => {
+      const nodes = buildNodes();
+      const tree = feAssetTree({
+        nodes,
+        selectedId: picked?.id ?? null,
+        assetLabel: "maps",
+        onSelect: (node) => (picked = node?.kind === "asset" ? node : null),
+        onDoubleClickAsset: (node) => {
+          closeModal();
+          load(node);
+        },
+        onChange: saveTree,
+      });
+      treeHost.replaceChildren(tree);
+    };
+    renderTree();
+
+    const vanillaCheck = el("input", { type: "checkbox" });
+    vanillaCheck.addEventListener("change", () => {
+      showVanilla = vanillaCheck.checked;
+      renderTree();
     });
-    const close = showConfirmModal("Load Map", [tree], {
-      onOkay: () => {
-        if (picked?.kind === "asset") load(picked);
+
+    closeModal = showConfirmModal(
+      "Load Map",
+      [
+        el("label", { class: "fe-check-row", style: "margin-bottom: 8px;" }, vanillaCheck, "Show Vanilla FE8 Maps"),
+        treeHost,
+      ],
+      {
+        onOkay: () => picked && load(picked),
       },
-    });
+    );
   }
 
   // ----- Mount -----

@@ -81,6 +81,20 @@ export function openScriptName(slug: string): string | null {
   return sessions.get(slug)?.name ?? null;
 }
 
+/** Pre-select a script file before switching to the Cutscene Editor (e.g. from Map Editor triggers). */
+export function selectScript(slug: string, scriptFile: string): void {
+  const clean = scriptFile.replace(/\.rpgscript$/i, "");
+  const session = sessions.get(slug);
+  if (session) {
+    session.name = clean;
+    if (!session.tabs.includes(clean)) session.tabs.push(clean);
+  }
+  const persisted = loadViewState(slug, "cutscene", { tabs: [] as string[], active: null as string | null });
+  const tabs = persisted.tabs.includes(clean) ? persisted.tabs : [...persisted.tabs, clean];
+  saveViewState(slug, "cutscene", { tabs, active: clean });
+  window.localStorage.setItem(lastKey(slug), clean);
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const fail = (error: unknown) => showToast(message(error), "danger");
 
@@ -133,7 +147,7 @@ export function renderCutsceneEditor(slug: string | null, ready: Promise<unknown
   editor?.destroy();
   editor = null;
   activeSave = null;
-  const root = el("div", {}, feWindow("Cutscene Editor", [el("div", {}, slug ? "Loading…" : "Open a project in Project Select first.")]));
+  const root = el("div", {}, feWindow("Script Editor", [el("div", {}, slug ? "Loading…" : "Open a project in Project Select first.")]));
   if (!slug) return root;
   void (async () => {
     await ready;
@@ -168,7 +182,7 @@ export function renderCutsceneEditor(slug: string | null, ready: Promise<unknown
     if (!root.isConnected) return; // the user switched tabs while this was loading
     mount(root, slug, session, list, folders.scripts ?? []);
   })().catch((error) => {
-    root.replaceChildren(feWindow("Cutscene Editor", [el("div", {}, `Could not load scripts: ${message(error)}`)]));
+    root.replaceChildren(feWindow("Script Editor", [el("div", {}, `Could not load scripts: ${message(error)}`)]));
   });
   return root;
 }
@@ -938,7 +952,7 @@ function mount(root: HTMLElement, slug: string, session: Session, list: ScriptLi
             class: name === session.name ? "fe-tab is-active" : "fe-tab",
             onClick: () => load(name),
           },
-          `${name}.rpgscript${dirty ? " •" : ""}`,
+          `${name}${dirty ? " •" : ""}`,
           closeBtn,
         );
       }),

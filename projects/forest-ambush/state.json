@@ -1,7 +1,7 @@
 {
-  "activeApp": "assets",
+  "activeApp": "cutscene",
   "chapter": "ch03",
-  "map": "ch03",
+  "map": "ch01",
   "floor": 0,
   "zoom": 2,
   "pan": {

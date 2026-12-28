@@ -40,12 +40,33 @@ The quick boot is a playtest patch in `MyHack.gba` only; `MyHack.bps` never cont
 starts from a fresh party, so a chapter's opening must load its own units. For slots 2 and
 up, the chapter runs in slot 1 of the browser playtest ROM.
 
+## Battle animations
+
+In the Class Editor, pick a battle view and use **Export Battle Anim** (edit a vanilla
+animation) or **New Battle Anim** (copy it under a new id and assign it to the class).
+Both write `projects/<slug>/battle_anims/<id>/`:
+
+- `sheet.png`: indexed 16-colour grid of frames (248x160 unless the art is larger). Keep it
+  indexed in Aseprite. Add rows or columns to add frames.
+- `palette.pal`: 4 factions x 16 colours. Colours edited in `sheet.png` replace the player row.
+- `anim.json`: per-mode steps (`frame`, `duration`, `strike` for the C01 hitstop, and FE8
+  commands). Cells are numbered left to right, top to bottom.
+
+`melee_attack_back` and `melee_crit_back` are the layers drawn alongside the attacker.
+Edit timing in `melee_attack` / `melee_crit` only: once you do, the back layer takes its
+durations, frame count, strike and commands from the front one and keeps just its own
+`frame` numbers. Changing timing in a `_back` mode alone is a build error.
+
+Save, then build: every folder there is compiled into `MyHack.gba` and `MyHack.bps`.
+Named characters with their own battle palette still use it, by colour index.
+
 ## Command line
 
 ```sh
 python tools/build_rom.py [--project projects/<slug>] [--chapter ch01]
 python server/test_server.py
 python tools/test_rom.py
+python tools/test_banim.py   # live battle with a customized animation
 npm --prefix studio run build
 ```
 

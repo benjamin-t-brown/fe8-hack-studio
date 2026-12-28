@@ -39,7 +39,7 @@
   Seth: "Good timing, Franz. Help us clear these bandits from the road."
   Franz: "Yes, sir! You can count on me!"
 
-#area@forest_ambush(8, 0, 14, 11, ambush)
+#area@forest_ambush
 @this
   +camera(11, 6)
   +loadUnits(ambush)

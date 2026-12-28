@@ -5,7 +5,13 @@ in-place: name, description, promotion, map sprite, slow walking, class card
 portrait, base stats, stat caps, growths, promotion gains, attributes, and
 weapon ranks.
 """
+import sys
+from pathlib import Path
+
 from storage import NotFound, ProjectError, read_json, require_object, write_json
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import fe8_banim  # noqa: E402
 
 BASE_STAT_KEYS = ("hp", "pow", "skl", "spd", "def", "res", "con", "mov")
 MAX_STAT_KEYS = ("hp", "pow", "skl", "spd", "def", "res", "con")
@@ -50,6 +56,10 @@ def _merge_class(base, override):
             merged[group].update(override[group])
     if "weaponRanks" in override:
         merged["weaponRanks"] = list(override["weaponRanks"])
+    for slot, anim_id in override.get("battleAnims", {}).items():
+        if int(slot) < len(merged["battleAnims"]):
+            merged["battleAnims"][int(slot)] = {**merged["battleAnims"][int(slot)], "animId": anim_id,
+                                               "animName": f"custom anim {anim_id}"}
     return merged
 
 
@@ -92,6 +102,12 @@ def _validate_patch(data):
         if not isinstance(ranks, list) or len(ranks) != 8:
             raise ProjectError("weaponRanks must be a list of 8 integers")
         patch["weaponRanks"] = [_int_range(v, f"weaponRanks[{i}]", 0, 255) for i, v in enumerate(ranks)]
+
+    if "battleAnims" in data:  # {slot number: battle animation id}
+        obj = require_object(data["battleAnims"])
+        if not all(k.isdigit() and int(k) < 16 for k in obj):
+            raise ProjectError("battleAnims keys must be slot numbers 0..15")
+        patch["battleAnims"] = {str(int(k)): _int_range(v, f"battleAnims.{k}", 1, 511) for k, v in obj.items()}
     return patch
 
 
@@ -122,8 +138,17 @@ class ClassesMixin:
             for k, v in patch.items():
                 if k in ("baseStats", "maxStats", "growths", "promoGains"):
                     merged[k].update(v)
-                else:
+                elif k != "battleAnims":
                     merged[k] = v
+
+            anims = {**existing.get("battleAnims", {}), **patch.get("battleAnims", {})}
+            custom = fe8_banim.anim_dirs(directory)
+            for slot, anim_id in anims.items():
+                if int(slot) >= len(base["battleAnims"]):
+                    raise ProjectError(f"class {class_id} has no battle animation slot {slot}")
+                if anim_id > fe8_banim.VANILLA_COUNT and anim_id not in custom:
+                    raise ProjectError(f"no battle animation {anim_id}")
+            anims = {s: a for s, a in anims.items() if a != base["battleAnims"][int(s)]["animId"]}
 
             stored = {}
             for key in ("name", "description", "promotion", "spriteId", "slowWalking", "defaultPortrait", "attributes"):
@@ -135,6 +160,8 @@ class ClassesMixin:
                     stored[group] = diff
             if merged["weaponRanks"] != base["weaponRanks"]:
                 stored["weaponRanks"] = merged["weaponRanks"]
+            if anims:
+                stored["battleAnims"] = anims
 
             if stored:
                 overrides[str(class_id)] = stored

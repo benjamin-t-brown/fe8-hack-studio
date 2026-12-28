@@ -43,7 +43,7 @@ def _paeth(a, b, c):
     return b if pb <= pc else c
 
 
-def decode_png(data):
+def decode_png(data, max_height=2048):
     """Decode an 8-bit non-interlaced PNG to (width, height, rgba bytearray)."""
     if not data or len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
         raise GfxError("not a PNG file")
@@ -69,7 +69,7 @@ def decode_png(data):
             idat.extend(body)
         elif kind == b"IEND":
             break
-    if width is None or not (1 <= width <= 2048 and 1 <= height <= 2048):
+    if width is None or not (1 <= width <= 2048 and 1 <= height <= max_height):
         raise GfxError("invalid PNG dimensions")
     if interlace != 0:
         raise GfxError("interlaced PNGs are not supported (re-save as non-interlaced)")

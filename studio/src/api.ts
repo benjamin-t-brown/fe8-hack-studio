@@ -349,6 +349,21 @@ export interface BattleAnimFrames {
   images: string[];
   frames: Array<{ duration: number; image: number }>;
   hitFrame: number | null;
+  custom?: boolean;
+}
+
+export interface BattleAnimModeTiming {
+  frames: Array<{ frame: number; duration: number }>;
+  strikeFrame: number | null;
+}
+
+export interface BattleAnimDoc {
+  id: number;
+  name: string;
+  sourceAnimId: number;
+  file: string;
+  path: string;
+  modes: Record<string, BattleAnimModeTiming>;
 }
 
 export interface PortraitAsset {
@@ -486,11 +501,23 @@ export const api = {
     request<CharacterDoc>("PUT", `${project(slug)}/characters/${id}`, patch),
   deleteCharacter: (slug: string, id: number) => request<CharacterDoc>("DELETE", `${project(slug)}/characters/${id}`),
   getClassCatalog: (slug: string) => request<ClassCatalog>("GET", `${project(slug)}/class-catalog`),
-  putClass: (slug: string, id: number, patch: Partial<ClassFields>) =>
+  putClass: (slug: string, id: number, patch: Partial<ClassFields> & { battleAnims?: Record<string, number> }) =>
     request<ClassDoc>("PUT", `${project(slug)}/classes/${id}`, patch),
   deleteClass: (slug: string, id: number) => request<ClassDoc>("DELETE", `${project(slug)}/classes/${id}`),
-  getBattleAnimFrames: (animId: number, faction: "player" | "enemy" | "npc", mode: number) =>
-    request<BattleAnimFrames>("GET", `/sprites/battle/${animId}/frames?faction=${faction}&mode=${mode}`),
+  getBattleAnimFrames: (slug: string, animId: number, faction: "player" | "enemy" | "npc", mode: number) =>
+    request<BattleAnimFrames>("GET", `${project(slug)}/battle-anims/${animId}/frames?faction=${faction}&mode=${mode}`),
+  listBattleAnims: (slug: string) => request<{ anims: BattleAnimDoc[] }>("GET", `${project(slug)}/battle-anims`),
+  exportBattleAnim: (slug: string, animId: number) =>
+    request<BattleAnimDoc>("POST", `${project(slug)}/battle-anims/${animId}/export`, {}),
+  newBattleAnim: (slug: string, sourceAnimId: number) =>
+    request<BattleAnimDoc>("POST", `${project(slug)}/battle-anims`, { sourceAnimId }),
+  putBattleAnim: (
+    slug: string,
+    animId: number,
+    body: { mode: string; frames?: Array<{ frame: number; duration: number }>; strikeFrame?: number },
+  ) => request<BattleAnimDoc>("PUT", `${project(slug)}/battle-anims/${animId}`, body),
+  deleteBattleAnim: (slug: string, animId: number) =>
+    request<{ deleted: number }>("DELETE", `${project(slug)}/battle-anims/${animId}`),
   build: (slug: string, chapter?: string | null, playtest = false) => {
     const params = new URLSearchParams();
     if (chapter) params.set("chapter", chapter);

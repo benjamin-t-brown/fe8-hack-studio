@@ -110,6 +110,20 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.export_sprite_sheet(m["slug"], int(m["num"])))),
     ("POST", rf"/api/projects/{SLUG}/moving-sprites/{NUM}/export", lambda s, m, q, b: reply(
         s.export_moving_sprite_sheet(m["slug"], int(m["num"])))),
+    ("GET", rf"/api/projects/{SLUG}/battle-anims", lambda s, m, q, b: reply(
+        s.list_battle_anims(m["slug"]))),
+    ("POST", rf"/api/projects/{SLUG}/battle-anims", lambda s, m, q, b: reply(
+        s.new_battle_anim(m["slug"], b), 201)),
+    ("POST", rf"/api/projects/{SLUG}/battle-anims/{NUM}/export", lambda s, m, q, b: reply(
+        s.export_battle_anim(m["slug"], int(m["num"]), b))),
+    ("GET", rf"/api/projects/{SLUG}/battle-anims/{NUM}/frames", lambda s, m, q, b: reply(
+        s.battle_anim_frames(m["slug"], int(m["num"]), q.get("faction", "player"), int(q.get("mode", "0"))))),
+    ("GET", rf"/api/projects/{SLUG}/battle-anims/{NUM}", lambda s, m, q, b: reply(
+        s.get_battle_anim(m["slug"], int(m["num"])))),
+    ("PUT", rf"/api/projects/{SLUG}/battle-anims/{NUM}", lambda s, m, q, b: reply(
+        s.put_battle_anim(m["slug"], int(m["num"]), b))),
+    ("DELETE", rf"/api/projects/{SLUG}/battle-anims/{NUM}", lambda s, m, q, b: reply(
+        s.delete_battle_anim(m["slug"], int(m["num"])))),
     ("POST", rf"/api/projects/{SLUG}/assets/open", lambda s, m, q, b: reply(
         s.open_asset_file(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
