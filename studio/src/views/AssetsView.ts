@@ -1,9 +1,9 @@
 /**
- * Portraits & Sprites Manager: browse all vanilla + custom FE8 portraits and
- * standing map sprites, and import custom PNGs (auto-quantized to 16-color GBA
- * format and packed into MyHack.gba on build).
+ * Portraits & Sprites Manager: browse all vanilla + custom FE8 portraits,
+ * standing map sprites and item icons, and import custom PNGs (auto-quantized to
+ * 16-color GBA format and packed into MyHack.gba on build).
  */
-import { api, assetUrl, EffectDoc, EffectList, PortraitAsset, ProjectAssets, SpriteAsset } from "../api";
+import { api, assetUrl, EffectDoc, EffectList, IconAsset, IconList, PortraitAsset, ProjectAssets, SpriteAsset } from "../api";
 import { el, feBadge, feButton, feWindow, showConfirmModal, showModal, showToast } from "../ui/components";
 import { loadViewState, saveViewState } from "../ui/persist";
 
@@ -116,7 +116,8 @@ export function renderAssets(slug: string | null, ready: Promise<unknown>): HTML
 function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
   let assets = initial;
   const saved = loadViewState(slug, "assets", {
-    tab: "portraits" as "portraits" | "sprites" | "effects",
+    tab: "portraits" as "portraits" | "sprites" | "effects" | "icons",
+    selectedIcon: 0 as number | null,
     selectedEffect: null as string | null,
     query: "",
     customOnly: false,
@@ -125,7 +126,9 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     selectedPortrait: assets.portraits[0]?.id ?? (null as number | null),
     selectedSprite: assets.sprites[0]?.id ?? (null as number | null),
   });
-  let tab: "portraits" | "sprites" | "effects" = saved.tab;
+  let tab: "portraits" | "sprites" | "effects" | "icons" = saved.tab;
+  let selectedIcon: number | null = saved.selectedIcon;
+  let iconScrollTop = 0;
   let selectedEffect: string | null = saved.selectedEffect;
   let query = saved.query;
   let customOnly = saved.customOnly;
@@ -137,7 +140,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
   let spriteScrollTop = 0;
   let rev = Date.now();
   const persist = () =>
-    saveViewState(slug, "assets", { tab, query, customOnly, faction, spriteScale, selectedPortrait, selectedSprite, selectedEffect });
+    saveViewState(slug, "assets", { tab, query, customOnly, faction, spriteScale, selectedPortrait, selectedSprite, selectedEffect, selectedIcon });
 
   const tabsHost = el("div", { class: "fe-tabs", style: "margin-bottom: 12px;" });
   const contentHost = el("div", {});
@@ -1038,10 +1041,189 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     ]);
   };
 
+  const renderIcons = () => {
+    const prevGrid = contentHost.querySelector<HTMLElement>('.fe-asset-grid[data-kind="icons"]');
+    if (prevGrid) iconScrollTop = prevGrid.scrollTop;
+    const host = el("div", {}, "Loading item icons…");
+    // Keep the old grid on screen while re-reading, so the page does not jump.
+    if (!prevGrid) contentHost.replaceChildren(host);
+    void api
+      .listIcons(slug)
+      .then((list) => {
+        if (tab !== "icons") return;
+        contentHost.replaceChildren(host);
+        mountIcons(host, list);
+      })
+      .catch((err) => contentHost.replaceChildren(`Could not load item icons: ${message(err)}`));
+  };
+
+  const mountIcons = (host: HTMLElement, list: IconList) => {
+    const iconImage = (item: IconAsset, size: number) =>
+      el("img", {
+        src: assetUrl.projectIcon(item.id, slug, rev),
+        alt: item.name,
+        width: String(size),
+        height: String(size),
+        style: "image-rendering: pixelated;",
+        loading: "lazy",
+      });
+    /** Re-read the icons from disk, optionally selecting another one. */
+    const refresh = (pick?: number) => {
+      if (pick !== undefined) selectedIcon = pick;
+      rev = Date.now();
+      render();
+    };
+    const importPng = (target?: IconAsset) =>
+      pickPng((pngBase64) =>
+        attempt(async () => {
+          const created = await api.importIcon(slug, { pngBase64, id: target?.id });
+          showToast(`Imported item icon #${created.id}`, "success");
+          refresh(created.id);
+        }),
+      );
+
+    const renderInspector = (item: IconAsset | null) => {
+      if (!item) return feWindow("Icon Inspector", [el("div", { class: "fe-script-note" }, "Select an item icon from the grid.")]);
+      const reset = item.status === "new" ? "Delete" : "Reset to Vanilla";
+      return feWindow(`Item Icon #${item.id}`, [
+        el(
+          "div",
+          { class: "showcase-col", style: "gap: 12px;" },
+          el("div", { class: "showcase-row", style: "justify-content: space-between;" }, el("strong", {}, item.name), statusBadge(item.status)),
+          el(
+            "div",
+            { class: "showcase-row", style: "align-items: flex-end; gap: 16px;" },
+            el("div", { class: "fe-asset-stage-box" }, iconImage(item, 128)),
+            el("div", { class: "fe-asset-stage-box" }, iconImage(item, 32)),
+          ),
+          el(
+            "div",
+            { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
+            feButton("Edit in Aseprite", {
+              variant: "primary",
+              onClick: () =>
+                attempt(async () => {
+                  const res = await api.exportIcon(slug, item.id);
+                  await openInEditor(res.file);
+                  refresh();
+                }),
+            }),
+            feButton("Clone to New Icon", {
+              variant: "gold",
+              disabled: list.nextIconId === null,
+              onClick: () =>
+                attempt(async () => {
+                  const created = await api.cloneIcon(slug, item.id);
+                  showToast(`Cloned to item icon #${created.id} (${created.file})`, "success");
+                  refresh(created.id);
+                }),
+            }),
+            feButton("Import PNG…", { onClick: () => importPng(item) }),
+            feButton("Reload Preview", { variant: "saphryn", onClick: () => refresh() }),
+            item.status !== "vanilla"
+              ? feButton(reset, {
+                  variant: "danger",
+                  onClick: () =>
+                    showConfirmModal(`${reset}?`, [el("p", {}, `Remove custom item icon #${item.id} (${item.name})?`)], {
+                      onOkay: () =>
+                        attempt(async () => {
+                          await api.deleteIcon(slug, item.id);
+                          showToast(`Removed custom item icon #${item.id}`, "success");
+                          refresh();
+                        }),
+                    }),
+                })
+              : null,
+          ),
+          el(
+            "div",
+            { class: "fe-script-note" },
+            "Icons are 16×16 indexed PNGs using the shared item icon palette (index 0 is transparent). Imports are quantized to it.",
+          ),
+        ),
+      ]);
+    };
+
+    const inspectorHost = el("div", {});
+    const badgeHost = el("span", {});
+    const grid = el("div", {
+      class: "fe-asset-grid",
+      "data-kind": "icons",
+      style: "grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));",
+    });
+
+    // Filtering only refills the grid, so the search box keeps its focus.
+    const fill = () => {
+      const q = query.trim().toLowerCase();
+      const filtered = list.icons.filter((i) => {
+        if (customOnly && i.status === "vanilla") return false;
+        return !q || i.name.toLowerCase().includes(q) || String(i.id).includes(q);
+      });
+      const current = list.icons.find((i) => i.id === selectedIcon) ?? filtered[0] ?? null;
+      selectedIcon = current?.id ?? null;
+      const cards = new Map<number, HTMLElement>();
+      grid.replaceChildren(
+        ...filtered.map((item) => {
+          const card = el(
+            "button",
+            {
+              type: "button",
+              class: `fe-asset-card${current?.id === item.id ? " is-selected" : ""}`,
+              onClick: () => {
+                if (selectedIcon !== null) cards.get(selectedIcon)?.classList.remove("is-selected");
+                selectedIcon = item.id;
+                persist();
+                card.classList.add("is-selected");
+                inspectorHost.replaceChildren(renderInspector(item));
+              },
+            },
+            iconImage(item, 48),
+            el("div", { class: "fe-asset-card__meta" }, el("span", {}, `#${item.id} ${item.name}`), item.status !== "vanilla" ? statusBadge(item.status) : null),
+          );
+          cards.set(item.id, card);
+          return card;
+        }),
+      );
+      badgeHost.replaceChildren(feBadge(`${filtered.length} / ${list.icons.length} ICONS`, "flag"));
+      inspectorHost.replaceChildren(renderInspector(current));
+      persist();
+    };
+
+    const search = el("input", { class: "fe-input", placeholder: "Search icon name or ID…", style: "max-width: 240px;" });
+    search.value = query;
+    search.addEventListener("input", () => {
+      query = search.value;
+      fill();
+    });
+    const customCheck = el("input", { type: "checkbox" });
+    customCheck.checked = customOnly;
+    customCheck.addEventListener("change", () => {
+      customOnly = customCheck.checked;
+      fill();
+    });
+
+    host.replaceChildren(
+      el(
+        "div",
+        { class: "showcase-row", style: "gap: 10px; margin-bottom: 10px; flex-wrap: wrap;" },
+        search,
+        el("label", { class: "fe-check-row" }, customCheck, "Custom / Edited only"),
+        badgeHost,
+        feButton("+ Import New Icon", { variant: "gold", disabled: list.nextIconId === null, onClick: () => importPng() }),
+      ),
+      el("div", { class: "fe-assets-layout" }, grid, inspectorHost),
+    );
+    fill();
+    grid.scrollTop = iconScrollTop;
+    grid.addEventListener("scroll", () => {
+      iconScrollTop = grid.scrollTop;
+    });
+  };
+
   const render = () => {
     persist();
     tabsHost.replaceChildren(
-      ...([["portraits", `Portraits (${assets.portraits.length})`], ["sprites", `Map Sprites (${assets.sprites.length})`], ["effects", "Effects"]] as const).map(([id, label]) =>
+      ...([["portraits", `Portraits (${assets.portraits.length})`], ["sprites", `Map Sprites (${assets.sprites.length})`], ["effects", "Effects"], ["icons", "Item Icons"]] as const).map(([id, label]) =>
         el(
           "button",
           {
@@ -1059,6 +1241,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     );
     if (tab === "portraits") renderPortraits();
     else if (tab === "sprites") renderSprites();
+    else if (tab === "icons") renderIcons();
     else renderEffects();
   };
 

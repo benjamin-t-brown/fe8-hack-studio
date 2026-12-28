@@ -806,6 +806,108 @@ assert.equal(grown.tiles[21], 80);
         self.assertEqual((folder / clone["file"]).read_bytes(), large)
         self.assertNotEqual(built_mini(), after)
 
+    def test_item_icon_pipeline(self):
+        api = "/api/projects/icons-p"
+        self.ok("POST", "/api/projects", {"name": "Icons P", "template": "starter"}, status=201)
+        folder = self.dir / "icons-p"
+        base = rom_assets.load().data
+        start, size = fe8_gfx.ITEM_ICON_TILES, fe8_gfx.ITEM_ICON_SIZE
+        palette = [base[fe8_gfx.ITEM_ICON_PALETTE + 2 * i] | base[fe8_gfx.ITEM_ICON_PALETTE + 2 * i + 1] << 8
+                   for i in range(16)]
+
+        listed = self.ok("GET", f"{api}/icons")
+        self.assertEqual((len(listed["icons"]), listed["nextIconId"]), (224, 224))
+        self.assertEqual({i["status"] for i in listed["icons"]}, {"vanilla"})
+
+        # The live preview and the export of a vanilla icon keep the ROM's indices.
+        def tiles_of(png):
+            return fe8_gfx.pack_item_icon(png, palette)["tiles_4bpp"]
+
+        vanilla = bytes(base[start + size:start + 2 * size])
+        self.assertEqual(tiles_of(self.ok("GET", f"{api}/icons/1.png")), vanilla)
+        exported = self.ok("POST", f"{api}/icons/1/export", {})
+        self.assertEqual(exported["file"], "assets/icons/i_1.png")
+        png = self.assert_indexed(folder / exported["file"], (16, 16))
+        self.assertEqual(tiles_of((folder / exported["file"]).read_bytes()), vanilla)
+
+        # An edit saved by Aseprite survives a second export.
+        indices = bytearray(png[2])
+        indices[:16] = bytes([5]) * 16
+        edited = fe8_gfx.encode_indexed_png(16, 16, indices, palette)
+        (folder / exported["file"]).write_bytes(edited)
+        self.ok("POST", f"{api}/icons/1/export", {})
+        self.assertEqual((folder / exported["file"]).read_bytes(), edited)
+
+        def build():
+            self.ok("POST", f"{api}/build", {})
+            out = folder / "build"
+            rom = (out / "MyHack.gba").read_bytes()
+            self.assertEqual(test_rom.apply_bps(bytes(base), (out / "MyHack.bps").read_bytes()), rom)
+            return rom, json.loads((out / "hooks.json").read_text(encoding="utf-8"))
+
+        def u32(rom, at):
+            return int.from_bytes(rom[at:at + 4], "little")
+
+        # Vanilla ids only: the sheet is patched where it is and no code changes.
+        rom, hooks = build()
+        self.assertEqual(rom[start + size:start + 2 * size], tiles_of(edited))
+        self.assertEqual(rom[start:start + size], bytes(base[start:start + size]))
+        for offset in (0x36B4, 0x3788):
+            self.assertEqual(u32(rom, offset), build_rom.GBA + start)
+        for offset, before, _ in build_rom.ICON_TABLE_STRIDE:
+            self.assertEqual(rom[offset:offset + 2], before.to_bytes(2, "little"))
+
+        # Clone and import make new ids, which move the sheet to free space.
+        clone = self.ok("POST", f"{api}/icons/1/clone", {}, status=201)
+        self.assertEqual((clone["id"], clone["status"]), (224, "new"))
+        self.assertEqual((folder / clone["file"]).read_bytes(), edited)
+        red = fe8_gfx.encode_png(32, 32, bytearray(b"\0\0\0\0" * 32 + b"\xff\0\0\xff" * 992))
+        encoded = base64.b64encode(red).decode("ascii")
+        imported = self.ok("POST", f"{api}/icons", {"pngBase64": encoded, "name": "Ruby"}, status=201)
+        self.assertEqual((imported["id"], imported["name"]), (225, "Ruby"))
+        self.assert_indexed(folder / imported["file"], (16, 16))
+        listed = self.ok("GET", f"{api}/icons")
+        self.assertEqual([i["status"] for i in listed["icons"] if i["id"] in (1, 224, 225)],
+                         ["edited", "new", "new"])
+
+        rom, hooks = build()
+        entries = {e["id"]: e["address"] - build_rom.GBA for e in hooks["custom_icons"]}
+        sheet = entries[224] - 224 * size
+        self.assertGreaterEqual(sheet, build_rom.FREE_START)
+        for offset in (0x36B4, 0x3788):
+            self.assertEqual(u32(rom, offset), build_rom.GBA + sheet)
+        for offset, _, after in build_rom.ICON_TABLE_STRIDE:
+            self.assertEqual(rom[offset:offset + 2], after.to_bytes(2, "little"))
+        for icon_id, path in ((1, exported["file"]), (224, clone["file"]), (225, imported["file"])):
+            self.assertEqual(rom[entries[icon_id]:entries[icon_id] + size],
+                             tiles_of((folder / path).read_bytes()), icon_id)
+        # Untouched icons are copied, including the one the rankless mechanic draws.
+        for icon_id in (0, build_rom.RANKLESS_ICON):
+            self.assertEqual(rom[sheet + icon_id * size:sheet + (icon_id + 1) * size],
+                             rom[start + icon_id * size:start + (icon_id + 1) * size])
+
+        # Reset and delete.
+        for icon_id in (1, 224, 225):
+            self.ok("DELETE", f"{api}/icons/{icon_id}")
+            self.assertFalse((folder / f"assets/icons/i_{icon_id}.png").exists())
+        self.assertEqual(tiles_of(self.ok("GET", f"{api}/icons/1.png")), vanilla)
+        self.ok("DELETE", f"{api}/icons/1", status=404)
+        self.ok("GET", f"{api}/icons/224.png", status=404)
+        self.ok("POST", f"{api}/icons/224/export", {}, status=404)
+        self.ok("POST", f"{api}/icons", {"pngBase64": encoded, "id": 256}, status=400)
+        self.ok("POST", f"{api}/icons", {"pngBase64": "bm90IGEgcG5n"}, status=400)
+        rom, hooks = build()
+        self.assertEqual(hooks["custom_icons"], [])
+        self.assertEqual(u32(rom, 0x36B4), build_rom.GBA + start)
+
+        # 254 is the last usable id: the game stores iconId+1 in a byte, 0 meaning free.
+        self.ok("POST", f"{api}/icons", {"pngBase64": encoded, "id": 255}, status=400)
+        for icon_id in range(224, 255):
+            self.assertEqual(self.ok("POST", f"{api}/icons", {"pngBase64": encoded}, status=201)["id"], icon_id)
+        self.assertIsNone(self.ok("GET", f"{api}/icons")["nextIconId"])
+        self.ok("POST", f"{api}/icons", {"pngBase64": encoded}, status=400)
+        self.ok("POST", f"{api}/icons/1/clone", {}, status=400)
+
     def test_sprite_clone_and_moving(self):
         api = "/api/projects/clone-s"
         self.ok("POST", "/api/projects", {"name": "Clone S", "template": "starter"}, status=201)

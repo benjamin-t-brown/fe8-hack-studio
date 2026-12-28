@@ -18,6 +18,13 @@ FRAME_SIZES = ((16, 16), (16, 32), (32, 32))
 # FE8 (US) ROM offsets of the 16-color map sprite (unit) palettes.
 MAP_PALETTE_OFFSETS = {"player": 0x59EE20, "enemy": 0x59EE40, "npc": 0x59EE60,
                        "grey": 0x59EE80, "link": 0x59EEA0}
+# FE8 (US) 16x16 item icon sheet (item_icon_tiles) and the palette items are drawn with.
+ITEM_ICON_TILES, ITEM_ICON_PALETTE = 0x5926F4, 0x5996F4
+VANILLA_ITEM_ICONS = 224
+# ItemData.iconId is a byte, and FE8's VRAM slot table stores iconId+1 in a byte with 0
+# meaning free, so 255 would leave its slot looking empty.
+ITEM_ICON_MAX_ID = 254
+ITEM_ICON_SIZE = 128  # four 4bpp tiles
 
 
 class GfxError(ValueError):
@@ -570,6 +577,42 @@ def render_indices_png(indices, width, height, palette_bgr555):
     """RGBA preview of palette indices in a FE8 faction palette."""
     pal_rgba = [(0, 0, 0, 0)] + [(*bgr555_to_rgb(c), 255) for c in palette_bgr555[1:16]]
     return encode_png(width, height, indices_to_rgba(indices, width, height, pal_rgba))
+
+
+# ---------- 16x16 Item Icons ----------
+
+def pack_item_icon(png_bytes, palette_bgr555):
+    """Convert a PNG into one FE8 item icon drawn with the shared item icon palette.
+
+    An indexed PNG that already uses that palette keeps its indices; anything else
+    is quantized to it. Other sizes are resized to 16x16. Returns dict with
+    tiles_4bpp (128 bytes), indices (256 bytes) and png (indexed 16x16 PNG).
+    """
+    palette = [c & 0x7FFF for c in palette_bgr555[:16]]
+    indices = None
+    native = read_gba_indices(png_bytes)
+    if native is not None:
+        w, h, source, colors, used = native
+        if all(colors[i] == palette[i] for i in used):
+            indices = _resize_indices(source, w, h, 16, 16)
+    if indices is None:
+        w, h, rgba = decode_png(png_bytes)
+        indices = quantize_16(resize_nearest(rgba, w, h, 16, 16), 16, 16, fixed_palette_bgr555=palette)[0]
+    tiles = bytearray(ITEM_ICON_SIZE)
+    for index in range(4):
+        _write_tile_4bpp(tiles, index, indices, 16, index % 2 * 8, index // 2 * 8)
+    return {"tiles_4bpp": bytes(tiles), "indices": bytes(indices),
+            "png": encode_indexed_png(16, 16, indices, palette)}
+
+
+def item_icon_tiles_to_png(tiles, palette_bgr555):
+    """Indexed 16x16 PNG of one 128-byte item icon, keeping its palette indices."""
+    indices = bytearray(256)
+    for y in range(16):
+        for x in range(16):
+            byte = tiles[((y // 8) * 2 + x // 8) * 32 + (y % 8) * 4 + (x % 8) // 2]
+            indices[y * 16 + x] = byte >> (4 * (x & 1)) & 0xF
+    return encode_indexed_png(16, 16, indices, [c & 0x7FFF for c in palette_bgr555[:16]])
 
 
 # ---------- Chapter Title Card Bitmap Renderer ----------

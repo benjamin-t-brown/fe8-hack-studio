@@ -51,6 +51,10 @@ MAP_SPRITE_TABLE, VANILLA_SPRITES = 0x8AF880, 107
 MOVING_MAP_SPRITE_TABLE = 0x9A2E00
 MAP_SPRITE_PALETTE_PLAYER = 0x59EE20
 CODE_SCAN_END = 0x0C0000
+# src/icon.c keeps a {refCount, slot} pair per icon id in sIconTable[224], 4 bytes apart,
+# and only reads bytes 0 and 1. These index shifts are its only two users, so a 2-byte
+# stride fits every usable icon id (and all 256 entries) in the same RAM: (offset, `lsls #2`, `lsls #1`).
+ICON_TABLE_STRIDE = ((0x3656, 0x00A1, 0x0061), (0x3710, 0x0080, 0x0040))
 
 # Event opcodes (include/eventscript.h).
 EV_END, EV_EVSET, EV_EVCHECK, EV_LABEL, EV_BRANCH, EV_ASMC, EV_STALL = 0x01, 0x02, 0x03, 0x08, 0x0C, 0x0D, 0x0E
@@ -1558,6 +1562,53 @@ def build_classes(rom, project, used_messages):
     return {"classes": built, "messages": messages}
 
 
+def build_item_icons(rom, project):
+    """Pack item icons from project/icons.json: vanilla ids in place, new ids in a copied sheet."""
+    manifest_path = project / "icons.json"
+    if not manifest_path.is_file():
+        return []
+    entries = read_json(manifest_path).get("icons", {})
+    if not entries:
+        return []
+    palette = [rom.u16(fe8_gfx.ITEM_ICON_PALETTE + 2 * i) for i in range(16)]
+    parsed = {}
+    for key, meta in entries.items():
+        require(str(key).isdigit(), f"icons.json: invalid icon id {key!r}")
+        icon_id = int(key)
+        require(icon_id <= fe8_gfx.ITEM_ICON_MAX_ID,
+                f"icons.json: icon id {icon_id} must be 0..{fe8_gfx.ITEM_ICON_MAX_ID}")
+        path = project / meta["file"]
+        require(path.is_file(), f"icons.json: missing file {meta['file']}")
+        try:
+            parsed[icon_id] = fe8_gfx.pack_item_icon(path.read_bytes(), palette)["tiles_4bpp"]
+        except fe8_gfx.GfxError as error:
+            raise BuildError(f"item icon {icon_id}: {error}")
+
+    size = fe8_gfx.ITEM_ICON_SIZE
+    start = fe8_gfx.ITEM_ICON_TILES
+    count = max(parsed) + 1
+    extend = count > fe8_gfx.VANILLA_ITEM_ICONS
+    if extend:
+        # Copy the sheet as patched so far (the rankless weapon icon lives in it).
+        sheet = bytearray(rom.data[start:start + fe8_gfx.VANILLA_ITEM_ICONS * size])
+        sheet += bytes(count * size - len(sheet))
+    else:
+        sheet = rom.data[start:start + fe8_gfx.VANILLA_ITEM_ICONS * size]
+    for icon_id, tiles in parsed.items():
+        sheet[icon_id * size:(icon_id + 1) * size] = tiles
+
+    if extend:
+        address = rom.alloc(bytes(sheet))
+        _repoint_table_refs(rom, start, address, "gItemIconGfx")
+        for offset, vanilla, patched in ICON_TABLE_STRIDE:
+            require(rom.u16(offset) == vanilla, f"unexpected icon code at {offset:#x}")
+            struct.pack_into("<H", rom.data, offset, patched)
+    else:
+        rom.data[start:start + len(sheet)] = sheet
+        address = GBA + start
+    return [{"id": i, "address": address + i * size} for i in sorted(parsed)]
+
+
 def build_portraits(rom, project):
     """Pack custom portraits from project/portraits.json into ROM free space."""
     manifest_path = project / "portraits.json"
@@ -1900,6 +1951,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     custom_sprites = build_sprites(rom, project)
     custom_moving_sprites = build_moving_sprites(rom, project)
     mechanics = Mechanics(rom, campaign, items)
+    custom_icons = build_item_icons(rom, project)  # after Mechanics, which draws into the sheet
 
     scenes = None
     if rpgscript_fe8.script_files(project):
@@ -1961,6 +2013,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "tileset_configs": tileset_configs,
         "tileset_palettes": tileset_palettes,
         "custom_portraits": custom_portraits,
+        "custom_icons": custom_icons,
         "custom_sprites": custom_sprites,
         "custom_moving_sprites": custom_moving_sprites,
         "custom_battle_anims": custom_battle_anims,

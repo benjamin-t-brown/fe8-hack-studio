@@ -2457,10 +2457,173 @@
         "rationale": "16x16 FE8 item icon ROM packing/repointing and Studio AssetsView Item Icons tab."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T18:05:32Z",
+          "finished_at": "2026-12-28T18:17:58Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-12/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 339.96,
+            "status": "DONE",
+            "summary": "Item icons now have the full pipeline and an \"Item Icons\" sub-tab in Portraits & Sprites.\n\nAPI: the new routes under /api/projects/<slug>/icons list, export, clone, import, serve and reset/delete icons. Data lives in icons.json and assets/icons/i_<id>.png. \"Open in Aseprite\" uses the existing /assets/open route. Vanilla IDs are 0-223 and new IDs are 224-255, the most an item's one-byte icon ID can hold.\n\nBuild: edits to vanilla icons are patched into the sheet in place. With any new ID, the sheet is copied to free space, extended, and its two code references are repointed. This happens after the mechanics step, so the rankless weapon icon is carried over.\n\nExtra code patch: from reading the disassembly, FE8's RAM icon table holds only 224 entries, so IDs 224 and above would overwrite the memory after it. When the sheet is extended, the build also changes two shift instructions (0x3656 and 0x3710) so entries are 2 bytes apart instead of 4. All 256 IDs then fit in the same RAM.\n\nNot verified:\n- The extended-sheet ROM was checked by bytes and BPS round-trip only, not run in an emulator.\n- The new tab type-checks and builds, but I did not click through it in a browser, and Edit in Aseprite was not launched.\n\nGap outside this task: the item editor still picks an icon by copying another item's (iconSource), so no item can use a new icon ID yet. Edited vanilla icons do show in game. Assigning new IDs to items would be a sensible follow-up.\n\nThe .omcl changes in git status were there before I started; I did not commit anything.",
+            "files_changed": [
+              "tools/fe8_gfx.py",
+              "tools/build_rom.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/AssetsView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "31 tests OK, including the new test_item_icon_pipeline (API, ROM byte checks, BPS round-trip, in-place and extended sheet, reset/delete)."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba and MyHack.bps. project/ has no icons.json, so icon packing is covered by the server test."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeeded."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 405.29,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The feature is nearly complete. All three verification commands pass, and all four acceptance criteria are met on direct testing. I drove the new tab in headless Edge against a temporary project, with the Aseprite launch stubbed. Disassembly confirms that 0x36B4 and 0x3788 are the only references to the icon sheet. It also confirms that the two patched shifts are the only indexed uses of the RAM icon table, and that the vanilla reset clears 0x380 bytes, enough for the new 0x200-byte layout.\n\nOne confirmed defect remains, so I am requesting changes under rule 5. Icon ID 255 is offered as valid but cannot work in FE8. The game's VRAM slot allocator stores iconId+1 in a byte, so 255 is stored as 0, meaning 'free', and the next icon drawn takes the same slot. I rate it minor because it only affects the 32nd new icon, and the item editor cannot yet assign new icon IDs to items. The fix is small: cap the maximum ID at 254.\n\nLimits of this review: the extended-sheet ROM was not run in an emulator, and the real Aseprite program was not launched. tools/test_mechanics.py failed once while running alongside test_rom.py, and I did not capture the cause. It passed fully when rerun alone, and test_rom.py passed.",
+            "acceptance_checks": [
+              {
+                "criterion": "Item icons can be listed, exported as indexed 16x16 PNGs, cloned to new IDs, imported, edited in Aseprite, and reset/deleted via the API.",
+                "passed": true,
+                "evidence": "test_item_icon_pipeline passes and covers list, export, clone, import, serve, reset and delete. My own probe cloned 32 icons to IDs 224-255, and the 33rd clone returned a clean 400. Bad IDs (true, -1, \"3\", 256, 999), missing or invalid pngBase64 and a non-string name all returned 400, and deleting an uncustomized icon returned 404. Edit in Aseprite exports the icon and then calls /assets/open. With the launcher stubbed, it received the correct path assets/icons/i_224.png."
+              },
+              {
+                "criterion": "Edited vanilla item icons and new custom item icon IDs compile cleanly into MyHack.gba and MyHack.bps (verified by BPS round-trip and ROM byte checks).",
+                "passed": true,
+                "evidence": "The server test checks the in-place sheet, the extended sheet, both repointed literals, both stride patches, the copied rankless icon and the BPS round-trip. A separate build with all 32 new IDs succeeded, and the bytes for ID 255 matched its source icon. Disassembly of 0x3584-0x3788 confirms the repoint and stride patches are complete. ID 255 packs correctly but fails in the game's runtime slot allocator; see issues."
+              },
+              {
+                "criterion": "Portraits & Sprites has a working Item Icons sub-tab with search, Custom Only filter, Edit in Aseprite, Clone to New Icon, Import PNG, and Reload.",
+                "passed": true,
+                "evidence": "Driven in headless Edge against the built frontend with no page exceptions. The tab showed 224 pixelated 16x16 icons. Searching 'sword' gave 10 of 224 and kept focus. Clone selected new icon #224, Edit in Aseprite reached the stubbed launcher, Import PNG replaced #224, and Import New Icon created #225. Reload worked, the Custom filter showed 2 of 226, and Delete with confirmation removed #225. A screenshot of the opened tab showed the correct layout."
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "test_server.py: 31 tests OK in 160.7s. build_rom.py: built MyHack.gba with a 6028-byte patch. npm build: tsc --noEmit and vite build succeeded with 51 modules."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "tools/fe8_gfx.py",
+                "description": "ITEM_ICON_MAX_ID = 255 allows an icon ID the game cannot draw reliably. FE8's slot allocator (ROM 0x3624-0x364E) stores iconId+1 with a byte store (strb r3,[r1]) in the table at 0x02026E10 and treats 0 as a free slot. For ID 255 it stores 256 & 0xFF = 0, so the slot still looks free. I interpreted the ROM's own instructions: loading icons 5, 255, 6, 7 gives slots 0, 1, 1, 2, while 5, 254, 6, 7 gives 0, 1, 2, 3. The icon drawn after 255 therefore overwrites its VRAM tiles and both show the same picture. The API hands out 255 as the 32nd new icon. The impact is latent for now because the item editor cannot yet assign new icon IDs.",
+                "required_fix": "Set ITEM_ICON_MAX_ID to 254 and correct its comment to give the real limit (the slot table stores iconId+1 in a byte). Update the hard-coded '(max 255)' messages in clone_icon and import_icon in server/assets.py, preferably using the constant, and the ICON_TABLE_STRIDE comment in tools/build_rom.py that says every u8 icon ID fits. Add a test that ID 255 is rejected by import with a 400 and that nextIconId becomes null after 254."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-28T18:17:58Z",
+          "finished_at": "2026-12-28T18:27:30Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-12/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 198.57,
+            "status": "DONE",
+            "summary": "Item icons have the full API, ROM packing and an \"Item Icons\" sub-tab in Portraits & Sprites. All three verification commands pass on the final code.\n\nAPI: routes under /api/projects/<slug>/icons list, export, clone, import, serve and reset/delete. Data lives in icons.json and assets/icons/i_<id>.png.\n\nBuild: edits to vanilla IDs (0-223) are patched into the sheet in place. New IDs copy and extend the sheet in free space, repoint its two references, and change two shifts so the RAM icon table can hold them.\n\nAttempt 2 fixes the reviewer's finding. The maximum icon ID is now 254, giving 31 new icons (224-254), because the game stores iconId+1 in a byte. The \"no free IDs\" errors use the constant, and the related code comments are corrected. The test now checks that ID 255 is rejected with a 400, that nextIconId is null after 254, and that further import or clone requests get a 400.\n\nLimits: the extended-sheet ROM has been checked by bytes and BPS round-trip, not run in an emulator. The real Aseprite program was not launched. I did not re-run a browser check in this attempt; the attempt 1 review reports driving the tab in headless Edge.\n\nOutside this task: the item editor cannot yet assign a new icon ID to an item. The .omcl changes in git status are not my edits, and nothing was committed.",
+            "files_changed": [
+              "tools/fe8_gfx.py",
+              "tools/build_rom.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/AssetsView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "31 tests OK, including the extended item icon test (ID 255 rejected, IDs exhausted after 254)."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Exit 0; MyHack.gba and patch built."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Exit 0; tsc --noEmit and vite build succeeded."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 373.22,
+            "verdict": "APPROVE",
+            "summary": "All four acceptance criteria are met, and I found no remaining defects within the task's scope. The attempt 1 finding is fixed: the maximum icon ID is now 254, ID 255 is rejected with a 400, nextIconId becomes null after 254, and the error messages use the constant.\n\nI also ran the extended icon sheet in mGBA, which neither the implementor nor the attempt 1 review had done. I built two ROMs with the same art, one using vanilla icon IDs and one using new IDs 254, 224, 240, 253 and 225. Eirika's Items page was pixel-identical in both, and the game's icon slot table held the new IDs. The ROM code shows that 0x36B4 and 0x3788 are the only references to the sheet. The two patched shifts cover both indexed uses of the RAM icon table.\n\nLimits: the real Aseprite program was not launched; I stubbed the launcher and checked the path it received. The mGBA check covered the stat screen's Items page only.\n\nOutside this task: the item editor picks an icon by copying another item's (iconSource), so users cannot yet assign a new icon ID to an item. My mGBA test set those IDs directly in the ROM. This is worth a follow-up task.",
+            "acceptance_checks": [
+              {
+                "criterion": "Item icons can be listed, exported as indexed 16x16 PNGs, cloned to new IDs, imported, edited in Aseprite, and reset/deleted via the API.",
+                "passed": true,
+                "evidence": "test_item_icon_pipeline passes and covers list, export (indexed 16x16, ROM indices kept), a saved edit surviving re-export, clone, import, serve, reset and delete. My own probe made 31 clones, ending at ID 254 with nextIconId null. Imports with id 255, true, -1 and \"3\" were all rejected with 'icon id must be 0..254'. Edit in Aseprite exports the icon and then calls the existing open-asset route; the stubbed launcher received assets/icons/i_224.png."
+              },
+              {
+                "criterion": "Edited vanilla item icons and new custom item icon IDs compile cleanly into MyHack.gba and MyHack.bps (verified by BPS round-trip and ROM byte checks).",
+                "passed": true,
+                "evidence": "The server test checks the in-place sheet, the extended sheet, both repointed references, both shift patches and the BPS round-trip. My separate build with one vanilla icon exported to the project and all 31 new IDs passed the BPS round-trip, and every new icon's bytes matched its source, with the sheet at 0xB2B904. In mGBA, the extended-sheet ROM drew Eirika's Items page with 0 differing bytes from the reference ROM, and the slot table at 0x02026E10 held IDs 254, 224, 240, 253 and 225."
+              },
+              {
+                "criterion": "Portraits & Sprites has a working Item Icons sub-tab with search, Custom Only filter, Edit in Aseprite, Clone to New Icon, Import PNG, and Reload.",
+                "passed": true,
+                "evidence": "Driven in headless Edge against the built frontend with 0 page exceptions and no broken images. The tab showed 224 icons. Searching 'sword' gave 10 of 224 and kept focus. Clone selected new icon #224, Edit in Aseprite reached the stubbed launcher, Import PNG replaced #224, and Import New Icon created #225. Reload changed the image URL, the custom filter showed 2 of 226, and Delete with confirmation removed #225. A screenshot showed the correct layout with crisp pixel art."
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "test_server.py: 31 tests OK in 162.2s. build_rom.py: exit 0, MyHack.gba built with a 6028-byte patch. npm build: exit 0, tsc --noEmit and vite build succeeded with 51 modules. As extra regression checks, tools/test_rom.py and tools/test_mechanics.py both passed with exit 0."
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1317.58
     },
     {
       "id": "HACK-13",

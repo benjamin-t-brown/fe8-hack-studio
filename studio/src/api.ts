@@ -429,6 +429,19 @@ export interface ProjectAssets {
   nextSpriteId: number | null;
 }
 
+export interface IconAsset {
+  id: number;
+  name: string;
+  status: "vanilla" | "edited" | "new";
+}
+
+export interface IconList {
+  icons: IconAsset[];
+  nextIconId: number | null;
+}
+
+export type IconFile = IconAsset & { file: string; path: string };
+
 export interface BuildResult {
   chapters: string[];
   elapsedMs: number;
@@ -583,6 +596,12 @@ export const api = {
   ) => request<BattleAnimDoc>("PUT", `${project(slug)}/battle-anims/${animId}`, body),
   deleteBattleAnim: (slug: string, animId: number) =>
     request<{ deleted: number }>("DELETE", `${project(slug)}/battle-anims/${animId}`),
+  listIcons: (slug: string) => request<IconList>("GET", `${project(slug)}/icons`),
+  exportIcon: (slug: string, id: number) => request<IconFile>("POST", `${project(slug)}/icons/${id}/export`, {}),
+  cloneIcon: (slug: string, id: number) => request<IconFile>("POST", `${project(slug)}/icons/${id}/clone`, {}),
+  importIcon: (slug: string, body: { pngBase64: string; id?: number; name?: string }) =>
+    request<IconFile>("POST", `${project(slug)}/icons`, body),
+  deleteIcon: (slug: string, id: number) => request<{ deleted: number }>("DELETE", `${project(slug)}/icons/${id}`),
   listEffects: (slug: string) => request<EffectList>("GET", `${project(slug)}/effects`),
   exportEffect: (slug: string, id: string, overwrite = false) =>
     request<EffectDoc>("POST", `${project(slug)}/effects/${id}/export`, { overwrite }),
@@ -652,6 +671,8 @@ export const assetUrl = {
     const params = [mini ? "mini=1" : "", rev ? `v=${rev}` : ""].filter(Boolean).join("&");
     return params ? `${base}?${params}` : base;
   },
+  projectIcon: (id: number, slug: string, rev?: number) =>
+    `/api/projects/${encodeURIComponent(slug)}/icons/${id}.png${rev ? `?v=${rev}` : ""}`,
   itemIcon: (id: number) => `/api/icons/item/${id}.png`,
   affinityIcon: (id: number) => `/api/icons/affinity/${id}.png`,
   background: (id: number) => `/api/backgrounds/${id}.png`,

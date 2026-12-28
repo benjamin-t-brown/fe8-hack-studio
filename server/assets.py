@@ -1,8 +1,8 @@
 """Custom portrait and standing map sprite management per project.
 
 Mixed into projects.ProjectStore. Stores quantized PNGs under
-projects/<slug>/portraits/ and projects/<slug>/sprites/ with metadata in
-portraits.json and sprites.json.
+projects/<slug>/portraits/, projects/<slug>/sprites/ and projects/<slug>/assets/icons/
+with metadata in portraits.json, sprites.json and icons.json.
 """
 import base64
 import binascii
@@ -173,6 +173,42 @@ def _pal_text(palette_bgr555):
     return ("\n".join(["JASC-PAL", "0100", "16", *(f"{r} {g} {b}" for r, g, b in rgb)]) + "\n").encode("utf-8")
 
 
+def _item_icon_palette():
+    rom = rom_assets.load()
+    return [rom.u16(fe8_gfx.ITEM_ICON_PALETTE + 2 * i) for i in range(16)]
+
+
+def _pack_icon(raw):
+    try:
+        return fe8_gfx.pack_item_icon(raw, _item_icon_palette())
+    except fe8_gfx.GfxError as error:
+        raise ProjectError(f"item icon PNG error: {error}")
+
+
+def _vanilla_icon_png(icon_id):
+    offset = fe8_gfx.ITEM_ICON_TILES + icon_id * fe8_gfx.ITEM_ICON_SIZE
+    tiles = rom_assets.load().data[offset:offset + fe8_gfx.ITEM_ICON_SIZE]
+    return fe8_gfx.item_icon_tiles_to_png(tiles, _item_icon_palette())
+
+
+def _vanilla_icon_names():
+    names = {}
+    for item in rom_assets.items():
+        if item.get("name"):
+            names.setdefault(item["iconId"], item["name"])
+    return names
+
+
+def _check_icon_id(icon_id):
+    if type(icon_id) is not int or not 0 <= icon_id <= fe8_gfx.ITEM_ICON_MAX_ID:
+        raise ProjectError(f"icon id must be 0..{fe8_gfx.ITEM_ICON_MAX_ID}")
+
+
+def _next_icon_id(icons):
+    return next((i for i in range(fe8_gfx.VANILLA_ITEM_ICONS, fe8_gfx.ITEM_ICON_MAX_ID + 1)
+                 if str(i) not in icons), None)
+
+
 def _class_id(body):
     value = body.get("classId")
     if value is not None and (type(value) is not int or not 1 <= value <= 127):
@@ -230,6 +266,121 @@ class AssetsMixin:
         doc = read_json(directory / "sprites.json", {"format": 1, "sprites": {}})
         sprites = doc.get("sprites")
         return sprites if isinstance(sprites, dict) else {}
+
+    # ---------- 16x16 item icons (projects/<slug>/assets/icons/) ----------
+
+    @staticmethod
+    def _icons_doc(directory):
+        doc = read_json(directory / "icons.json", {"format": 1, "icons": {}})
+        icons = doc.get("icons")
+        return icons if isinstance(icons, dict) else {}
+
+    def _save_icon(self, directory, icons, icon_id, name, png):
+        """Write assets/icons/i_<id>.png (unless png is None) and register it in icons.json."""
+        rel = f"assets/icons/i_{icon_id}.png"
+        if png is not None:
+            _write_bytes(directory / rel, png)
+        icons[str(icon_id)] = {"name": name, "file": rel}
+        write_json(directory / "icons.json", {"format": 1, "icons": icons})
+        self._touch(directory)
+        status = "edited" if icon_id < fe8_gfx.VANILLA_ITEM_ICONS else "new"
+        return {"id": icon_id, "name": name, "status": status, "file": rel,
+                "path": str((directory / rel).resolve())}
+
+    def _icon_source(self, directory, icons, icon_id):
+        """The icon PNG in use: the project's, else the ROM's."""
+        entry = icons.get(str(icon_id))
+        if entry:
+            path = directory / entry["file"]
+            if not path.is_file():
+                raise NotFound(f"custom item icon {icon_id} file missing")
+            return path.read_bytes()
+        if not 0 <= icon_id < fe8_gfx.VANILLA_ITEM_ICONS:
+            raise NotFound(f"no item icon {icon_id}")
+        return _vanilla_icon_png(icon_id)
+
+    def list_icons(self, slug):
+        names = _vanilla_icon_names()
+        with self.lock:
+            custom = self._icons_doc(self.path(slug))
+        ids = set(range(fe8_gfx.VANILLA_ITEM_ICONS)) | {int(k) for k in custom if str(k).isdigit()}
+        icons = []
+        for icon_id in sorted(ids):
+            entry = custom.get(str(icon_id))
+            status = "vanilla" if not entry else "edited" if icon_id < fe8_gfx.VANILLA_ITEM_ICONS else "new"
+            name = (entry or {}).get("name") or names.get(icon_id) or f"Icon {icon_id}"
+            icons.append({"id": icon_id, "name": name, "status": status})
+        return {"icons": icons, "nextIconId": _next_icon_id(custom)}
+
+    def export_icon(self, slug, icon_id):
+        """Make sure the icon exists as an indexed PNG in the project for Aseprite."""
+        _check_icon_id(icon_id)
+        names = _vanilla_icon_names()
+        with self.lock:
+            directory = self.path(slug)
+            icons = dict(self._icons_doc(directory))
+            raw = self._icon_source(directory, icons, icon_id)
+            entry = icons.get(str(icon_id), {})
+            name = entry.get("name") or names.get(icon_id) or f"Icon {icon_id}"
+            # Leave the artist's indexed edits alone.
+            keep = entry.get("file") == f"assets/icons/i_{icon_id}.png" and fe8_gfx.is_indexed_png(raw)
+            return self._save_icon(directory, icons, icon_id, name, None if keep else _pack_icon(raw)["png"])
+
+    def clone_icon(self, slug, icon_id, data=None):
+        """Copy a vanilla or custom icon to the next new icon ID."""
+        body = require_object(data or {})
+        _check_icon_id(icon_id)
+        names = _vanilla_icon_names()
+        with self.lock:
+            directory = self.path(slug)
+            icons = dict(self._icons_doc(directory))
+            png = _pack_icon(self._icon_source(directory, icons, icon_id))["png"]
+            new_id = _next_icon_id(icons)
+            if new_id is None:
+                raise ProjectError(f"no free item icon IDs remaining (max {fe8_gfx.ITEM_ICON_MAX_ID})")
+            source = icons.get(str(icon_id), {}).get("name") or names.get(icon_id) or f"Icon {icon_id}"
+            name = _clean_name(body.get("name"), f"{source} Copy"[:48])
+            return self._save_icon(directory, icons, new_id, name, png)
+
+    def import_icon(self, slug, data):
+        """Store a PNG (quantized to the item icon palette) as a given or the next new icon."""
+        body = require_object(data)
+        png = _pack_icon(_decode_png_b64(body.get("pngBase64")))["png"]
+        names = _vanilla_icon_names()
+        with self.lock:
+            directory = self.path(slug)
+            icons = dict(self._icons_doc(directory))
+            icon_id = body.get("id")
+            if icon_id is None:
+                icon_id = _next_icon_id(icons)
+                if icon_id is None:
+                    raise ProjectError(f"no free item icon IDs remaining (max {fe8_gfx.ITEM_ICON_MAX_ID})")
+            _check_icon_id(icon_id)
+            previous = icons.get(str(icon_id), {}).get("name") or names.get(icon_id) or f"Icon {icon_id}"
+            return self._save_icon(directory, icons, icon_id, _clean_name(body.get("name"), previous), png)
+
+    def delete_icon(self, slug, icon_id):
+        """Delete a new icon, or reset a vanilla one."""
+        with self.lock:
+            directory = self.path(slug)
+            icons = dict(self._icons_doc(directory))
+            entry = icons.pop(str(icon_id), None)
+            if entry is None:
+                raise NotFound(f"no custom item icon {icon_id}")
+            path = directory / entry["file"]
+            if path.is_file():
+                path.unlink()
+            write_json(directory / "icons.json", {"format": 1, "icons": icons})
+            self._touch(directory)
+            return {"deleted": icon_id}
+
+    def icon_png(self, slug, icon_id):
+        """The icon as the game will draw it."""
+        _check_icon_id(icon_id)
+        with self.lock:
+            directory = self.path(slug)
+            raw = self._icon_source(directory, self._icons_doc(directory), icon_id)
+        return _pack_icon(raw)["png"]
 
     def list_assets(self, slug):
         rom_assets.load()

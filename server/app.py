@@ -126,6 +126,16 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.export_sprite_sheet(m["slug"], int(m["num"])))),
     ("POST", rf"/api/projects/{SLUG}/moving-sprites/{NUM}/export", lambda s, m, q, b: reply(
         s.export_moving_sprite_sheet(m["slug"], int(m["num"])))),
+    ("GET", rf"/api/projects/{SLUG}/icons", lambda s, m, q, b: reply(s.list_icons(m["slug"]))),
+    ("POST", rf"/api/projects/{SLUG}/icons", lambda s, m, q, b: reply(s.import_icon(m["slug"], b), 201)),
+    ("GET", rf"/api/projects/{SLUG}/icons/{NUM}\.png", lambda s, m, q, b: image(
+        s.icon_png(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/icons/{NUM}/export", lambda s, m, q, b: reply(
+        s.export_icon(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/icons/{NUM}/clone", lambda s, m, q, b: reply(
+        s.clone_icon(m["slug"], int(m["num"]), b), 201)),
+    ("DELETE", rf"/api/projects/{SLUG}/icons/{NUM}", lambda s, m, q, b: reply(
+        s.delete_icon(m["slug"], int(m["num"])))),
     ("GET", rf"/api/projects/{SLUG}/battle-anims", lambda s, m, q, b: reply(
         s.list_battle_anims(m["slug"]))),
     ("POST", rf"/api/projects/{SLUG}/battle-anims", lambda s, m, q, b: reply(
