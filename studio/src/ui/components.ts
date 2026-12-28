@@ -114,9 +114,9 @@ export function showToast(message: string, tone: "info" | "success" | "danger" =
 /**
  * Modal rule: NEVER close on backdrop click. Close only via explicit button or Escape key.
  */
-export function showModal(title: string, body: Child[], onClose?: () => void): void {
+export function showModal(title: string, body: Child[], onClose?: () => void): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
+    if (e.key === "Escape" && isTopModal(backdrop)) close();
   };
   const close = () => {
     window.removeEventListener("keydown", onKeyDown);
@@ -144,6 +144,13 @@ export function showModal(title: string, body: Child[], onClose?: () => void): v
     ),
   );
   document.body.append(backdrop);
+  return close;
+}
+
+/** Escape closes only the modal on top when several are stacked. */
+function isTopModal(backdrop: HTMLElement): boolean {
+  const open = document.querySelectorAll(".fe-modal-backdrop");
+  return open[open.length - 1] === backdrop;
 }
 
 /**
@@ -157,7 +164,7 @@ export function showConfirmModal(
   opts: { onOkay?: () => void; onCancel?: () => void; size?: "default" | "large" } = {},
 ): () => void {
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") cancel();
+    if (e.key === "Escape" && isTopModal(backdrop)) cancel();
   };
   const cleanup = () => {
     window.removeEventListener("keydown", onKeyDown);

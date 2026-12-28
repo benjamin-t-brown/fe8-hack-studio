@@ -416,6 +416,10 @@ export interface SpriteAsset {
   name: string;
   size: number;
   status: "vanilla" | "edited" | "new";
+  /** Classes that use this map sprite (project class edits applied). */
+  classIds: number[];
+  hasMoving: boolean;
+  movingEdited: boolean;
 }
 
 export interface ProjectAssets {
@@ -500,6 +504,29 @@ export const api = {
       `${project(slug)}/portraits/${id}/export`,
       {},
     ),
+  clonePortrait: (slug: string, id: number) =>
+    request<PortraitAsset & { file: string; mini: string }>("POST", `${project(slug)}/portraits/${id}/clone`, {}),
+  importPortraitMini: (slug: string, id: number, pngBase64: string) =>
+    request<{ id: number; file: string }>("POST", `${project(slug)}/portraits/${id}/mini`, { pngBase64 }),
+  cloneSprite: (slug: string, id: number, classId?: number) =>
+    request<{ id: number; name: string; file: string; moving: string | null }>(
+      "POST",
+      `${project(slug)}/sprites/${id}/clone`,
+      { classId },
+    ),
+  exportSpriteMoving: (slug: string, id: number, classId?: number) =>
+    request<{ id: number; classId: number | null; file: string; path: string }>(
+      "POST",
+      `${project(slug)}/sprites/${id}/moving/export`,
+      { classId },
+    ),
+  importSpriteMoving: (slug: string, id: number, pngBase64: string, classId?: number) =>
+    request<{ id: number; classId: number | null; file: string }>("POST", `${project(slug)}/sprites/${id}/moving`, {
+      pngBase64,
+      classId,
+    }),
+  installAsepritePalettes: () =>
+    request<{ path: string; files: string[] }>("POST", "/settings/install-aseprite-palettes", {}),
   importSprite: (
     slug: string,
     body: { name: string; id?: number; size?: number; pngBase64: string },
@@ -609,6 +636,10 @@ export const assetUrl = {
   },
   battleAnim: (animId: number, faction: "player" | "enemy" | "npc", mode = 8) =>
     `/api/sprites/battle/${animId}.png?faction=${faction}&mode=${mode}`,
+  spriteMovingStrip: (spriteId: number, faction: "player" | "enemy" | "npc", slug: string, classId?: number, rev?: number) => {
+    const params = [`faction=${faction}`, classId ? `classId=${classId}` : "", rev ? `v=${rev}` : ""].filter(Boolean).join("&");
+    return `/api/projects/${encodeURIComponent(slug)}/sprites/${spriteId}/moving.png?${params}`;
+  },
   movingSpriteStrip: (classId: number, faction: "player" | "enemy" | "npc", slug?: string | null, rev?: number) => {
     const base = slug
       ? `/api/projects/${encodeURIComponent(slug)}/sprites/moving/${classId}.png`

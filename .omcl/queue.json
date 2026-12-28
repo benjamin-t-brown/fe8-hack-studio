@@ -2258,6 +2258,245 @@
         }
       ],
       "total_duration_sec": 1905.54
+    },
+    {
+      "id": "HACK-11",
+      "phase": "Phase 3: Sprite & Asset Pipelines",
+      "title": "Map Sprite Animation Modal, Portrait Large+Mini Aseprite Editing, Cloning, Indexed PNG Export & Palette Installer",
+      "description": "Upgrade the Portraits & Sprites workflow and Studio Settings for fast Aseprite iteration:\n\n1. **Indexed PNG (PLTE + tRNS) export (`tools/fe8_gfx.py`, `server/assets.py`):**\n   - Export standing map sprites (3-frame), moving map sprites (15-frame), large portraits (80x72), and mini portraits (32x32) as palette-indexed PNGs with PLTE + tRNS (index 0 transparent) so Aseprite automatically loads the exact 16-color GBA palette on open.\n   - Support exporting and re-importing standalone mini-mugs (`p_<id>_mini.png`) so edits to the 32x32 mini portrait pack into `MyHack.gba` alongside the 80x72 large portrait.\n2. **Clone to New Sprite / Clone to New Portrait (`server/assets.py`, `server/app.py`, `studio/src/api.ts`):**\n   - Add API endpoints to clone an existing vanilla or custom map sprite (standing + moving) to a new custom sprite ID, and clone an existing vanilla or custom portrait (large + mini) to a new custom portrait ID, immediately exporting editable indexed PNGs ready for Aseprite.\n3. **Map Sprites Animation Modal (`studio/src/views/AssetsView.ts`):**\n   - Clicking a map sprite opens a modal (FE-UI rules: solid #587094 frame, no backdrop-click dismiss) displaying live animated Standing (3-frame) and Moving (15-frame) previews with faction switcher, Edit Standing in Aseprite, Edit Moving in Aseprite, Clone to New Sprite, Import PNG, Export, and Reset/Delete.\n4. **Portrait Large + Mini Aseprite Editing (`studio/src/views/AssetsView.ts`):**\n   - In the Portraits detail panel, provide Edit Large (80x72) in Aseprite, Edit Mini (32x32) in Aseprite, Clone to New Portrait, Reload Preview, Import PNG, and Reset/Delete.\n5. **1-Click Install FE8 Palettes into Aseprite (`server/assets.py`, `server/app.py`, `studio/src/api.ts`, `studio/src/main.ts`):**\n   - Add `POST /api/settings/install-aseprite-palettes` that writes FE8 unit faction `.gpl` palettes (player, enemy, npc, link, grey) into the OS Aseprite palettes directory (`%APPDATA%/Aseprite/palettes` on Windows, `~/.config/aseprite/palettes` on Linux, `~/Library/Application Support/Aseprite/palettes` on macOS; allow override path in tests).\n   - Add an 'Install FE8 Palettes into Aseprite' button inside the Settings modal in `studio/src/main.ts` that calls this endpoint and displays a success toast with the installed path.",
+      "depends_on": [
+        "HACK-09",
+        "HACK-10"
+      ],
+      "target_files": [
+        "tools/fe8_gfx.py",
+        "tools/build_rom.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/AssetsView.ts",
+        "studio/src/main.ts"
+      ],
+      "acceptance_criteria": [
+        "Exported map sprite and portrait PNGs (large + mini) are palette-indexed PNGs (PLTE + tRNS) matching the 16-color GBA palette.",
+        "Cloning a map sprite or portrait creates a new custom ID with exported editable PNGs and compiles cleanly into MyHack.gba.",
+        "Editing a portrait mini-mug PNG and rebuilding updates the 32x32 mini portrait in MyHack.gba.",
+        "Clicking a map sprite in Portraits & Sprites opens a modal with animated Standing + Moving previews, Edit in Aseprite, Clone to New Sprite, and Import/Export.",
+        "Settings modal includes a working 1-click 'Install FE8 Palettes into Aseprite' button backed by POST /api/settings/install-aseprite-palettes (tested in server/test_server.py with a temp dir).",
+        "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "Indexed PNG encoder, Studio API cloning/palette installation, and AssetsView/Settings UI updates."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 1,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T17:51:01Z",
+          "finished_at": "2026-12-28T18:05:31Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-11/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 482.87,
+            "status": "DONE",
+            "summary": "All HACK-11 features are in; the three required commands pass.\n\n- **Indexed export:** map sprites (standing and moving) and portraits (large and mini) are written as 16-colour PNGs with PLTE + tRNS. Re-import and build keep palette indices for indexed files, including sprite sheets saved with another faction palette. Older RGBA exports are converted on their next export.\n- **Mini-mugs:** there is a new mini import endpoint, which quantizes to the large portrait's palette and leaves the large image unchanged.\n- **Cloning:** new endpoints clone portraits, and map sprites (standing and moving), to new IDs. Moving sheets are stored per class, so a cloned sprite keeps its own sheet, and the build applies it to every class that uses that sprite.\n- **Sprite reset:** deleting or resetting a sprite now removes its moving edits too. It also no longer drops the other `moving` entries from `sprites.json`, which was an existing bug. Resetting a vanilla sprite removes the class-level moving edits for the classes that use it by default.\n- **UI:** clicking a map sprite opens the animation modal, the portrait panel has the new buttons, and Settings has the palette installer. Escape now closes only the top modal (small change in `ui/components.ts`).\n- **Tests:** `assert_png` now decodes any PNG type, not only RGBA.\n\nA headless Edge run showed the modal animating, a clone opening as sprite #107, the portrait and Settings buttons rendering, and no page errors. I did not click \"Edit in Aseprite\" or the palette install button in the browser; the palette endpoint is covered by a test using a temporary directory.\n\n**Check before committing:** `studio/src/views/ClassEditorView.ts` has an uncommitted change I did not make (an \"Exported sheet: 248×160 px per frame\" note, file time 10:51:58, before my first edit). I left it as is and it is not listed in my changed files. The changes already in `.omcl/` and `projects/forest-ambush/` were not touched by my edits.",
+            "files_changed": [
+              "tools/fe8_gfx.py",
+              "tools/build_rom.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/AssetsView.ts",
+              "studio/src/main.ts",
+              "studio/src/ui/components.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "30 tests OK, including new portrait clone and mini edit, sprite clone and moving, and palette install tests."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba for the default project."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeeded."
+              },
+              {
+                "command": "headless Edge smoke test (temporary script and projects directory)",
+                "passed": true,
+                "notes": "Sprite modal, clone, portrait panel and Settings modal rendered with no page exceptions; processes started by the script were stopped."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 386.54,
+            "verdict": "APPROVE",
+            "summary": "All six acceptance criteria are met, and the three verification commands pass on my own runs. I also ran independent probes in a temp directory: every vanilla portrait (172) and map sprite (107) was exported and compared with the ROM, clone/build/error flows were exercised over HTTP, and the built Studio was driven in headless Edge with the editor launch stubbed. Exports carry the exact ROM palette and match the ROM pixels at GBA 5-bit colour. Clones build into MyHack.gba, the modal animates, and the palette installer works from the button. Only minor, non-blocking issues were found. Not tested: launching the real Aseprite, writing to the real %APPDATA% palette folder, and viewing cloned sprites in a running game. The uncommitted ClassEditorView.ts note (248x160 sheet size) is outside this task's scope; its numbers match the constants in tools/fe8_banim.py.",
+            "acceptance_checks": [
+              {
+                "criterion": "Exported map sprite and portrait PNGs (large + mini) are palette-indexed PNGs (PLTE + tRNS) matching the 16-color GBA palette.",
+                "passed": true,
+                "evidence": "Exported all 172 vanilla portraits (large + mini) and all 107 map sprites (standing, plus moving for one class per sprite). Every file read back as indexed with a palette equal to the ROM's 16 colours. Standing and portrait pixels had zero mismatches against the ROM at 5-bit colour, and repacked moving sheets matched the ROM tiles. encode_indexed_png writes a 16-entry PLTE and a tRNS that makes index 0 transparent; test assert_indexed checks this on disk."
+              },
+              {
+                "criterion": "Cloning a map sprite or portrait creates a new custom ID with exported editable PNGs and compiles cleanly into MyHack.gba.",
+                "passed": true,
+                "evidence": "Over HTTP, portrait 2 cloned to 257 and 257 cloned to 258; sprites 1 and 5 cloned to 107 and 108 with standing and moving PNGs. The project build returned 200. In the built ROM, both cloned portraits' mini tiles and palette equal vanilla portrait 2. Invalid IDs return 400 or 404. test_sprite_clone_and_moving also confirms that a class switched to the clone gets the clone's moving sheet."
+              },
+              {
+                "criterion": "Editing a portrait mini-mug PNG and rebuilding updates the 32x32 mini portrait in MyHack.gba.",
+                "passed": true,
+                "evidence": "test_portrait_clone_and_mini_edit passes: it repaints a row of p_<id>_mini.png with index 5, rebuilds, decompresses the mini from MyHack.gba, and finds it changed with the first bytes 0x55. It also covers the standalone mini import, which leaves the large PNG unchanged. My probe confirmed that re-exporting keeps an edited mini."
+              },
+              {
+                "criterion": "Clicking a map sprite in Portraits & Sprites opens a modal with animated Standing + Moving previews, Edit in Aseprite, Clone to New Sprite, and Import/Export.",
+                "passed": true,
+                "evidence": "In headless Edge, clicking card #10 opened a modal with frame colour rgb(88,112,148) = #587094. Sampling the six canvases showed 3,4,4,4,4,3 distinct frames, so all of them animate. A backdrop click left the modal open. The faction switch, Edit Standing, Edit Moving (stubbed editor received s_10.png and m_15.png), Export PNGs, Clone (opened #107) and Delete all worked, with no page errors. Import Standing and Import Moving buttons are present; I tested their endpoints over HTTP, not the file picker."
+              },
+              {
+                "criterion": "Settings modal includes a working 1-click 'Install FE8 Palettes into Aseprite' button backed by POST /api/settings/install-aseprite-palettes (tested in server/test_server.py with a temp dir).",
+                "passed": true,
+                "evidence": "Clicking the button in headless Edge, with ASEPRITE_PALETTES_DIR set to a temp folder, wrote five .gpl files (player, enemy, npc, link, grey) and showed the toast 'Installed 5 FE8 palettes to <path>'. test_install_aseprite_palettes passes using a temp dir. The Windows, macOS and Linux default paths in _aseprite_palettes_dir match the spec by code reading."
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "test_server.py: 'Ran 30 tests in 154.377s OK'. build_rom.py: built build/MyHack.gba, exit 0. npm build: tsc --noEmit and vite build succeeded, exit 0."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "server/assets.py",
+                "description": "Importing a large portrait PNG over an existing portrait regenerates the mini from the large image, so a hand-edited p_<id>_mini.png is silently overwritten. I confirmed this with a probe. import_portrait already worked this way, but it matters more now that minis are edited separately.",
+                "required_fix": "Optional: keep an existing custom mini when a large PNG is imported (remapped to the new palette), or warn in the import modal that the mini will be regenerated."
+              },
+              {
+                "severity": "minor",
+                "file": "server/app.py",
+                "description": "GET /api/projects/<slug>/sprites/<id>/moving.png?classId=abc returns 500 because int() is applied to the raw query value. The existing frame and mode query parameters use the same pattern, and the UI only sends numbers.",
+                "required_fix": "Optional: return 400 for a non-numeric classId, using the same 1..127 validation as _class_id."
+              },
+              {
+                "severity": "minor",
+                "file": "server/assets.py",
+                "description": "Deleting a cloned portrait removes its large and mini PNGs but leaves the p_<id>.pal file that the clone or export wrote.",
+                "required_fix": "Optional: also remove portraits/p_<id>.pal in delete_portrait."
+              },
+              {
+                "severity": "minor",
+                "file": "server/test_server.py",
+                "description": "The zlib import is no longer used after the assert_png rewrite. MAP_SPRITE_PALETTE_PLAYER in tools/build_rom.py is likewise unused now.",
+                "required_fix": "Optional: remove the unused import and constant."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 869.7
+    },
+    {
+      "id": "HACK-12",
+      "phase": "Phase 3: Sprite & Asset Pipelines",
+      "title": "Item Icons Aseprite Pipeline & Sub-tab in Portraits & Sprites",
+      "description": "Add full browse, clone, Aseprite edit, import, and ROM packing support for 16x16 FE8 Item Icons:\n\n1. **Item Icon Asset API (`server/assets.py`, `server/app.py`, `tools/fe8_gfx.py`):**\n   - Store project item icon overrides/additions in `projects/<slug>/icons.json` and indexed 16x16 PNGs in `projects/<slug>/assets/icons/i_<id>.png` using FE8's shared 16-color item icon palette (`PLTE` + `tRNS`, index 0 transparent).\n   - Add API routes to list vanilla + custom item icons, export a vanilla icon to `assets/icons/i_<id>.png`, clone any icon to a new custom ID, open in Aseprite, import a PNG (auto-quantized to the FE8 item icon palette), serve the live icon PNG (falling back to vanilla ROM), and reset/delete custom icons.\n2. **ROM Packing (`tools/build_rom.py`):**\n   - Pack edited/new 16x16 item icons from `projects/<slug>/icons.json` into `MyHack.gba` and `MyHack.bps`.\n   - For vanilla IDs, patch or repoint the icon sheet; when new IDs beyond the vanilla icon count are added, copy and extend the item icon sheet in free ROM space and repoint references to `gItemIconGfx` cleanly.\n3. **Item Icons Sub-tab (`studio/src/api.ts`, `studio/src/views/AssetsView.ts`):**\n   - Add an 'Item Icons' tab alongside Portraits, Map Sprites, and Effects in `Portraits & Sprites`.\n   - Support search filter, Custom Only filter, crisp pixel-art grid, and detail inspector with Edit in Aseprite, Clone to New Icon, Import PNG, Reload Preview, and Reset/Delete.",
+      "depends_on": [
+        "HACK-11"
+      ],
+      "target_files": [
+        "tools/fe8_gfx.py",
+        "tools/build_rom.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/AssetsView.ts"
+      ],
+      "acceptance_criteria": [
+        "Item icons can be listed, exported as indexed 16x16 PNGs, cloned to new IDs, imported, edited in Aseprite, and reset/deleted via the API.",
+        "Edited vanilla item icons and new custom item icon IDs compile cleanly into MyHack.gba and MyHack.bps (verified by BPS round-trip and ROM byte checks).",
+        "Portraits & Sprites has a working Item Icons sub-tab with search, Custom Only filter, Edit in Aseprite, Clone to New Icon, Import PNG, and Reload.",
+        "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "16x16 FE8 item icon ROM packing/repointing and Studio AssetsView Item Icons tab."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-13",
+      "phase": "Phase 1: Buildfile Pipeline & Shared-C Mechanics",
+      "title": "Mid-Movement Intercept / Tripwire Triggers (stopOnEntry: true) GBA Hook",
+      "description": "The Map Editor already supports setting `\"stopOnEntry\": true` on `AREA` triggers in `chapters/<id>.json`. Wire this into the GBA ROM so units walking *through* an intercept area immediately stop on the first tile they enter, end their turn, and fire the trigger:\n\n1. **Portable C + GBA ARM7TDMI Thumb Hook (`mechanics/intercept_trigger.c`, `mechanics/mechanics.h`):**\n   - Add a clean portable C helper (checking a movement path against a list of active intercept rects whose event flag is not yet set, returning the first intercepted step index and tile `(x, y)`).\n   - Add FE8 US Thumb hook glue (using `C:/progs/super-sacred-stones` as decomp reference for FE8 US movement-command commit / `MakeMoveunitForActiveUnit` / `PlayerPhase_ApplyUnitMovement`) that:\n     - Truncates the unit movement path (`gWorkingMoveScr`) at the first tile inside an active `stopOnEntry` rect (whose flag is unset).\n     - Sets the unit destination `(gActionData.xMove, gActionData.yMove)` to that intercepted tile.\n     - Immediately ends the unit turn after moving (forces `UNIT_ACTION_WAIT` / skips the player unit action menu) so the `AREA` event trigger fires immediately at that tile.\n   - When no `stopOnEntry` triggers exist on a chapter, gameplay is 100% vanilla.\n2. **Buildfile Integration (`tools/build_rom.py`):**\n   - Emit per-chapter intercept trigger tables (chapter slot, rect `x1, y1, x2, y2`, flag) from `triggers` entries with `stopOnEntry: true` into the mechanics config table and record the hook in `build/hooks.json`.\n3. **Automated & Live libmgba Verification (`tools/test_mechanics.py`):**\n   - Add host C99/C11 unit tests for path-interception logic (entering from all 4 directions, already-set flag ignored, non-intercepting path untouched).\n   - Add a live libmgba test where a player unit is ordered to walk *past* an `INTERCEPT` rect and verify the unit stops on the entry tile inside the rect, ends its turn without opening the action menu, and triggers the AREA script.",
+      "depends_on": [
+        "HACK-02"
+      ],
+      "target_files": [
+        "mechanics/mechanics.h",
+        "mechanics/intercept_trigger.c",
+        "tools/build_rom.py",
+        "tools/test_mechanics.py"
+      ],
+      "acceptance_criteria": [
+        "mechanics/intercept_trigger.c compiles cleanly as host C99/C11 (-Wall -Wextra -Werror -pedantic) and as ARM7TDMI Thumb-1 with empty .data/.bss.",
+        "tools/build_rom.py packs stopOnEntry AREA triggers into the ROM and records the hook in build/hooks.json without breaking existing mechanics or vanilla chapters.",
+        "Live libmgba test confirms a unit ordered to walk through a stopOnEntry AREA rect stops on the entry tile, immediately ends its turn, and fires the AREA trigger script.",
+        "python tools/build_rom.py, python tools/test_mechanics.py, and python tools/test_rom.py all pass."
+      ],
+      "verification_commands": [
+        "python tools/build_rom.py",
+        "python tools/test_mechanics.py",
+        "python tools/test_rom.py"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 US Thumb movement-path interception hook with live libmgba verification."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

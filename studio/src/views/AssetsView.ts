@@ -4,7 +4,7 @@
  * format and packed into MyHack.gba on build).
  */
 import { api, assetUrl, EffectDoc, EffectList, PortraitAsset, ProjectAssets, SpriteAsset } from "../api";
-import { el, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
+import { el, feBadge, feButton, feWindow, showConfirmModal, showModal, showToast } from "../ui/components";
 import { loadViewState, saveViewState } from "../ui/persist";
 
 const SIZE_LABELS = ["16×16", "16×32", "32×32"];
@@ -25,6 +25,68 @@ function readFileBase64(file: File): Promise<string> {
     reader.onload = () => resolve(String(reader.result ?? ""));
     reader.readAsDataURL(file);
   });
+}
+
+/** Ask for a PNG file and hand over its data URL. */
+function pickPng(onPick: (dataUrl: string) => void): void {
+  const input = el("input", { type: "file", accept: "image/png" });
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    if (file) void readFileBase64(file).then(onPick, (err) => showToast(message(err), "danger"));
+  });
+  input.click();
+}
+
+const STANDING_STEPS: ReadonlyArray<[number, number]> = [
+  [0, 533],
+  [1, 67],
+  [2, 533],
+  [1, 67],
+];
+/** The 15 moving frames: [label, [frame, ms] steps, mirrored]. */
+const MOVING_ANIMS: ReadonlyArray<[string, ReadonlyArray<[number, number]>, boolean]> = [
+  ["Walk Left", [[0, 133], [1, 133], [2, 133], [3, 133]], false],
+  ["Walk Right", [[0, 133], [1, 133], [2, 133], [3, 133]], true],
+  ["Walk Down", [[4, 133], [5, 133], [6, 133], [7, 133]], false],
+  ["Walk Up", [[8, 133], [9, 133], [10, 133], [11, 133]], false],
+  ["Selected", [[12, 333], [13, 67], [14, 333], [13, 67]], false],
+];
+
+/** A looping canvas over a frame strip (vertical or horizontal); stops once removed from the page. */
+function animatedStrip(
+  url: string,
+  width: number,
+  height: number,
+  steps: ReadonlyArray<[number, number]>,
+  opts: { vertical?: boolean; flip?: boolean; scale?: number } = {},
+): HTMLCanvasElement {
+  const scale = opts.scale ?? 3;
+  const canvas = el("canvas", {
+    width: String(width),
+    height: String(height),
+    style: `width: ${width * scale}px; height: ${height * scale}px; image-rendering: pixelated; display: block;`,
+  }) as HTMLCanvasElement;
+  const strip = new Image();
+  strip.onload = () => {
+    let step = 0;
+    let shown = false;
+    const tick = () => {
+      if (shown && !canvas.isConnected) return;
+      shown = canvas.isConnected;
+      const [frame, ms] = steps[step];
+      const ctx = canvas.getContext("2d")!;
+      ctx.setTransform(opts.flip ? -1 : 1, 0, 0, 1, opts.flip ? width : 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      const x = opts.vertical ? 0 : frame * width;
+      const y = opts.vertical ? frame * height : 0;
+      ctx.drawImage(strip, x, y, width, height, 0, 0, width, height);
+      step = (step + 1) % steps.length;
+      window.setTimeout(tick, ms);
+    };
+    tick();
+  };
+  strip.src = url;
+  return canvas;
 }
 
 function statusBadge(status: "vanilla" | "edited" | "new"): HTMLElement {
@@ -150,6 +212,186 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     );
   };
 
+  const openInEditor = async (file: string) => {
+    const opened = await api.openAssetInAseprite(slug, file);
+    showToast(
+      opened.editor === "default"
+        ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
+        : `Opened ${file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
+      "success",
+    );
+  };
+  const attempt = (action: () => Promise<unknown>) => void action().catch((err) => showToast(message(err), "danger"));
+
+  const openSpriteViewer = (spriteId: number, pickedClass?: number) => {
+    const item = assets.sprites.find((s) => s.id === spriteId);
+    if (!item) return;
+    let classId = pickedClass ?? item.classIds[0];
+    const body = el("div", { class: "showcase-col", style: "gap: 12px; max-height: 72vh; overflow: auto;" });
+    const close = showModal(`Map Sprite #${item.id} — ${item.name}`, [body]);
+
+    const draw = () => {
+      const sprite = assets.sprites.find((s) => s.id === spriteId);
+      if (!sprite) return close();
+      const [w, h] = SPRITE_DIMS[sprite.size] ?? [16, 16];
+      const labelled = (label: string, canvas: HTMLElement) =>
+        el(
+          "div",
+          { class: "showcase-col", style: "align-items: center; gap: 4px;" },
+          el("div", { class: "fe-asset-stage-box" }, canvas),
+          el("span", { class: "fe-script-note" }, label),
+        );
+      const row = (...children: Array<HTMLElement | null>) =>
+        el("div", { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: flex-end;" }, ...children);
+      const movingHost = row();
+      if (sprite.hasMoving) {
+        const url = assetUrl.spriteMovingStrip(sprite.id, faction, slug, classId, rev);
+        movingHost.append(
+          ...MOVING_ANIMS.map(([label, steps, flip]) => labelled(label, animatedStrip(url, 32, 32, steps, { flip }))),
+        );
+      } else {
+        movingHost.append(
+          el("div", { class: "fe-script-note" }, "No class uses this sprite, so it has no moving sprite. Import a 480×32 PNG to add one."),
+        );
+      }
+      const classSelect = el(
+        "select",
+        { class: "fe-select" },
+        ...sprite.classIds.map((id) => el("option", { value: String(id) }, `Class #${id}`)),
+      );
+      classSelect.value = String(classId);
+      classSelect.addEventListener("change", () => {
+        classId = Number(classSelect.value);
+        draw();
+      });
+      // Re-read the lists (and bust image caches) without leaving the viewer.
+      const refresh = async () => {
+        await reload();
+        draw();
+      };
+      const importStanding = () =>
+        pickPng((pngBase64) =>
+          attempt(async () => {
+            await api.importSprite(slug, { name: sprite.name, id: sprite.id, size: sprite.size, pngBase64 });
+            showToast("Imported standing sprite", "success");
+            await refresh();
+          }),
+        );
+      const importMoving = () =>
+        pickPng((pngBase64) =>
+          attempt(async () => {
+            await api.importSpriteMoving(slug, sprite.id, pngBase64, classId);
+            showToast("Imported moving sprite", "success");
+            await refresh();
+          }),
+        );
+      const reset = sprite.status === "new" ? "Delete" : "Reset to Vanilla";
+
+      body.replaceChildren(
+        row(feBadge(SIZE_LABELS[sprite.size] ?? "16×16", "saphryn"), statusBadge(sprite.status)),
+        row(
+          ...FACTIONS.map((f) =>
+            feButton(f.toUpperCase(), {
+              variant: f === "player" ? "primary" : f === "enemy" ? "danger" : "success",
+              active: faction === f,
+              onClick: () => {
+                faction = f;
+                render();
+                draw();
+              },
+            }),
+          ),
+          sprite.classIds.length > 1 ? classSelect : null,
+        ),
+        el("strong", {}, "Standing (3 frames)"),
+        row(
+          labelled(
+            "Idle",
+            animatedStrip(
+              `${assetUrl.mapSprite(sprite.id, faction, slug, rev)}&strip=1`,
+              w,
+              h,
+              STANDING_STEPS,
+              { vertical: true, scale: 4 },
+            ),
+          ),
+        ),
+        el("strong", {}, "Moving (15 frames)"),
+        movingHost,
+        row(
+          feButton("Edit Standing in Aseprite", {
+            variant: "primary",
+            onClick: () =>
+              attempt(async () => {
+                const res = await api.exportStandingSprite(slug, sprite.id);
+                await openInEditor(res.file);
+                await refresh();
+              }),
+          }),
+          feButton("Edit Moving in Aseprite", {
+            variant: "primary",
+            disabled: !sprite.hasMoving,
+            onClick: () =>
+              attempt(async () => {
+                const res = await api.exportSpriteMoving(slug, sprite.id, classId);
+                await openInEditor(res.file);
+                await refresh();
+              }),
+          }),
+          feButton("Clone to New Sprite", {
+            variant: "gold",
+            onClick: () =>
+              attempt(async () => {
+                const created = await api.cloneSprite(slug, sprite.id, classId);
+                showToast(`Cloned to map sprite #${created.id} (${created.file})`, "success");
+                await reload(undefined, created.id);
+                close();
+                openSpriteViewer(created.id);
+              }),
+          }),
+          feButton("Reload Preview", { variant: "saphryn", onClick: () => attempt(refresh) }),
+        ),
+        row(
+          feButton("Import Standing PNG…", { onClick: importStanding }),
+          feButton("Import Moving PNG…", { onClick: importMoving }),
+          feButton("Export PNGs", {
+            onClick: () =>
+              attempt(async () => {
+                const files = [(await api.exportStandingSprite(slug, sprite.id)).file];
+                if (sprite.hasMoving) files.push((await api.exportSpriteMoving(slug, sprite.id, classId)).file);
+                showToast(`Exported ${files.join(" and ")}`, "success");
+                await refresh();
+              }),
+          }),
+          sprite.status !== "vanilla" || sprite.movingEdited
+            ? feButton(reset, {
+                variant: "danger",
+                onClick: () =>
+                  showConfirmModal(
+                    `${reset}?`,
+                    [el("p", {}, `Remove the custom files of map sprite #${sprite.id} (${sprite.name})?`)],
+                    {
+                      onOkay: () =>
+                        attempt(async () => {
+                          await api.deleteSprite(slug, sprite.id);
+                          showToast(`Removed custom map sprite #${sprite.id}`, "success");
+                          await refresh();
+                        }),
+                    },
+                  ),
+              })
+            : null,
+        ),
+        el(
+          "div",
+          { class: "fe-script-note" },
+          "Exports are indexed PNGs: standing is a vertical 3-frame strip, moving a 480×32 strip of 15 frames.",
+        ),
+      );
+    };
+    draw();
+  };
+
   const openImportSpriteModal = (override?: SpriteAsset) => {
     const nameInput = el("input", { class: "fe-input", maxlength: "48", placeholder: "e.g. Spellblade" });
     nameInput.value = override ? override.name : "";
@@ -270,22 +512,43 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
               el(
                 "div",
                 { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
-                feButton("Replace with PNG…", { variant: "primary", onClick: () => openImportPortraitModal(item) }),
-                feButton("Edit in Aseprite", {
+                feButton("Edit Large (80×72) in Aseprite", {
+                  variant: "primary",
                   onClick: () =>
-                    void api
-                      .exportPortrait(slug, item.id)
-                      .then(async (res) => {
-                        const opened = await api.openAssetInAseprite(slug, res.file);
-                        showToast(
-                          opened.editor === "default"
-                            ? `Opened ${res.file} in default editor (set ASEPRITE_EXE for Aseprite)`
-                            : `Opened ${res.file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
-                          "success",
-                        );
-                        return reload();
-                      })
-                      .catch((err) => showToast(message(err), "danger")),
+                    attempt(async () => {
+                      const res = await api.exportPortrait(slug, item.id);
+                      await openInEditor(res.file);
+                      await reload();
+                    }),
+                }),
+                feButton("Edit Mini (32×32) in Aseprite", {
+                  variant: "primary",
+                  onClick: () =>
+                    attempt(async () => {
+                      const res = await api.exportPortrait(slug, item.id);
+                      await openInEditor(res.mini ?? res.file);
+                      await reload();
+                    }),
+                }),
+                feButton("Clone to New Portrait", {
+                  variant: "gold",
+                  onClick: () =>
+                    attempt(async () => {
+                      const created = await api.clonePortrait(slug, item.id);
+                      showToast(`Cloned to portrait #${created.id} (${created.file})`, "success");
+                      await reload(created.id);
+                    }),
+                }),
+                feButton("Import PNG…", { onClick: () => openImportPortraitModal(item) }),
+                feButton("Import Mini PNG…", {
+                  onClick: () =>
+                    pickPng((pngBase64) =>
+                      attempt(async () => {
+                        await api.importPortraitMini(slug, item.id, pngBase64);
+                        showToast(`Imported mini-mug for portrait #${item.id}`, "success");
+                        await reload();
+                      }),
+                    ),
                 }),
                 feButton("Reload Preview", {
                   variant: "saphryn",
@@ -463,6 +726,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
           el(
             "div",
             { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
+            feButton("▶ Animations & Editing", { variant: "gold", onClick: () => openSpriteViewer(item.id) }),
             feButton("Replace with PNG…", { variant: "primary", onClick: () => openImportSpriteModal(item) }),
             item.status !== "vanilla"
               ? feButton(item.status === "edited" ? "Reset to Vanilla" : "Delete", {
@@ -512,6 +776,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
               persist();
               card.classList.add("is-selected");
               inspectorHost.replaceChildren(renderInspector(s));
+              openSpriteViewer(s.id);
             },
           },
           el(

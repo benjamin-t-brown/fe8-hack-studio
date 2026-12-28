@@ -1605,6 +1605,11 @@ def build_portraits(rom, project):
     return built
 
 
+def map_palettes(rom):
+    """The FE8 unit palettes, player first."""
+    return [[rom.u16(offset + 2 * i) for i in range(16)] for offset in fe8_gfx.MAP_PALETTE_OFFSETS.values()]
+
+
 def build_sprites(rom, project):
     """Pack custom standing map sprites from project/sprites.json into ROM free space."""
     manifest_path = project / "sprites.json"
@@ -1613,7 +1618,7 @@ def build_sprites(rom, project):
     entries = read_json(manifest_path).get("sprites", {})
     if not entries:
         return []
-    player_pal = [rom.u16(MAP_SPRITE_PALETTE_PLAYER + 2 * i) for i in range(16)]
+    player_pal, *other_pals = map_palettes(rom)
     parsed = {}
     for key, meta in entries.items():
         require(str(key).isdigit(), f"sprites.json: invalid sprite id {key!r}")
@@ -1623,7 +1628,8 @@ def build_sprites(rom, project):
         require(img_path.is_file(), f"sprites.json: missing file {meta['file']}")
         try:
             parsed[sid] = fe8_gfx.pack_map_sprite(
-                img_path.read_bytes(), size_code=meta.get("size"), palette_bgr555=player_pal)
+                img_path.read_bytes(), size_code=meta.get("size"), palette_bgr555=player_pal,
+                alt_palettes=other_pals)
         except fe8_gfx.GfxError as error:
             raise BuildError(f"sprite {sid}: {error}")
 
@@ -1648,29 +1654,47 @@ def build_sprites(rom, project):
 
 
 def build_moving_sprites(rom, project):
-    """Pack custom 15-frame moving map sprites from project/sprites.json ('moving') into ROM free space."""
+    """Pack custom 15-frame moving map sprites from project/sprites.json into ROM free space.
+
+    "moving" entries are per class. A sprite entry with its own "moving" sheet
+    (cloned sprites) applies to every class that uses that sprite, and wins.
+    """
     manifest_path = project / "sprites.json"
     if not manifest_path.is_file():
         return []
-    entries = read_json(manifest_path).get("moving", {})
-    if not entries:
-        return []
-    player_pal = [rom.u16(MAP_SPRITE_PALETTE_PLAYER + 2 * i) for i in range(16)]
+    manifest = read_json(manifest_path)
+    player_pal, *other_pals = map_palettes(rom)
+
+    def pack(rel, label):
+        img_path = project / rel
+        require(img_path.is_file(), f"sprites.json moving: missing file {rel}")
+        try:
+            packed = fe8_gfx.pack_moving_map_sprite(img_path.read_bytes(), player_pal, alt_palettes=other_pals)
+        except fe8_gfx.GfxError as error:
+            raise BuildError(f"moving sprite {label}: {error}")
+        return rom.alloc(lz77(packed["sheet_4bpp"]))
+
+    def point(cid, sheet_addr):
+        struct.pack_into("<I", rom.data, MOVING_MAP_SPRITE_TABLE + (cid - 1) * 8, sheet_addr)
+
     built = []
-    for key, meta in sorted(entries.items(), key=lambda p: int(p[0])):
+    for key, meta in sorted(manifest.get("moving", {}).items(), key=lambda p: int(p[0])):
         require(str(key).isdigit(), f"sprites.json moving: invalid class id {key!r}")
         cid = int(key)
         require(1 <= cid <= CLASS_COUNT, f"sprites.json moving: class id {cid} must be 1..{CLASS_COUNT}")
-        img_path = project / meta["file"]
-        require(img_path.is_file(), f"sprites.json moving: missing file {meta['file']}")
-        try:
-            packed = fe8_gfx.pack_moving_map_sprite(img_path.read_bytes(), palette_bgr555=player_pal)
-        except fe8_gfx.GfxError as error:
-            raise BuildError(f"moving sprite class {cid}: {error}")
-        sheet_addr = rom.alloc(lz77(packed["sheet_4bpp"]))
-        entry_off = MOVING_MAP_SPRITE_TABLE + (cid - 1) * 8
-        struct.pack_into("<I", rom.data, entry_off, sheet_addr)
+        sheet_addr = pack(meta["file"], f"class {cid}")
+        point(cid, sheet_addr)
         built.append({"classId": cid, "sheet": sheet_addr})
+    for key, meta in sorted(manifest.get("sprites", {}).items(), key=lambda p: int(p[0])):
+        if not meta.get("moving"):
+            continue
+        sid = int(key)
+        sheet_addr = pack(meta["moving"], f"sprite {sid}")
+        users = [cid for cid in range(1, CLASS_COUNT + 1)
+                 if rom.data[CLASS_TABLE + (cid - 1) * CLASS_SIZE + 0x06] == sid]
+        for cid in users:
+            point(cid, sheet_addr)
+        built.append({"spriteId": sid, "classIds": users, "sheet": sheet_addr})
     return built
 
 

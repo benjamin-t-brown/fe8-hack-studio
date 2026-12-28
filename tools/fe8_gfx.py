@@ -15,6 +15,9 @@ FACE_PIECES = (
     (0, 64, 8, 8, 0x55), (72, 64, 8, 8, 0x56),
 )
 FRAME_SIZES = ((16, 16), (16, 32), (32, 32))
+# FE8 (US) ROM offsets of the 16-color map sprite (unit) palettes.
+MAP_PALETTE_OFFSETS = {"player": 0x59EE20, "enemy": 0x59EE40, "npc": 0x59EE60,
+                       "grey": 0x59EE80, "link": 0x59EEA0}
 
 
 class GfxError(ValueError):
@@ -35,6 +38,24 @@ def encode_png(width, height, rgba):
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 
 
+def encode_indexed_png(width, height, indices, palette_bgr555):
+    """Encode 0..15 palette indices as an 8-bit indexed PNG (PLTE + tRNS, index 0 transparent)."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    palette = (list(palette_bgr555) + [0] * 16)[:16]
+    rows = b"".join(b"\0" + bytes(indices[y * width:(y + 1) * width]) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0))
+            + chunk(b"PLTE", b"".join(bytes(bgr555_to_rgb(c)) for c in palette))
+            + chunk(b"tRNS", b"\0")
+            + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
+
+
+def is_indexed_png(data):
+    return len(data) > 25 and data[:8] == b"\x89PNG\r\n\x1a\n" and data[25] == 3
+
+
 def _paeth(a, b, c):
     p = a + b - c
     pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
@@ -45,6 +66,11 @@ def _paeth(a, b, c):
 
 def decode_png(data, max_height=2048):
     """Decode an 8-bit non-interlaced PNG to (width, height, rgba bytearray)."""
+    return _decode(data, max_height)[:3]
+
+
+def _decode(data, max_height):
+    """decode_png plus, for indexed PNGs, (indices, palette, alphas); otherwise None."""
     if not data or len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
         raise GfxError("not a PNG file")
     pos = 8
@@ -92,6 +118,7 @@ def decode_png(data, max_height=2048):
 
     prev = bytearray(row_bytes)
     rgba = bytearray(width * height * 4)
+    pixels = bytearray(width * height) if color_type == 3 else None
     src = 0
     for y in range(height):
         filt = raw[src]
@@ -130,6 +157,7 @@ def decode_png(data, max_height=2048):
         elif color_type == 3:
             for x in range(width):
                 idx = (row[x >> 1] >> (4 if (x & 1) == 0 else 0)) & 0xF if bit_depth == 4 else row[x]
+                pixels[y * width + x] = idx
                 r, g, b = palette[idx] if idx < len(palette) else (0, 0, 0)
                 a = trns[idx] if trns and idx < len(trns) else 255
                 rgba[out + x * 4:out + x * 4 + 4] = bytes((r, g, b, a))
@@ -143,7 +171,34 @@ def decode_png(data, max_height=2048):
                 v = row[x]
                 a = 0 if tkey == v else 255
                 rgba[out + x * 4:out + x * 4 + 4] = bytes((v, v, v, a))
-    return width, height, rgba
+    indexed = None
+    if color_type == 3:
+        alphas = [trns[i] if trns and i < len(trns) else 255 for i in range(256)]
+        indexed = (pixels, palette, alphas)
+    return width, height, rgba, indexed
+
+
+def read_gba_indices(data):
+    """(width, height, indices, palette_bgr555[16], used) of a PNG already in GBA form.
+
+    That means indexed, at most 16 colors used and index 0 (if used) transparent.
+    Returns None otherwise, and the caller quantizes the RGBA pixels instead.
+    """
+    width, height, _, indexed = _decode(data, 2048)
+    if indexed is None:
+        return None
+    pixels, palette, alphas = indexed
+    remap = {}
+    for i in set(pixels):
+        if alphas[i] < 128:
+            remap[i] = 0
+        elif 0 < i < 16 and i < len(palette):
+            remap[i] = i
+        else:
+            return None
+    indices = bytearray(remap[i] for i in pixels)
+    colors = [rgb_to_bgr555(*c) for c in palette[:16]]
+    return width, height, indices, colors + [0] * (16 - len(colors)), set(indices) - {0}
 
 
 # ---------- Resize / Crop / GBA 16-Color Quantizer ----------
@@ -169,6 +224,16 @@ def resize_nearest(rgba, src_w, src_h, dst_w, dst_h):
             d = (y * dst_w + x) * 4
             out[d:d + 4] = rgba[s:s + 4]
     return out
+
+
+def _crop_indices(indices, src_w, x0, y0, dst_w, dst_h):
+    return bytearray().join(
+        indices[(y0 + y) * src_w + x0:(y0 + y) * src_w + x0 + dst_w] for y in range(dst_h))
+
+
+def _resize_indices(indices, src_w, src_h, dst_w, dst_h):
+    return bytearray(indices[(y * src_h // dst_h) * src_w + x * src_w // dst_w]
+                     for y in range(dst_h) for x in range(dst_w))
 
 
 def rgb_to_bgr555(r, g, b):
@@ -295,6 +360,26 @@ def _write_tile_4bpp(buf, tile_index, indices, img_w, x0, y0):
             dst += 1
 
 
+def _portrait_indices(png_bytes, mini_png_bytes):
+    """Keep the artist's palette order when mug and mini are indexed with one shared palette."""
+    mug = read_gba_indices(png_bytes)
+    if mug is None or (mug[0], mug[1]) == (128, 112):
+        return None
+    w, h, indices, palette, used = mug
+    mug_idx = _resize_indices(indices, w, h, 80, 72)
+    if not mini_png_bytes:
+        head = _crop_indices(mug_idx, 80, 8, 0, 64, 64)
+        return mug_idx, _resize_indices(head, 64, 64, 32, 32), palette
+    mini = read_gba_indices(mini_png_bytes)
+    if mini is None:
+        return None
+    mw, mh, mindices, mpalette, mused = mini
+    if any(palette[i] != mpalette[i] for i in used & mused):
+        return None
+    shared = [mpalette[i] if i in mused else palette[i] for i in range(16)]
+    return mug_idx, _resize_indices(mindices, mw, mh, 32, 32), shared
+
+
 def pack_portrait(png_bytes, mini_png_bytes=None):
     """Convert a PNG (plain portrait or 128x112 FE8 hackbox) into FE8 portrait data.
 
@@ -303,26 +388,30 @@ def pack_portrait(png_bytes, mini_png_bytes=None):
       palette_bgr555 (list[16]), palette_bytes (32 bytes),
       mug_png (80x72 PNG), mini_png (32x32 PNG).
     """
-    w, h, rgba = decode_png(png_bytes)
-    if w == 128 and h == 112:
-        mug_rgba = crop_rgba(rgba, w, 0, 0, 80, 72)
-        mini_rgba = crop_rgba(rgba, w, 96, 16, 32, 32)
+    native = _portrait_indices(png_bytes, mini_png_bytes)
+    if native:
+        mug_idx, mini_idx, pal = native
     else:
-        mug_rgba = resize_nearest(rgba, w, h, 80, 72)
-        if mini_png_bytes:
-            mw, mh, mrgba = decode_png(mini_png_bytes)
-            mini_rgba = resize_nearest(mrgba, mw, mh, 32, 32)
+        w, h, rgba = decode_png(png_bytes)
+        if w == 128 and h == 112:
+            mug_rgba = crop_rgba(rgba, w, 0, 0, 80, 72)
+            mini_rgba = crop_rgba(rgba, w, 96, 16, 32, 32)
         else:
-            head = crop_rgba(mug_rgba, 80, 8, 0, 64, 64)
-            mini_rgba = resize_nearest(head, 64, 64, 32, 32)
+            mug_rgba = resize_nearest(rgba, w, h, 80, 72)
+            if mini_png_bytes:
+                mw, mh, mrgba = decode_png(mini_png_bytes)
+                mini_rgba = resize_nearest(mrgba, mw, mh, 32, 32)
+            else:
+                head = crop_rgba(mug_rgba, 80, 8, 0, 64, 64)
+                mini_rgba = resize_nearest(head, 64, 64, 32, 32)
 
-    # Quantize mug + mini together so they share one 16-color FE8 palette.
-    combined = bytearray(mug_rgba) + bytearray(mini_rgba)
-    # Use a 1-D height of (80*72 + 32*32) pixels via a virtual width of 16.
-    total_px = 80 * 72 + 32 * 32
-    all_idx, pal, pal_rgba = quantize_16(combined, 16, total_px // 16)
-    mug_idx = all_idx[:80 * 72]
-    mini_idx = all_idx[80 * 72:]
+        # Quantize mug + mini together so they share one 16-color FE8 palette.
+        combined = bytearray(mug_rgba) + bytearray(mini_rgba)
+        # Use a 1-D height of (80*72 + 32*32) pixels via a virtual width of 16.
+        total_px = 80 * 72 + 32 * 32
+        all_idx, pal, pal_rgba = quantize_16(combined, 16, total_px // 16)
+        mug_idx = all_idx[:80 * 72]
+        mini_idx = all_idx[80 * 72:]
 
     # Pack 80x72 mug into FE8's 32x4-tile (128-tile = 4096-byte) face sheet.
     mug_4bpp = bytearray(128 * 32)
@@ -345,8 +434,8 @@ def pack_portrait(png_bytes, mini_png_bytes=None):
                 _write_tile_4bpp(mouth_4bpp, frame * 8 + row * 4 + col, mug_idx, 80, 24 + col * 8, 40 + row * 8)
 
     pal_bytes = struct.pack("<16H", *pal)
-    mug_png = encode_png(80, 72, indices_to_rgba(mug_idx, 80, 72, pal_rgba))
-    mini_png = encode_png(32, 32, indices_to_rgba(mini_idx, 32, 32, pal_rgba))
+    mug_png = encode_indexed_png(80, 72, mug_idx, pal)
+    mini_png = encode_indexed_png(32, 32, mini_idx, pal)
     return {
         "mug_4bpp": bytes(mug_4bpp),
         "mini_4bpp": bytes(mini_4bpp),
@@ -358,7 +447,18 @@ def pack_portrait(png_bytes, mini_png_bytes=None):
     }
 
 
-def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None):
+def _match_faction_indices(png_bytes, palettes):
+    """Indices of an indexed PNG drawn with any of the given fixed palettes, else None."""
+    native = read_gba_indices(png_bytes)
+    if native is None:
+        return None
+    _, _, indices, palette, used = native
+    if any(all(palette[i] == other[i] for i in used) for other in palettes):
+        return indices
+    return None
+
+
+def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None, alt_palettes=()):
     """Convert a PNG into an FE8 3-frame standing map sprite sheet.
 
     Accepts 16x16, 16x32, 32x32 (single frame, duplicated to 3 frames) or
@@ -366,6 +466,12 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None):
     to the requested size_code (default 0 = 16x16, or 1 = 16x32 if taller).
     """
     w, h, rgba = decode_png(png_bytes)
+    native = None
+    if palette_bgr555 is not None:
+        native = _match_faction_indices(png_bytes, (palette_bgr555, *alt_palettes))
+    if native is not None:
+        # Resize the indices themselves, carried in the red channel.
+        rgba = bytearray(b for i in native for b in (i, 0, 0, 255))
     if size_code is None:
         if (w, h) in ((16, 16), (16, 48)):
             size_code = 0
@@ -390,7 +496,10 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None):
         frame = resize_nearest(rgba, w, h, fw, fh)
         sheet_rgba = bytearray(frame) * 3
 
-    indices, pal, pal_rgba = quantize_16(sheet_rgba, fw, fh * 3, fixed_palette_bgr555=palette_bgr555)
+    if native is not None:
+        indices, pal = bytearray(sheet_rgba[0::4]), list(palette_bgr555[:16])
+    else:
+        indices, pal, _ = quantize_16(sheet_rgba, fw, fh * 3, fixed_palette_bgr555=palette_bgr555)
     tiles_x, tiles_y = fw // 8, (fh * 3) // 8
     sheet_4bpp = bytearray(tiles_x * tiles_y * 32)
     for ty in range(tiles_y):
@@ -398,20 +507,21 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None):
             _write_tile_4bpp(sheet_4bpp, ty * tiles_x + tx, indices, fw, tx * 8, ty * 8)
 
     frame0_idx = indices[:fw * fh]
-    preview_png = encode_png(fw, fh, indices_to_rgba(frame0_idx, fw, fh, pal_rgba))
-    sheet_png = encode_png(fw, fh * 3, indices_to_rgba(indices, fw, fh * 3, pal_rgba))
+    preview_png = encode_indexed_png(fw, fh, frame0_idx, pal)
+    sheet_png = encode_indexed_png(fw, fh * 3, indices, pal)
     return {
         "size_code": size_code,
         "width": fw,
         "height": fh,
         "sheet_4bpp": bytes(sheet_4bpp),
         "frame0_indices": bytes(frame0_idx),
+        "sheet_indices": bytes(indices),
         "preview_png": preview_png,
         "sheet_png": sheet_png,
     }
 
 
-def pack_moving_map_sprite(png_bytes, palette_bgr555):
+def pack_moving_map_sprite(png_bytes, palette_bgr555, alt_palettes=()):
     """Pack a 15-frame moving map sprite PNG (480x32 horizontal or 32x480 vertical) into 4bpp.
 
     Each frame is 32x32 (4x4 = 16 tiles), 15 frames = 240 tiles = 7680 bytes raw.
@@ -423,7 +533,9 @@ def pack_moving_map_sprite(png_bytes, palette_bgr555):
         horiz = False
     else:
         raise GfxError(f"moving map sprite must be 480x32 (horizontal) or 32x480 (vertical), got {w}x{h}")
-    indices, _, pal_rgba = quantize_16(rgba, w, h, fixed_palette_bgr555=palette_bgr555)
+    indices = _match_faction_indices(png_bytes, (palette_bgr555, *alt_palettes))
+    if indices is None:
+        indices = quantize_16(rgba, w, h, fixed_palette_bgr555=palette_bgr555)[0]
     sheet_4bpp = bytearray(15 * 16 * 32)
     for f in range(15):
         fx = f * 32 if horiz else 0
@@ -431,18 +543,17 @@ def pack_moving_map_sprite(png_bytes, palette_bgr555):
         for ty in range(4):
             for tx in range(4):
                 _write_tile_4bpp(sheet_4bpp, f * 16 + ty * 4 + tx, indices, w, fx + tx * 8, fy + ty * 8)
-    # Normalize to 480x32 horizontal strip for Studio preview
-    if horiz:
-        strip_png = encode_png(480, 32, indices_to_rgba(indices, 480, 32, pal_rgba))
-    else:
-        h_idx = bytearray(480 * 32)
+    # Normalize to a 480x32 horizontal strip for export and Studio preview.
+    strip = indices
+    if not horiz:
+        strip = bytearray(480 * 32)
         for f in range(15):
             for y in range(32):
                 src = (f * 32 + y) * 32
                 dst = y * 480 + f * 32
-                h_idx[dst:dst + 32] = indices[src:src + 32]
-        strip_png = encode_png(480, 32, indices_to_rgba(h_idx, 480, 32, pal_rgba))
-    return {"sheet_4bpp": bytes(sheet_4bpp), "strip_png": strip_png}
+                strip[dst:dst + 32] = indices[src:src + 32]
+    return {"sheet_4bpp": bytes(sheet_4bpp), "strip_indices": bytes(strip),
+            "strip_png": encode_indexed_png(480, 32, strip, palette_bgr555)}
 
 
 def crop_sprite_frame_png(png_bytes, frame=0):
@@ -455,12 +566,10 @@ def crop_sprite_frame_png(png_bytes, frame=0):
     return png_bytes
 
 
-def recolor_map_sprite_png(png_bytes, source_palette_bgr555, target_palette_bgr555):
-    """Render a stored custom standing map sprite in another FE8 faction palette."""
-    w, h, rgba = decode_png(png_bytes)
-    indices, _, _ = quantize_16(rgba, w, h, fixed_palette_bgr555=source_palette_bgr555)
-    pal_rgba = [(0, 0, 0, 0)] + [(*bgr555_to_rgb(c), 255) for c in target_palette_bgr555[1:16]]
-    return encode_png(w, h, indices_to_rgba(indices, w, h, pal_rgba))
+def render_indices_png(indices, width, height, palette_bgr555):
+    """RGBA preview of palette indices in a FE8 faction palette."""
+    pal_rgba = [(0, 0, 0, 0)] + [(*bgr555_to_rgb(c), 255) for c in palette_bgr555[1:16]]
+    return encode_png(width, height, indices_to_rgba(indices, width, height, pal_rgba))
 
 
 # ---------- Chapter Title Card Bitmap Renderer ----------

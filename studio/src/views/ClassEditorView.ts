@@ -523,7 +523,12 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
         }),
         feButton("Reload Preview", { variant: "saphryn", onClick: () => renderDetail() }),
       );
-      const controls: Node[] = [bar];
+      const sizeInfo = el(
+        "div",
+        { class: "fe-script-note" },
+        "Exported sheet: 248×160 px per frame (16-color indexed PNG, ground origin 140, 88)",
+      );
+      const controls: Node[] = [bar, sizeInfo];
       if (custom) {
         const modeName =
           view.animMode === "battle-crit" ? "melee_crit" : view.animMode === "battle-attack" ? "melee_attack" : "stand";

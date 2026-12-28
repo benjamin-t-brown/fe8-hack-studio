@@ -91,6 +91,14 @@ const appBar = el(
                       ? `Currently active: ${settings.detectedEditor}`
                       : "Leave blank to open PNGs in your system default editor (e.g. Paint.NET). Saved locally in .studio-settings.json.",
                   ),
+                  feButton("Install FE8 Palettes into Aseprite", {
+                    variant: "gold",
+                    onClick: () =>
+                      void api
+                        .installAsepritePalettes()
+                        .then((res) => showToast(`Installed ${res.files.length} FE8 palettes to ${res.path}`, "success"))
+                        .catch(reportError),
+                  }),
                 ),
               ],
               {

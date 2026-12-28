@@ -38,6 +38,8 @@ def fields(body):
 ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in [
     ("GET", r"/api/settings", lambda s, m, q, b: reply(s.get_studio_settings())),
     ("PUT", r"/api/settings", lambda s, m, q, b: reply(s.put_studio_settings(b))),
+    ("POST", r"/api/settings/install-aseprite-palettes", lambda s, m, q, b: reply(
+        s.install_aseprite_palettes())),
     ("GET", r"/api/projects", lambda s, m, q, b: reply(s.list())),
     ("POST", r"/api/projects", lambda s, m, q, b: reply(
         s.create(fields(b).get("name"), b.get("template", "vanilla")), 201)),
@@ -103,6 +105,19 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.export_portrait_sheet(m["slug"], int(m["num"])))),
     ("GET", rf"/api/projects/{SLUG}/portraits/{NUM}\.png", lambda s, m, q, b: image(
         s.portrait_png(m["slug"], int(m["num"]), q.get("mini") == "1"))),
+    ("POST", rf"/api/projects/{SLUG}/portraits/{NUM}/clone", lambda s, m, q, b: reply(
+        s.clone_portrait(m["slug"], int(m["num"]), b), 201)),
+    ("POST", rf"/api/projects/{SLUG}/portraits/{NUM}/mini", lambda s, m, q, b: reply(
+        s.import_portrait_mini(m["slug"], int(m["num"]), b))),
+    ("POST", rf"/api/projects/{SLUG}/sprites/{NUM}/clone", lambda s, m, q, b: reply(
+        s.clone_sprite(m["slug"], int(m["num"]), b), 201)),
+    ("POST", rf"/api/projects/{SLUG}/sprites/{NUM}/moving/export", lambda s, m, q, b: reply(
+        s.export_sprite_moving(m["slug"], int(m["num"]), b))),
+    ("POST", rf"/api/projects/{SLUG}/sprites/{NUM}/moving", lambda s, m, q, b: reply(
+        s.import_sprite_moving(m["slug"], int(m["num"]), b))),
+    ("GET", rf"/api/projects/{SLUG}/sprites/{NUM}/moving\.png", lambda s, m, q, b: image(
+        s.sprite_moving_png(m["slug"], int(m["num"]), q.get("faction", "player"),
+                            int(q["classId"]) if q.get("classId") else None))),
     ("POST", rf"/api/projects/{SLUG}/sprites", lambda s, m, q, b: reply(
         s.import_sprite(m["slug"], b), 201)),
     ("DELETE", rf"/api/projects/{SLUG}/sprites/{NUM}", lambda s, m, q, b: reply(

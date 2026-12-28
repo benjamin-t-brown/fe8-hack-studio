@@ -2,6 +2,7 @@
 """API tests: python server/test_server.py (needs the clean FE8 US ROM, see FE8_US_ROM)."""
 import hashlib
 import http.client
+import base64
 import json
 import os
 import shutil
@@ -25,6 +26,7 @@ import campaign as campaign_module  # noqa: E402
 import campaign  # noqa: E402
 import fe8_banim  # noqa: E402
 import fe8_effects  # noqa: E402
+import fe8_gfx  # noqa: E402
 import projects  # noqa: E402
 import rom_assets  # noqa: E402
 
@@ -74,14 +76,9 @@ class ServerTest(unittest.TestCase):
         data = self.ok("GET", path)
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n", path)
         self.assertEqual(data[12:16], b"IHDR", path)
-        width, height = struct.unpack(">II", data[16:24])
+        width, height, rgba = fe8_gfx.decode_png(data)
         self.assertEqual((width, height), size, path)
-        length = struct.unpack(">I", data[33:37])[0]
-        self.assertEqual(data[37:41], b"IDAT", path)
-        raw = zlib.decompress(data[41:41 + length])
-        stride = width * 4 + 1
-        pixels = [raw[at:at + 4] for y in range(height)
-                  for at in range(y * stride + 1, (y + 1) * stride, 4)]
+        pixels = [bytes(rgba[at:at + 4]) for at in range(0, len(rgba), 4)]
         visible = {p for p in pixels if p[3]}
         self.assertGreater(len(visible), 2, f"{path} is blank")
         return data
@@ -761,6 +758,107 @@ assert.equal(grown.tiles[21], 80);
         # Clean up custom assets via DELETE.
         self.ok("DELETE", f"/api/projects/art-test/portraits/{next_pid}")
         self.ok("DELETE", f"/api/projects/art-test/sprites/{next_sid}")
+
+    def assert_indexed(self, path, size):
+        """An on-disk export: 8-bit indexed, 16-color PLTE, index 0 transparent."""
+        data = path.read_bytes()
+        self.assertEqual(struct.unpack(">IIBB", data[16:26]), (*size, 8, 3), path)
+        self.assertEqual(data[33:41], struct.pack(">I", 48) + b"PLTE", path)
+        self.assertIn(struct.pack(">I", 1) + b"tRNS\0", data, path)
+        return fe8_gfx.read_gba_indices(data)
+
+    def test_portrait_clone_and_mini_edit(self):
+        api = "/api/projects/clone-p"
+        self.ok("POST", "/api/projects", {"name": "Clone P", "template": "starter"}, status=201)
+        folder = self.dir / "clone-p"
+        exported = self.ok("POST", f"{api}/portraits/2/export", {})
+        mug = self.assert_indexed(folder / exported["file"], (80, 72))
+        mini = self.assert_indexed(folder / exported["mini"], (32, 32))
+        self.assertEqual(mug[3], mini[3])
+
+        clone = self.ok("POST", f"{api}/portraits/2/clone", {}, status=201)
+        self.assertEqual(clone["status"], "new")
+        self.assertGreater(clone["id"], 256)
+        self.assertEqual(self.assert_indexed(folder / clone["file"], (80, 72))[2], mug[2])
+        self.assert_indexed(folder / clone["mini"], (32, 32))
+
+        def built_mini():
+            self.ok("POST", f"{api}/build", {})
+            hooks = json.loads((folder / "build" / "hooks.json").read_text(encoding="utf-8"))
+            entry = next(p for p in hooks["custom_portraits"] if p["id"] == clone["id"])
+            rom = (folder / "build" / "MyHack.gba").read_bytes()
+            return build_rom.lz77_decompress(rom, entry["mini"] - build_rom.GBA)
+
+        before = built_mini()
+        # Paint one row of the mini as Aseprite would: same palette, new indices.
+        _, _, indices, palette, _ = fe8_gfx.read_gba_indices((folder / clone["mini"]).read_bytes())
+        indices[:32] = bytes([5]) * 32
+        (folder / clone["mini"]).write_bytes(fe8_gfx.encode_indexed_png(32, 32, indices, palette))
+        after = built_mini()
+        self.assertNotEqual(before, after)
+        self.assertEqual(bytes(after[:4]), b"\x55" * 4)  # palette order survives the build
+
+        # Standalone mini import keeps the large portrait untouched.
+        large = (folder / clone["file"]).read_bytes()
+        flat = fe8_gfx.encode_png(32, 32, bytearray(b"\0\0\0\0" * 32 + b"\xff\xff\xff\xff" * 992))
+        self.ok("POST", f"{api}/portraits/{clone['id']}/mini",
+                {"pngBase64": base64.b64encode(flat).decode("ascii")})
+        self.assertEqual((folder / clone["file"]).read_bytes(), large)
+        self.assertNotEqual(built_mini(), after)
+
+    def test_sprite_clone_and_moving(self):
+        api = "/api/projects/clone-s"
+        self.ok("POST", "/api/projects", {"name": "Clone S", "template": "starter"}, status=201)
+        folder = self.dir / "clone-s"
+        merc = next(c for c in self.ok("GET", f"{api}/class-catalog")["classes"] if c["id"] == 15)
+        source = merc["spriteId"]
+        listed = next(s for s in self.ok("GET", f"{api}/assets")["sprites"] if s["id"] == source)
+        self.assertIn(15, listed["classIds"])
+
+        clone = self.ok("POST", f"{api}/sprites/{source}/clone", {"classId": 15, "name": "Copy"}, status=201)
+        sid = clone["id"]
+        self.assert_indexed(folder / clone["file"], (16, 48))
+        moving = self.assert_indexed(folder / clone["moving"], (480, 32))
+        self.assert_png(f"{api}/sprites/map/{sid}.png?faction=enemy&strip=1", (16, 48))
+        self.assert_png(f"{api}/sprites/{sid}/moving.png?faction=npc", (480, 32))
+
+        # A sheet saved with the enemy palette keeps its indices.
+        enemy = rom_assets.map_sprite_palette_bgr555("enemy")
+        (folder / clone["moving"]).write_bytes(fe8_gfx.encode_indexed_png(480, 32, moving[2], enemy))
+        self.assertEqual(fe8_gfx.pack_moving_map_sprite(
+            (folder / clone["moving"]).read_bytes(), rom_assets.map_sprite_palette_bgr555("player"),
+            alt_palettes=[enemy])["strip_indices"], bytes(moving[2]))
+
+        # A class switched to the clone builds with the clone's moving sheet.
+        self.ok("PUT", f"{api}/classes/15", {"spriteId": sid})
+        self.ok("POST", f"{api}/build", {})
+        hooks = json.loads((folder / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertIn(sid, [s["id"] for s in hooks["custom_sprites"]])
+        built = next(m for m in hooks["custom_moving_sprites"] if m.get("spriteId") == sid)
+        self.assertEqual(built["classIds"], [15])
+        exported = self.ok("POST", f"{api}/moving-sprites/15/export", {})
+        self.assertEqual(exported["file"], clone["moving"])
+
+        # Export + reset of a vanilla sprite's moving sheet.
+        self.ok("DELETE", f"{api}/classes/15")
+        edit = self.ok("POST", f"{api}/sprites/{source}/moving/export", {"classId": 15})
+        self.assert_indexed(folder / edit["file"], (480, 32))
+        self.ok("DELETE", f"{api}/sprites/{source}")
+        self.assertFalse((folder / edit["file"]).exists())
+        self.ok("DELETE", f"{api}/sprites/{sid}")
+        self.assertFalse((folder / clone["moving"]).exists())
+
+    def test_install_aseprite_palettes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "palettes"
+            with mock.patch.dict(os.environ, {"ASEPRITE_PALETTES_DIR": str(target)}):
+                result = self.ok("POST", "/api/settings/install-aseprite-palettes", {})
+            self.assertEqual(result["path"], str(target))
+            self.assertEqual(sorted(p.name for p in target.iterdir()),
+                             sorted(f"fe8-unit-{n}.gpl" for n in ("player", "enemy", "npc", "link", "grey")))
+            lines = (target / "fe8-unit-player.gpl").read_text().splitlines()
+            self.assertEqual(lines[0], "GIMP Palette")
+            self.assertEqual(len(lines), 4 + 16)
 
     def test_custom_tileset_palette_and_build(self):
         self.ok("POST", "/api/projects", {"name": "Pal Test", "template": "starter"}, status=201)
