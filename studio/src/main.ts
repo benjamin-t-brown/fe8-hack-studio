@@ -61,6 +61,54 @@ const appBar = el(
     }),
     feButton("▶ Test in Browser", { variant: "primary", onClick: () => void testInBrowser().catch(reportError) }),
     feButton("Test in Native Engine", { variant: "saphryn", onClick: () => void testNative().catch(reportError) }),
+    feButton("⚙ Settings", {
+      title: "Configure external sprite editor (Aseprite, Paint.NET, etc.)",
+      onClick: () =>
+        void api
+          .getSettings()
+          .then((settings) => {
+            const editorInput = el("input", {
+              class: "fe-input",
+              placeholder: settings.detectedEditor || "e.g. C:\\Program Files\\Aseprite\\Aseprite.exe (blank = system default)",
+            });
+            editorInput.value = settings.spriteEditor;
+            showConfirmModal(
+              "Studio Settings",
+              [
+                el(
+                  "div",
+                  { class: "showcase-col", style: "gap: 8px;" },
+                  el(
+                    "label",
+                    { class: "fe-field" },
+                    el("span", { class: "fe-label" }, "Sprite / Portrait Editor Executable"),
+                    editorInput,
+                  ),
+                  el(
+                    "div",
+                    { style: "font-size: 12px; opacity: 0.85;" },
+                    settings.detectedEditor
+                      ? `Currently active: ${settings.detectedEditor}`
+                      : "Leave blank to open PNGs in your system default editor (e.g. Paint.NET). Saved locally in .studio-settings.json.",
+                  ),
+                ),
+              ],
+              {
+                onOkay: () =>
+                  void api
+                    .putSettings({ spriteEditor: editorInput.value.trim() })
+                    .then((res) =>
+                      showToast(
+                        res.spriteEditor ? `Sprite editor set to ${res.spriteEditor}` : "Using system default PNG editor",
+                        "success",
+                      ),
+                    )
+                    .catch(reportError),
+              },
+            );
+          })
+          .catch(reportError),
+    }),
   ),
 );
 

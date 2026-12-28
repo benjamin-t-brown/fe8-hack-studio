@@ -1,4 +1,4 @@
-/* Paired teleporter tiles (x1,y1) <-> (x2,y2): a "Warp" unit command, also
+/* Paired teleporter tiles (x1,y1) <-> (x2,y2): a "Portal" unit command, also
  * callable from events as an ASMC. */
 #include "mechanics.h"
 
@@ -56,8 +56,9 @@ static int ActiveDestination(int *x, int *y)
     return Mech_Teleport(MECH_CONFIG, gChapterIndex, &grid, unit->xPos, unit->yPos, x, y);
 }
 
-/* Move the active unit to the paired tile, with the Warp staff's flash and SFX. */
-static int WarpActiveUnit(void *parent)
+/* Move the active unit to the paired tile. Returns 1 and writes destination to
+ * (outX, outY) on success. */
+static int MoveActiveUnitToPortal(int *outX, int *outY)
 {
     int x, y;
     struct Unit *unit;
@@ -73,14 +74,17 @@ static int WarpActiveUnit(void *parent)
     RefreshEntityBmMaps();
     RenderBmMap();
     RefreshUnitSprites();
-    StartEventWarpAnim(parent, x, y, 1 /* warp in */, 0);
+    *outX = x;
+    *outY = y;
     return 1;
 }
 
 /* ASMC entry: events pass their own proc. */
 void Mech_TeleportASMC(void *eventProc)
 {
-    WarpActiveUnit(eventProc);
+    int x, y;
+    if (MoveActiveUnitToPortal(&x, &y))
+        StartEventWarpAnim(eventProc, x, y, 1 /* warp in */, 0);
 }
 
 u8 Mech_WarpUsability(const void *def, int number)
@@ -94,13 +98,96 @@ u8 Mech_WarpUsability(const void *def, int number)
     return 1;
 }
 
+struct MechProcCmd {
+    u16 opcode;
+    u16 dataImm;
+    const void *dataPtr;
+};
+
+/* User data slots inside the 0x6C-byte FE8 Proc struct (+0x2C..+0x6B). */
+#define PORTAL_SRC_X(p) (*(s16 *)((u8 *)(p) + 0x2C))
+#define PORTAL_SRC_Y(p) (*(s16 *)((u8 *)(p) + 0x2E))
+#define PORTAL_DST_X(p) (*(s16 *)((u8 *)(p) + 0x30))
+#define PORTAL_DST_Y(p) (*(s16 *)((u8 *)(p) + 0x32))
+
+static void PortalAnim_StartOut(void *proc)
+{
+    StartEventWarpAnim(proc, PORTAL_SRC_X(proc), PORTAL_SRC_Y(proc), 0 /* warp out */, 0);
+}
+
+static void PortalAnim_WaitOut(void *proc)
+{
+    if (!EventWarpAnimExists())
+        Proc_Break(proc);
+}
+
+static void PortalAnim_StartIn(void *proc)
+{
+    int x = PORTAL_DST_X(proc);
+    int y = PORTAL_DST_Y(proc);
+    struct Unit *unit = gActiveUnit;
+
+    if (unit) {
+        unit->xPos = x;
+        unit->yPos = y;
+    }
+    gActionXMove = x;
+    gActionYMove = y;
+    RefreshEntityBmMaps();
+    RenderBmMap();
+    RefreshUnitSprites();
+    StartEventWarpAnim(proc, x, y, 1 /* warp in */, 0);
+}
+
+static void PortalCleanup_Wait(void *proc)
+{
+    if (!EventWarpAnimExists()) {
+        BG_SetPosition(0, 0, 0);
+        SetDefaultColorEffects();
+        ClearBg0Bg1();
+        ReadGameSaveCoreGfx();
+        UnlockGame();
+        Proc_Break(proc);
+    }
+}
+
+static const struct MechProcCmd sPortalAnimProc[] = {
+    { 0x0E, 2, (const void *)0 },    /* PROC_SLEEP(2): let Unit Menu finish clearing BG0 */
+    { 0x02, 0, PortalAnim_StartOut },/* PROC_CALL: warp-out circle at starting portal */
+    { 0x0E, 1, (const void *)0 },    /* PROC_SLEEP(1): let EventWarpAnim init */
+    { 0x03, 0, PortalAnim_WaitOut }, /* PROC_REPEAT: wait for warp-out to finish */
+    { 0x02, 0, PortalAnim_StartIn }, /* PROC_CALL: move unit + warp-in circle at destination */
+    { 0x0E, 1, (const void *)0 },    /* PROC_SLEEP(1): let EventWarpAnim init */
+    { 0x03, 0, PortalCleanup_Wait }, /* PROC_REPEAT: wait for warp-in, restore UI & unlock */
+    { 0x00, 0, (const void *)0 },    /* PROC_END */
+};
+
 u8 Mech_WarpSelected(void *menu, void *menuItem)
 {
+    int dx, dy;
+    void *proc;
+    struct Unit *unit = gActiveUnit;
+
     (void)menu;
     (void)menuItem;
     gActionType = UNIT_ACTION_WAIT;
-    if (!WarpActiveUnit((void *)3 /* PROC_TREE_3 */) && !gDisableSoundEffects)
+    if (unit && ActiveDestination(&dx, &dy)) {
+        int sx = unit->xPos;
+        int sy = unit->yPos;
+        LockGame();
+        proc = Proc_Start(sPortalAnimProc, (void *)3 /* PROC_TREE_3 */);
+        if (proc) {
+            PORTAL_SRC_X(proc) = (s16)sx;
+            PORTAL_SRC_Y(proc) = (s16)sy;
+            PORTAL_DST_X(proc) = (s16)dx;
+            PORTAL_DST_Y(proc) = (s16)dy;
+        } else {
+            MoveActiveUnitToPortal(&dx, &dy);
+            UnlockGame();
+        }
+    } else if (!gDisableSoundEffects) {
         PlaySoundSong(SONG_SE_DENIED);
+    }
     return 0x17; /* skip cursor, end, sound, clear */
 }
 

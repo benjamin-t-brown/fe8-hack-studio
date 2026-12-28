@@ -72,12 +72,20 @@
   },
   "scripts": {
     "opening": [
-      { "load": "player" },
-      { "load": "wave1" },
-      { "set_flag": "started" }
+      {
+        "load": "player"
+      },
+      {
+        "load": "wave1"
+      },
+      {
+        "set_flag": "started"
+      }
     ],
     "victory": [
-      { "return_to_title": true }
+      {
+        "return_to_title": true
+      }
     ]
   }
 }

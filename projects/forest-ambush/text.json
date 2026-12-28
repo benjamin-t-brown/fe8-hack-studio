@@ -24,6 +24,18 @@
     "ch02_goal": {
       "msg": 414,
       "text": "Rout"
+    },
+    "ch03_title": {
+      "msg": 353,
+      "text": "Portal Crossing"
+    },
+    "ch03_objective": {
+      "msg": 419,
+      "text": "Use the portal and rout foes"
+    },
+    "ch03_goal": {
+      "msg": 415,
+      "text": "Rout foe"
     }
   },
   "dialogue": {}

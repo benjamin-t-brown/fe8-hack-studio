@@ -33,6 +33,43 @@ const PRESS_HOLD = 8;
 const SETTLE_FRAMES = 600;
 const BOOT_SPEED = 8;
 const FAST_SPEED = 4;
+const SCALES = [1, 2, 3, 4] as const;
+const SCALE_KEY = "fe-hack-studio:player-scale";
+const LOG_FILTER_KEY = "fe-hack-studio:player-log-filters";
+
+type LogSeverity = "error" | "warning" | "info";
+interface PlayerLog {
+  severity: LogSeverity;
+  text: string;
+}
+
+function classifyLog(text: string, fallback: LogSeverity = "warning"): LogSeverity {
+  if (/:\s*error:/i.test(text) || /^error:/i.test(text)) return "error";
+  if (/:\s*info:/i.test(text) || /^info:/i.test(text) || /wraps to \d+ lines in one bubble/i.test(text)) return "info";
+  if (/:\s*warning:/i.test(text) || /^warning:/i.test(text)) return "warning";
+  return fallback;
+}
+
+function loadScale(): number {
+  const raw = Number(window.localStorage.getItem(SCALE_KEY));
+  return (SCALES as readonly number[]).includes(raw) ? raw : 2;
+}
+
+function loadLogFilters(): Record<LogSeverity, boolean> {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(LOG_FILTER_KEY) || "null") as Partial<Record<LogSeverity, boolean>> | null;
+    if (parsed && typeof parsed === "object") {
+      return {
+        error: parsed.error ?? true,
+        warning: parsed.warning ?? true,
+        info: parsed.info ?? true,
+      };
+    }
+  } catch {
+    // ignore bad localStorage
+  }
+  return { error: true, warning: true, info: true };
+}
 
 const canvas = el("canvas", {
   class: "fe-player__canvas",
@@ -101,12 +138,73 @@ export function openBrowserPlayer(ctx: PlayerContext): void {
   let bootFrame: number | null = null; // null once the quick-boot presses are done
   let padFrame = 0;
   let boots = 0;
+  let scale = loadScale();
+  const logFilters = loadLogFilters();
+  let logs: PlayerLog[] = [];
   const padDown = new Set<string>();
 
   const status = el("div", { class: "fe-player__status", role: "status" }, "Saving edits…");
+  const logFilterBar = el("div", { class: "showcase-row fe-player__logbar", style: "gap: 6px; flex-wrap: wrap;" });
   const warnings = el("div", { class: "fe-player__warnings" });
   const say = (text: string) => {
     status.textContent = text;
+  };
+
+  const applyScale = () => {
+    canvas.style.width = `${240 * scale}px`;
+    canvas.style.height = `${160 * scale}px`;
+    window.localStorage.setItem(SCALE_KEY, String(scale));
+    scaleButtons.forEach(({ s, btn }) => btn.classList.toggle("is-active", s === scale));
+  };
+
+  const renderLogs = () => {
+    if (!logs.length) {
+      logFilterBar.style.display = "none";
+      logFilterBar.replaceChildren();
+      warnings.replaceChildren();
+      return;
+    }
+    logFilterBar.style.display = "flex";
+    const counts = {
+      error: logs.filter((l) => l.severity === "error").length,
+      warning: logs.filter((l) => l.severity === "warning").length,
+      info: logs.filter((l) => l.severity === "info").length,
+    };
+    const toggle = (sev: LogSeverity) => {
+      logFilters[sev] = !logFilters[sev];
+      window.localStorage.setItem(LOG_FILTER_KEY, JSON.stringify(logFilters));
+      renderLogs();
+    };
+    logFilterBar.replaceChildren(
+      el("span", { style: "font-size: 12px; opacity: 0.85;" }, "Logs:"),
+      feButton(`✖ Errors (${counts.error})`, {
+        variant: "danger",
+        active: logFilters.error,
+        onClick: () => toggle("error"),
+      }),
+      feButton(`▲ Warnings (${counts.warning})`, {
+        variant: "gold",
+        active: logFilters.warning,
+        onClick: () => toggle("warning"),
+      }),
+      feButton(`● Notices (${counts.info})`, {
+        variant: "success",
+        active: logFilters.info,
+        onClick: () => toggle("info"),
+      }),
+    );
+    const shown = logs.filter((l) => logFilters[l.severity]);
+    warnings.replaceChildren(
+      ...(shown.length
+        ? shown.map((l) =>
+            el(
+              "div",
+              { class: `fe-player__log is-${l.severity}` },
+              `${l.severity === "error" ? "✖" : l.severity === "warning" ? "▲" : "●"} ${l.text}`,
+            ),
+          )
+        : [el("div", { style: "font-size: 12px; opacity: 0.75;" }, "All messages filtered out.")]),
+    );
   };
 
   const applyOutput = () => {
@@ -180,7 +278,8 @@ export function openBrowserPlayer(ctx: PlayerContext): void {
     busy = true;
     rebuildButton.disabled = true;
     stopMacro();
-    warnings.replaceChildren();
+    logs = [];
+    renderLogs();
     try {
       say("Saving edits…");
       await ctx.savePending();
@@ -188,11 +287,21 @@ export function openBrowserPlayer(ctx: PlayerContext): void {
       const result: BuildResult = await api.build(ctx.slug, chapter, true);
       if (closed) return;
       quickBoot = result.quickBoot !== null;
-      warnings.replaceChildren(...result.warnings.map((w) => el("div", {}, w)));
+      logs = [
+        ...(result.errors ?? []).map((e): PlayerLog => ({ severity: "error", text: e })),
+        ...result.warnings.map((w): PlayerLog => ({ severity: classifyLog(w, "warning"), text: w })),
+      ];
+      renderLogs();
       await run(result.romUrl);
       if (!closed) showToast(`Built MyHack.gba in ${result.elapsedMs} ms`, "success");
     } catch (error) {
-      say(`Failed: ${error instanceof Error ? error.message : String(error)}`);
+      const msg = error instanceof Error ? error.message : String(error);
+      say(`Failed: ${msg}`);
+      logs = msg
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line): PlayerLog => ({ severity: classifyLog(line, "error"), text: line }));
+      renderLogs();
     } finally {
       busy = false;
       rebuildButton.disabled = false;
@@ -222,6 +331,20 @@ export function openBrowserPlayer(ctx: PlayerContext): void {
     },
   });
   const rebuildButton = feButton("Rebuild & Reload", { variant: "gold", onClick: () => void rebuild() });
+  const scaleButtons = SCALES.map((s) => ({
+    s,
+    btn: feButton(`${s}×`, {
+      variant: "icon",
+      active: s === scale,
+      title: `Render at ${240 * s}×${160 * s}`,
+      onClick: () => {
+        scale = s;
+        applyScale();
+        canvas.focus();
+      },
+    }),
+  }));
+  applyScale();
 
   const picker = el(
     "select",
@@ -261,8 +384,18 @@ export function openBrowserPlayer(ctx: PlayerContext): void {
         ctx.chapters.length ? picker : feBadge("NO CHAPTERS — BOOTS FROM NEW GAME", "flag"),
         el("div", { class: "fe-player__screen" }, canvas),
         status,
+        logFilterBar,
         warnings,
-        el("div", { class: "showcase-row", style: "gap: 8px;" }, fastButton, muteButton, resetButton, rebuildButton),
+        el(
+          "div",
+          { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: center;" },
+          fastButton,
+          muteButton,
+          resetButton,
+          rebuildButton,
+          el("span", { style: "margin-left: auto; font-size: 12px; opacity: 0.85;" }, "Size:"),
+          ...scaleButtons.map((x) => x.btn),
+        ),
         el(
           "div",
           { class: "fe-player__keys" },

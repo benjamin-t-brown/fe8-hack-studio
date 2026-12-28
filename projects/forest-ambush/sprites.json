@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "sprites": {
+    "10": {
+      "name": "Mercenary",
+      "size": 0,
+      "file": "sprites/s_10.png"
+    }
+  },
+  "moving": {
+    "15": {
+      "file": "sprites/m_15.png"
+    }
+  }
+}

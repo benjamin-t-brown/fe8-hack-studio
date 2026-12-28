@@ -11,6 +11,12 @@
       "name": "New Map",
       "kind": "asset",
       "parentId": null
+    },
+    {
+      "id": "ch03",
+      "name": "Portal Crossing",
+      "kind": "asset",
+      "parentId": null
     }
   ],
   "scripts": [

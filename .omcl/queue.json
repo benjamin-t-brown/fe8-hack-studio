@@ -1743,6 +1743,83 @@
         }
       ],
       "total_duration_sec": 4242.79
+    },
+    {
+      "id": "HACK-09",
+      "phase": "Phase 5: Aseprite Asset Pipelines",
+      "title": "Battle Animation Aseprite Pipeline (export spritesheet + anim.json, edit in Aseprite, re-encode into MyHack.gba)",
+      "description": "Build a fast Aseprite -> ROM iteration pipeline for FE8 battle animations so a creator can export any vanilla battle animation to a spritesheet PNG + `anim.json` under `projects/<slug>/battle_anims/<id>/`, edit the PNG in Aseprite and hit Ctrl+S, and have `tools/build_rom.py` automatically pick it up and compile it into `MyHack.gba` & `MyHack.bps`.\n\n1. **Export (`server/assets.py` + `tools/fe8_banim.py`):**\n   - `POST /api/projects/{slug}/battle-anims/{animId}/export`: extracts the battle animation's unique 248x160 frames into a clean grid spritesheet PNG (`sheet.png`), plus `palette.pal` (JASC-PAL, 4-faction 16-color palettes) and `anim.json` (modes: melee attack, crit, ranged, dodge, stand; per-frame index + duration; strike/hit frame `C01` + SFX/command cues).\n   - Support creating a brand-new battle animation ID (extending `gBattleAnimTable` at `0xC00008` when needed) and editing frame count, durations, and strike frame in `anim.json` / Class Editor.\n2. **Compile (`tools/fe8_banim.py` + `tools/build_rom.py`):**\n   - Automatically slice each 248x160 frame into optimal GBA OAM tiles (8x8..64x64) packed into 256x64 4bpp LZ77 sheets, generate FE8 OAM data (`oamR`/`oamL`), compile FE8 `Banim` frame script bytecode (including `C01` hitstop, `C04` HP deplete, `C1A` hit SFX, mode section offsets), pack 4-faction palettes, and repoint `gBattleAnimTable`.\n3. **Studio UI (`studio/src/views/ClassEditorView.ts`):**\n   - Add `Export Battle Anim` / `New Battle Anim` / `Reload Preview` buttons in the Class Editor, plus live preview of custom `battle_anims/<id>/` edits.\n4. **Verification:**\n   - Unit test round-trip export -> edit -> compile -> decode, and live libmgba battle playthrough verifying a customized battle animation renders and strikes cleanly with zero crashes.",
+      "depends_on": [
+        "STUDIO-05"
+      ],
+      "target_files": [
+        "tools/fe8_banim.py",
+        "tools/build_rom.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/ClassEditorView.ts"
+      ],
+      "acceptance_criteria": [
+        "Exporting a vanilla battle animation writes `sheet.png`, `palette.pal`, and `anim.json` into `projects/<slug>/battle_anims/<id>/`.",
+        "Editing `sheet.png` or `anim.json` (frame count, durations, strike frame) and running `build_rom.py` compiles OAM-sliced 4bpp sheets, `Banim` scripts, and 4-faction palettes into both `MyHack.gba` and `MyHack.bps`.",
+        "Adding a new battle animation ID extends `gBattleAnimTable` cleanly and can be assigned to a class.",
+        "Live libmgba battle verification confirms a customized battle animation plays cleanly through attack + hit + finish without crashing, and `python server/test_server.py`, `python tools/build_rom.py`, and `npm.cmd --prefix studio run build` all pass."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 battle animation OAM slicing, 256x64 sheet packing, Banim bytecode generation, and live mGBA verification."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
+    },
+    {
+      "id": "HACK-10",
+      "phase": "Phase 5: Aseprite Asset Pipelines",
+      "title": "Spell & Map Effects Aseprite Pipeline (export/edit/re-import effect spritesheets + manifest)",
+      "description": "Extend the Aseprite -> ROM asset pipeline to custom **spell & map effects** (battle spell animations and map effects such as portals, hit flashes, and custom skills) under `projects/<slug>/effects/<id>/` (`sheet.png` + `palette.pal` + `effect.json` specifying frame count, per-frame duration, hit/impact frame, blend mode, and SFX).\n\n1. **Export & Manifest (`tools/fe8_effects.py` + `server/assets.py`):**\n   - Export vanilla FE8 spell/map effect graphics to `sheet.png` + `effect.json`, and allow creating new custom effects.\n2. **Compile (`tools/fe8_effects.py` + `tools/build_rom.py`):**\n   - Pack effect frames into 4bpp LZ77 tile sheets + palettes + timing/command tables and inject into `MyHack.gba` / `MyHack.bps`.\n3. **Studio UI:**\n   - Add an Effects preview/export/reload workflow in **Portraits & Sprites** (or dedicated Effects tab) so saving `sheet.png` in Aseprite and clicking Rebuild immediately updates the ROM.\n4. **Verification:**\n   - Round-trip build + live libmgba verification confirming a customized effect plays cleanly in-game.",
+      "depends_on": [
+        "HACK-09"
+      ],
+      "target_files": [
+        "tools/fe8_effects.py",
+        "tools/build_rom.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/AssetsView.ts"
+      ],
+      "acceptance_criteria": [
+        "Effects can be exported to `projects/<slug>/effects/<id>/` (`sheet.png`, `palette.pal`, `effect.json`) and new custom effects can be added.",
+        "Editing `sheet.png` or `effect.json` and rebuilding compiles cleanly into `MyHack.gba` and `MyHack.bps`.",
+        "Live libmgba verification confirms a customized effect renders cleanly without graphical corruption, and `python server/test_server.py`, `python tools/build_rom.py`, and `npm.cmd --prefix studio run build` all pass."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 spell/map effect sheet packing, timing table compilation, and live mGBA verification."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

@@ -6,7 +6,10 @@ portraits.json and sprites.json.
 """
 import base64
 import binascii
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +22,12 @@ from storage import NotFound, ProjectError, read_json, require_object, write_jso
 PORTRAIT_MAX_ID = 510
 SPRITE_MAX_ID = 127
 MAX_PNG_BYTES = 2 * 1024 * 1024
+STUDIO_SETTINGS_PATH = ROOT / ".studio-settings.json"
+
+
+def _read_studio_settings():
+    data = read_json(STUDIO_SETTINGS_PATH, {})
+    return data if isinstance(data, dict) else {}
 
 
 def _decode_png_b64(value):
@@ -34,6 +43,55 @@ def _decode_png_b64(value):
     if len(raw) > MAX_PNG_BYTES:
         raise ProjectError("PNG is too large (max 2 MiB)")
     return raw
+
+
+def _find_aseprite():
+    """Locate configured sprite editor, or auto-detect Aseprite/LibreSprite."""
+    configured = _read_studio_settings().get("spriteEditor")
+    if isinstance(configured, str) and configured.strip():
+        cand = Path(configured.strip().strip('"'))
+        if cand.is_file():
+            return str(cand)
+        found = shutil.which(configured.strip())
+        if found:
+            return found
+    env_exe = os.environ.get("ASEPRITE_EXE")
+    if env_exe and Path(env_exe).is_file():
+        return env_exe
+    for cmd in ("aseprite", "Aseprite", "libresprite"):
+        found = shutil.which(cmd)
+        if found:
+            return found
+    candidates = [
+        Path(r"C:\Program Files (x86)\Steam\steamapps\common\Aseprite\Aseprite.exe"),
+        Path(r"C:\Program Files\Aseprite\Aseprite.exe"),
+        Path(r"C:\Program Files (x86)\Aseprite\Aseprite.exe"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Aseprite" / "Aseprite.exe",
+    ]
+    vdf = Path(r"C:\Program Files (x86)\Steam\steamapps\libraryfolders.vdf")
+    if vdf.is_file():
+        try:
+            for match in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="ignore")):
+                lib = Path(match.group(1).replace("\\\\", "\\"))
+                candidates.append(lib / "steamapps" / "common" / "Aseprite" / "Aseprite.exe")
+        except OSError:
+            pass
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _open_file_in_aseprite(path):
+    """Launch Aseprite on `path`, falling back to the OS default editor if Aseprite isn't installed."""
+    exe = _find_aseprite()
+    if exe:
+        subprocess.Popen([exe, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"opened": True, "editor": Path(exe).name, "path": str(path)}
+    if hasattr(os, "startfile"):
+        os.startfile(str(path))
+        return {"opened": True, "editor": "default", "path": str(path)}
+    raise ProjectError("Aseprite not found; set ASEPRITE_EXE to its path")
 
 
 def _clean_name(value, fallback):
@@ -203,6 +261,48 @@ class AssetsMixin:
             self._touch(directory)
             return {"deleted": portrait_id}
 
+    def export_portrait_sheet(self, slug, portrait_id):
+        """Export portrait PNG (+ mini PNG + 16-color JASC .pal) into projects/<slug>/portraits/ for Aseprite."""
+        if not (1 <= portrait_id <= PORTRAIT_MAX_ID) or (portrait_id & 0xFF) == 0:
+            raise ProjectError(f"portrait id must be 1..{PORTRAIT_MAX_ID} (and not 256)")
+        p_names = _vanilla_portrait_names()
+        with self.lock:
+            directory = self.path(slug)
+            portraits = dict(self._portraits_doc(directory))
+            key = str(portrait_id)
+            existing = portraits.get(key, {})
+            mug_rel = existing.get("file") or f"portraits/p_{portrait_id}.png"
+            mini_rel = existing.get("mini") or f"portraits/p_{portrait_id}_mini.png"
+            pal_rel = f"portraits/p_{portrait_id}.pal"
+            mug_path = directory / mug_rel
+            mini_path = directory / mini_rel
+            if not mug_path.is_file():
+                _write_bytes(mug_path, rom_assets.portrait_png(portrait_id, mini=False))
+            if not mini_path.is_file() and rom_assets.portrait_has_mini(portrait_id):
+                _write_bytes(mini_path, rom_assets.portrait_png(portrait_id, mini=True))
+            # Write exact 16-color JASC-PAL palette alongside the PNG for Aseprite.
+            packed = fe8_gfx.pack_portrait(
+                mug_path.read_bytes(),
+                mini_png_bytes=mini_path.read_bytes() if mini_path.is_file() else None,
+            )
+            pal_rgb = [fe8_gfx.bgr555_to_rgb(c) for c in packed["palette_bgr555"]]
+            pal_txt = "\n".join(["JASC-PAL", "0100", "16", *(f"{r} {g} {b}" for r, g, b in pal_rgb)]) + "\n"
+            _write_bytes(directory / pal_rel, pal_txt.encode("utf-8"))
+            name = existing.get("name") or p_names.get(portrait_id) or f"Portrait {portrait_id}"
+            entry = {"name": name, "file": mug_rel}
+            if mini_path.is_file():
+                entry["mini"] = mini_rel
+            portraits[key] = entry
+            write_json(directory / "portraits.json", {"format": 1, "portraits": portraits})
+            self._touch(directory)
+            return {
+                "id": portrait_id,
+                "file": mug_rel,
+                "mini": mini_rel if mini_path.is_file() else None,
+                "palette": pal_rel,
+                "path": str(mug_path.resolve()),
+            }
+
     def portrait_png(self, slug, portrait_id, mini=False):
         with self.lock:
             directory = self.path(slug)
@@ -245,12 +345,77 @@ class AssetsMixin:
 
             name = _clean_name(body.get("name"), f"Sprite {sid}")
             rel = f"sprites/s_{sid}.png"
-            _write_bytes(directory / rel, packed["preview_png"])
+            _write_bytes(directory / rel, packed["sheet_png"])
+            doc = read_json(directory / "sprites.json", {"format": 1, "sprites": {}})
             sprites[str(sid)] = {"name": name, "size": packed["size_code"], "file": rel}
-            write_json(directory / "sprites.json", {"format": 1, "sprites": sprites})
+            write_json(directory / "sprites.json", {**doc, "format": 1, "sprites": sprites})
             self._touch(directory)
             status = "edited" if sid in vanilla_s else "new"
             return {"id": sid, "name": name, "size": packed["size_code"], "status": status}
+
+    def export_sprite_sheet(self, slug, sprite_id):
+        """Export a 3-frame standing map sprite strip PNG into projects/<slug>/sprites/ for Aseprite editing."""
+        if not (0 <= sprite_id <= SPRITE_MAX_ID):
+            raise ProjectError(f"sprite id must be 0..{SPRITE_MAX_ID}")
+        s_names, s_sizes = _vanilla_sprite_meta()
+        with self.lock:
+            directory = self.path(slug)
+            doc = read_json(directory / "sprites.json", {"format": 1, "sprites": {}})
+            sprites = dict(doc.get("sprites") or {})
+            key = str(sprite_id)
+            rel = sprites.get(key, {}).get("file") or f"sprites/s_{sprite_id}.png"
+            target = directory / rel
+            if not target.is_file():
+                png = rom_assets.map_sprite_png(sprite_id, faction="player", strip=True)
+                _write_bytes(target, png)
+            size = sprites.get(key, {}).get("size", s_sizes.get(sprite_id, 0))
+            name = sprites.get(key, {}).get("name") or s_names.get(sprite_id) or f"Sprite {sprite_id}"
+            sprites[key] = {"name": name, "size": size, "file": rel}
+            write_json(directory / "sprites.json", {**doc, "format": 1, "sprites": sprites})
+            self._touch(directory)
+            return {"id": sprite_id, "file": rel, "path": str(target.resolve())}
+
+    def export_moving_sprite_sheet(self, slug, class_id):
+        """Export a 15-frame moving map sprite strip (480x32 PNG) into projects/<slug>/sprites/ for Aseprite."""
+        if not (1 <= class_id <= 127):
+            raise ProjectError("class id must be 1..127")
+        with self.lock:
+            directory = self.path(slug)
+            doc = read_json(directory / "sprites.json", {"format": 1, "sprites": {}})
+            moving = dict(doc.get("moving") or {})
+            key = str(class_id)
+            rel = moving.get(key, {}).get("file") or f"sprites/m_{class_id}.png"
+            target = directory / rel
+            if not target.is_file():
+                png = rom_assets.moving_map_sprite_strip_png(class_id, faction="player")
+                _write_bytes(target, png)
+            moving[key] = {"file": rel}
+            write_json(directory / "sprites.json", {**doc, "format": 1, "moving": moving})
+            self._touch(directory)
+            return {"classId": class_id, "file": rel, "path": str(target.resolve())}
+
+    def moving_sprite_png(self, slug, class_id, faction="player"):
+        if faction not in rom_assets.MAP_SPRITE_PALETTES:
+            raise ProjectError(f"unknown faction {faction!r}")
+        with self.lock:
+            directory = self.path(slug)
+            doc = read_json(directory / "sprites.json", {"format": 1, "sprites": {}})
+            entry = (doc.get("moving") or {}).get(str(class_id))
+            if entry:
+                path = directory / entry["file"]
+                if path.is_file():
+                    raw = path.read_bytes()
+                    packed = fe8_gfx.pack_moving_map_sprite(
+                        raw, rom_assets.map_sprite_palette_bgr555("player"))
+                    strip = packed["strip_png"]
+                    if faction == "player":
+                        return strip
+                    return fe8_gfx.recolor_map_sprite_png(
+                        strip,
+                        rom_assets.map_sprite_palette_bgr555("player"),
+                        rom_assets.map_sprite_palette_bgr555(faction),
+                    )
+        return rom_assets.moving_map_sprite_strip_png(class_id, faction=faction)
 
     def delete_sprite(self, slug, sprite_id):
         with self.lock:
@@ -267,7 +432,44 @@ class AssetsMixin:
             self._touch(directory)
             return {"deleted": sprite_id}
 
-    def sprite_png(self, slug, sprite_id, faction="player"):
+    def get_studio_settings(self):
+        with self.lock:
+            saved = _read_studio_settings()
+        return {
+            "spriteEditor": saved.get("spriteEditor") or "",
+            "detectedEditor": _find_aseprite() or "",
+        }
+
+    def put_studio_settings(self, data):
+        body = require_object(data)
+        editor = body.get("spriteEditor", "")
+        if not isinstance(editor, str):
+            raise ProjectError("spriteEditor must be a string")
+        cleaned = editor.strip().strip('"')
+        if cleaned and not (Path(cleaned).is_file() or shutil.which(cleaned)):
+            raise ProjectError(f"editor executable not found: {cleaned}")
+        with self.lock:
+            saved = _read_studio_settings()
+            if cleaned:
+                saved["spriteEditor"] = cleaned
+            else:
+                saved.pop("spriteEditor", None)
+            write_json(STUDIO_SETTINGS_PATH, saved)
+        return self.get_studio_settings()
+
+    def open_asset_file(self, slug, data):
+        """Open an exported project asset PNG in Aseprite (or default image editor)."""
+        rel = require_object(data).get("file")
+        if not isinstance(rel, str) or not rel.strip():
+            raise ProjectError("file is required")
+        with self.lock:
+            directory = self.path(slug).resolve()
+            target = (directory / rel).resolve()
+            if directory not in target.parents or not target.is_file():
+                raise NotFound(f"asset file {rel!r} not found")
+        return _open_file_in_aseprite(target)
+
+    def sprite_png(self, slug, sprite_id, faction="player", frame=0, strip=False):
         if faction not in rom_assets.MAP_SPRITE_PALETTES:
             raise ProjectError(f"unknown faction {faction!r}")
         with self.lock:
@@ -278,6 +480,8 @@ class AssetsMixin:
                 path = directory / rel if rel else None
                 if path and path.is_file():
                     png_bytes = path.read_bytes()
+                    if not strip:
+                        png_bytes = fe8_gfx.crop_sprite_frame_png(png_bytes, frame)
                     if faction == "player":
                         return png_bytes
                     return fe8_gfx.recolor_map_sprite_png(
@@ -286,4 +490,4 @@ class AssetsMixin:
                         rom_assets.map_sprite_palette_bgr555(faction),
                     )
                 raise NotFound(f"custom sprite {sprite_id} file missing")
-        return rom_assets.map_sprite_png(sprite_id, faction=faction)
+        return rom_assets.map_sprite_png(sprite_id, faction=faction, frame=frame, strip=strip)

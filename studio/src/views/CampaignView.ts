@@ -419,7 +419,7 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
     const playable = chapter.kind === "playable";
     const others = draft.chapters.filter((c) => c.id !== chapter.id).map((c): [string, string] => [c.id, chapterLabel(c)]);
 
-    const opening = el("textarea", { class: "fe-textarea", rows: "6", spellcheck: "false" });
+    const opening = el("textarea", { class: "fe-textarea fe-textarea--code", rows: "12", spellcheck: "false" });
     opening.value = JSON.stringify(chapter.opening, null, 2);
     opening.addEventListener("change", () => {
       try {

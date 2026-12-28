@@ -269,6 +269,30 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
                 "div",
                 { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
                 feButton("Replace with PNG…", { variant: "primary", onClick: () => openImportPortraitModal(item) }),
+                feButton("Edit in Aseprite", {
+                  onClick: () =>
+                    void api
+                      .exportPortrait(slug, item.id)
+                      .then(async (res) => {
+                        const opened = await api.openAssetInAseprite(slug, res.file);
+                        showToast(
+                          opened.editor === "default"
+                            ? `Opened ${res.file} in default editor (set ASEPRITE_EXE for Aseprite)`
+                            : `Opened ${res.file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
+                          "success",
+                        );
+                        return reload();
+                      })
+                      .catch((err) => showToast(message(err), "danger")),
+                }),
+                feButton("Reload Preview", {
+                  variant: "saphryn",
+                  onClick: () => {
+                    rev = Date.now();
+                    void reload();
+                    showToast("Reloaded portrait from disk");
+                  },
+                }),
                 item.status !== "vanilla"
                   ? feButton(item.status === "edited" ? "Reset to Vanilla" : "Delete", {
                       variant: "danger",

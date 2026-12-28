@@ -379,6 +379,7 @@ export interface BuildResult {
   romSha1: string;
   quickBoot: { chapter: string; rom_chapter: number } | null;
   warnings: string[];
+  errors?: string[];
 }
 
 export interface NativeLaunch {
@@ -412,6 +413,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const project = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
 
 export const api = {
+  getSettings: () => request<{ spriteEditor: string; detectedEditor: string }>("GET", "/settings"),
+  putSettings: (body: { spriteEditor: string }) =>
+    request<{ spriteEditor: string; detectedEditor: string }>("PUT", "/settings", body),
   listProjects: () => request<Project[]>("GET", "/projects"),
   createProject: (name: string, template: Project["template"]) =>
     request<Project>("POST", "/projects", { name, template }),
@@ -437,11 +441,23 @@ export const api = {
     body: { name: string; id?: number; pngBase64: string; registerSpeaker?: boolean },
   ) => request<PortraitAsset & { speaker?: string | null }>("POST", `${project(slug)}/portraits`, body),
   deletePortrait: (slug: string, id: number) => request<{ deleted: number }>("DELETE", `${project(slug)}/portraits/${id}`),
+  exportPortrait: (slug: string, id: number) =>
+    request<{ id: number; file: string; mini: string | null; palette: string; path: string }>(
+      "POST",
+      `${project(slug)}/portraits/${id}/export`,
+      {},
+    ),
   importSprite: (
     slug: string,
     body: { name: string; id?: number; size?: number; pngBase64: string },
   ) => request<SpriteAsset>("POST", `${project(slug)}/sprites`, body),
   deleteSprite: (slug: string, id: number) => request<{ deleted: number }>("DELETE", `${project(slug)}/sprites/${id}`),
+  exportStandingSprite: (slug: string, id: number) =>
+    request<{ id: number; file: string; path: string }>("POST", `${project(slug)}/sprites/${id}/export`, {}),
+  exportMovingSprite: (slug: string, classId: number) =>
+    request<{ classId: number; file: string; path: string }>("POST", `${project(slug)}/moving-sprites/${classId}/export`, {}),
+  openAssetInAseprite: (slug: string, file: string) =>
+    request<{ opened: boolean; editor: string; path: string }>("POST", `${project(slug)}/assets/open`, { file }),
   getCatalog: (slug: string) => request<Catalog>("GET", `${project(slug)}/catalog`),
   getFolders: (slug: string) => request<Record<string, FolderNode[]>>("GET", `${project(slug)}/folders`),
   putFolders: (slug: string, folders: Record<string, FolderNode[]>) =>
@@ -508,14 +524,19 @@ export const assetUrl = {
     return rev ? `${base}?v=${rev}` : base;
   },
   mapSprite: (id: number, faction: "player" | "enemy" | "npc", slug?: string | null, rev?: number, frame?: number) => {
-    const base = slug && !frame ? `/api/projects/${encodeURIComponent(slug)}/sprites/map/${id}.png` : `/api/sprites/map/${id}.png`;
+    const base = slug ? `/api/projects/${encodeURIComponent(slug)}/sprites/map/${id}.png` : `/api/sprites/map/${id}.png`;
     const params = [`faction=${faction}`, frame ? `frame=${frame}` : "", rev ? `v=${rev}` : ""].filter(Boolean).join("&");
     return `${base}?${params}`;
   },
   battleAnim: (animId: number, faction: "player" | "enemy" | "npc", mode = 8) =>
     `/api/sprites/battle/${animId}.png?faction=${faction}&mode=${mode}`,
-  movingSpriteStrip: (classId: number, faction: "player" | "enemy" | "npc") =>
-    `/api/sprites/moving/${classId}.png?faction=${faction}`,
+  movingSpriteStrip: (classId: number, faction: "player" | "enemy" | "npc", slug?: string | null, rev?: number) => {
+    const base = slug
+      ? `/api/projects/${encodeURIComponent(slug)}/sprites/moving/${classId}.png`
+      : `/api/sprites/moving/${classId}.png`;
+    const params = [`faction=${faction}`, rev ? `v=${rev}` : ""].filter(Boolean).join("&");
+    return `${base}?${params}`;
+  },
   portrait: (id: number, slug?: string | null, mini = false, rev?: number) => {
     const base = slug ? `/api/projects/${encodeURIComponent(slug)}/portraits/${id}.png` : `/api/portraits/${id}.png`;
     const params = [mini ? "mini=1" : "", rev ? `v=${rev}` : ""].filter(Boolean).join("&");

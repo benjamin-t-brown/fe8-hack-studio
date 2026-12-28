@@ -81,7 +81,7 @@ Map documents (floor 0 only): `teleporters` (`{a, b}`), `pushBlocks`
 (`{x, y, tile?}`), `floorTile` (left behind by a block; default the commonest tile),
 `plates` (`{x, y, flag, script?, doneFlag?}`) and `destructibles`
 (`{x, y, tile?, rubble?, hp?}`, one wall HP per chapter, snags always 20). Units get
-"Warp" on a teleporter and "Push N/E/S/W" beside a block. Scripts may use
+"Portal" on a teleporter and "Push N/E/S/W" beside a block. Scripts may use
 `{"teleport": true}` to warp the active unit.
 
 Terrain and tileset edits (STUDIO-03B):
@@ -220,3 +220,5 @@ HelpBox, host fast-forward, save states, and 60 fps GPU rendering — remain in
 | `HACK-06` | Custom Portrait & Sprite Importer, 10-chapter campaign scaffold (`ch01`–`ch10`), 2-chapter playable showcase exercising all custom mechanics, and E2E sweep integration. |
 | `HACK-07` | Compile-time QoL/UI feature-toggle framework (`campaign.json` `features` + Studio Campaign Settings UI) and Tier 1 ROM patches (`defaultFastConfig`, `stationaryMapBattleBanner`, `uiPolish`, `crashGuards`). |
 | `HACK-08` | Tier 2 compile-time GBA UI/QoL hooks (`dangerZone`, `supportHearts`, `enemyPhaseSkip`, `mapHpBars`, `growthDisplay`). |
+| `HACK-09` | Battle Animation Aseprite Pipeline: export vanilla battle animations to spritesheet PNG + `anim.json` (modes, durations, strike/hit frame, SFX), edit in Aseprite & Ctrl+S, auto-slice OAM/256×64 4bpp sheets + compile FE8 `Banim` scripts & 4-faction palettes into `MyHack.gba`, plus add new animations. |
+| `HACK-10` | Spell & Map Effects Aseprite Pipeline: export & re-import spell/skill/map effect spritesheets + `effect.json` (frame timing, blend mode, SFX, hit frame) compiled into `MyHack.gba`. |

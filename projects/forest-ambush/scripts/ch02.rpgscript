@@ -1,0 +1,4 @@
+// Scene script for ch02. #load@ replaces the chapter's opening script.
+#load@opening
+  +loadUnits(player)
+  

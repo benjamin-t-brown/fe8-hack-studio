@@ -223,7 +223,7 @@ def test_rom_build(base_rom):
         check(base[offset:offset + length].hex() == hook["original"] and hook["target"] - 1 in blob
               and struct.pack("<I", hook["target"]) in rom[offset:offset + length], f"bad hook {hook['name']}")
     kinds = {h["name"] for h in hooks["custom_hooks"]}
-    check({"Warp", "Push N", "Push E", "Push S", "Push W", "Mech_TeleportASMC"} <= kinds, f"hooks: {kinds}")
+    check({"Portal", "Push N", "Push E", "Push S", "Push W", "Mech_TeleportASMC"} <= kinds, f"hooks: {kinds}")
     lance = build_rom.ITEM_TABLE + 20 * build_rom.ITEM_SIZE
     check(rom[lance + 7] == build_rom.RANKLESS_TYPE and rom[lance + 0x1D] == build_rom.RANKLESS_ICON,
           "rankless item was not patched")
@@ -365,12 +365,12 @@ def test_mgba(rom):
 
         # -- teleporter --
         emu.command("load")
-        emu.command_menu((6, 6), (6, 9), 2)  # Item, Warp, Wait
+        emu.command_menu((6, 6), (6, 9), 2)  # Item, Portal, Wait
         emu.wait(120)
-        check(emu.position(2) == (13, 9), f"Warp left Seth at {emu.position(2)}")
+        check(emu.position(2) == (13, 9), f"Portal left Seth at {emu.position(2)}")
         check(emu.tile(0x0202E4D8, 13, 9, 1) != 0 and emu.tile(0x0202E4D8, 6, 9, 1) == 0, "unit map not updated")
         emu.shot("mech-warp")
-        passed("mGBA: the Warp command moves the unit to the paired teleporter tile")
+        passed("mGBA: the Portal command moves the unit to the paired teleporter tile")
 
         # -- pushable block and pressure plate --
         emu.command("load")

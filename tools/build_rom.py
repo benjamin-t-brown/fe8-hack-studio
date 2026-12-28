@@ -46,6 +46,7 @@ PORTRAIT_TABLE_BASE, PORTRAIT_TABLE, PORTRAIT_SIZE, VANILLA_PORTRAITS = 0x8ACBC4
 CHARACTER_TABLE, CHARACTER_SIZE, CHARACTER_COUNT = 0x803D64, 0x34, 255
 CLASS_TABLE, CLASS_SIZE, CLASS_COUNT = 0x807164, 0x54, 127
 MAP_SPRITE_TABLE, VANILLA_SPRITES = 0x8AF880, 107
+MOVING_MAP_SPRITE_TABLE = 0x9A2E00
 MAP_SPRITE_PALETTE_PLAYER = 0x59EE20
 CODE_SCAN_END = 0x0C0000
 
@@ -320,7 +321,7 @@ MECH_HOOKS = (
     ("Hook_RefreshTerrainBmMap", 0x19A64, "f0b557464e464546"),
 )
 UNIT_MENU_ITEMS, UNIT_MENU_DEF, MENU_ITEM_SIZE = 0x59CA34, 0x59D1F0, 0x24
-MENU_COMMANDS = (("Warp", "Mech_Warp"), ("Push N", "Mech_PushNorth"), ("Push E", "Mech_PushEast"),
+MENU_COMMANDS = (("Portal", "Mech_Warp"), ("Push N", "Mech_PushNorth"), ("Push E", "Mech_PushEast"),
                  ("Push S", "Mech_PushSouth"), ("Push W", "Mech_PushWest"))
 TERRAIN_WALL_DAMAGED, TERRAIN_PILLAR, TERRAIN_SNAG = 0x1B, 0x1D, 0x33
 TERRAIN_WALL, TERRAIN_PEAK = 0x1A, 0x12
@@ -1620,6 +1621,33 @@ def build_sprites(rom, project):
     return built
 
 
+def build_moving_sprites(rom, project):
+    """Pack custom 15-frame moving map sprites from project/sprites.json ('moving') into ROM free space."""
+    manifest_path = project / "sprites.json"
+    if not manifest_path.is_file():
+        return []
+    entries = read_json(manifest_path).get("moving", {})
+    if not entries:
+        return []
+    player_pal = [rom.u16(MAP_SPRITE_PALETTE_PLAYER + 2 * i) for i in range(16)]
+    built = []
+    for key, meta in sorted(entries.items(), key=lambda p: int(p[0])):
+        require(str(key).isdigit(), f"sprites.json moving: invalid class id {key!r}")
+        cid = int(key)
+        require(1 <= cid <= CLASS_COUNT, f"sprites.json moving: class id {cid} must be 1..{CLASS_COUNT}")
+        img_path = project / meta["file"]
+        require(img_path.is_file(), f"sprites.json moving: missing file {meta['file']}")
+        try:
+            packed = fe8_gfx.pack_moving_map_sprite(img_path.read_bytes(), palette_bgr555=player_pal)
+        except fe8_gfx.GfxError as error:
+            raise BuildError(f"moving sprite class {cid}: {error}")
+        sheet_addr = rom.alloc(lz77(packed["sheet_4bpp"]))
+        entry_off = MOVING_MAP_SPRITE_TABLE + (cid - 1) * 8
+        struct.pack_into("<I", rom.data, entry_off, sheet_addr)
+        built.append({"classId": cid, "sheet": sheet_addr})
+    return built
+
+
 def quick_boot(rom, slot):
     """Playtest only: make New Game jump from chapter slot 0 straight to `slot`.
 
@@ -1644,6 +1672,8 @@ def quick_boot(rom, slot):
         target = CHAPTER_TABLE + CHAPTER_SIZE
         rom.data[target:target + CHAPTER_SIZE] = rom.data[source:source + CHAPTER_SIZE]
         slot = 1
+    # Match slot 0's title card to the target chapter so quick-boot doesn't flash slot 0's title.
+    rom.data[CHAPTER_TABLE + 0x0E] = rom.data[CHAPTER_TABLE + slot * CHAPTER_SIZE + 0x0E]
     replace_opening(0, lambda _: command(EV_CHANGECHAPTER, 3, slot) + command(EV_END))
 
 
@@ -1810,6 +1840,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     tileset_palettes = build_tileset_palettes(rom, project)
     custom_portraits = build_portraits(rom, project)
     custom_sprites = build_sprites(rom, project)
+    custom_moving_sprites = build_moving_sprites(rom, project)
     mechanics = Mechanics(rom, campaign, items)
 
     scenes = None
@@ -1834,9 +1865,9 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
             key = data["metadata"][field]
             require(strings.get(key) == rom.u16(chapter.record + offset),
                     f"{chapter_id}: {field} string must use msg {rom.u16(chapter.record + offset)}")
-        title_id = rom.base[chapter.record + 0x75]
+        title_id = rom.base[chapter.record + 0x0E]
         title_text = text["strings"].get(data["metadata"]["title"], {}).get("text", "")
-        if title_text and 0 < title_id <= 0x108:
+        if title_text and title_id <= 0x108:
             gfx = lz77(fe8_gfx.render_chapter_title_4bpp(rom.base, title_text))
             rom.repoint("chap_title_data", CHAP_TITLE_TABLE, title_id * 3, rom.alloc(gfx))
         chapters[chapter_id] = chapter.build()
@@ -1873,6 +1904,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "tileset_palettes": tileset_palettes,
         "custom_portraits": custom_portraits,
         "custom_sprites": custom_sprites,
+        "custom_moving_sprites": custom_moving_sprites,
         "custom_characters": character_manifest["characters"],
         "custom_classes": class_manifest["classes"],
         "features": enabled_features,

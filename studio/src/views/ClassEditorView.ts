@@ -172,6 +172,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
   let animTimer: number | null = null;
   let animRaf: number | null = null;
   let loadToken = 0;
+  let spriteBust = 0;
 
   const stopAnim = () => {
     loadToken++;
@@ -272,21 +273,20 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           [1, 67],
         ];
         let step = 0;
-        const isCustom = assets.sprites.find((s) => s.id === cls.spriteId)?.status !== "vanilla";
         const stagePx = Math.round(32 * view.stageScale);
         const img = el("img", {
-          src: assetUrl.mapSprite(cls.spriteId, view.faction, isCustom ? slug : null, undefined, 0),
+          src: assetUrl.mapSprite(cls.spriteId, view.faction, slug, spriteBust || undefined, 0),
           alt: cls.name,
           style: `zoom: ${view.stageScale}; image-rendering: pixelated; display: block;`,
         });
         stageHost.replaceChildren(el("div", { class: "fe-sprite-stage", style: `width: ${stagePx}px; height: ${stagePx}px;` }, img));
         stageCaption.textContent = `Standing Map Sprite #${cls.spriteId} (3-frame idle • ${view.stageScale}×)`;
-        if (view.playing && !isCustom) {
+        if (view.playing) {
           const schedule = () => {
             animTimer = window.setTimeout(() => {
               if (!root.isConnected || token !== loadToken) return stopAnim();
               step = (step + 1) % steps.length;
-              img.src = assetUrl.mapSprite(cls.spriteId, view.faction, null, undefined, steps[step][0]);
+              img.src = assetUrl.mapSprite(cls.spriteId, view.faction, slug, spriteBust || undefined, steps[step][0]);
               schedule();
             }, steps[step][1]);
           };
@@ -308,7 +308,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
         ctx.imageSmoothingEnabled = false;
         stageHost.replaceChildren(canvas);
         const strip = new Image();
-        strip.src = assetUrl.movingSpriteStrip(cls.id, view.faction);
+        strip.src = assetUrl.movingSpriteStrip(cls.id, view.faction, slug, spriteBust || undefined);
         const dirMap: Record<string, { steps: Array<[number, number]>; flip: boolean; label: string }> = {
           "map-selected": {
             steps: [[12, 333], [13, 67], [14, 333], [13, 67]],
@@ -482,6 +482,52 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           stageHost.replaceChildren(el("div", { class: "fe-script-note" }, `Could not load battle animation: ${err instanceof Error ? err.message : err}`));
         });
     };
+
+    const asepriteBar = row(
+      el("span", { class: "fe-script-note" }, "Aseprite:"),
+      feButton("Edit Standing in Aseprite", {
+        onClick: () =>
+          void api
+            .exportStandingSprite(slug, cls.spriteId)
+            .then(async (res) => {
+              spriteBust = Date.now();
+              const opened = await api.openAssetInAseprite(slug, res.file);
+              showToast(
+                opened.editor === "default"
+                  ? `Opened ${res.file} in default editor (set ASEPRITE_EXE for Aseprite)`
+                  : `Opened ${res.file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
+                "success",
+              );
+              mountStage();
+            })
+            .catch(fail),
+      }),
+      feButton("Edit Moving in Aseprite", {
+        onClick: () =>
+          void api
+            .exportMovingSprite(slug, cls.id)
+            .then(async (res) => {
+              spriteBust = Date.now();
+              const opened = await api.openAssetInAseprite(slug, res.file);
+              showToast(
+                opened.editor === "default"
+                  ? `Opened ${res.file} in default editor (set ASEPRITE_EXE for Aseprite)`
+                  : `Opened ${res.file} (480×32) in ${opened.editor} — Ctrl+S then Reload Preview!`,
+                "success",
+              );
+              mountStage();
+            })
+            .catch(fail),
+      }),
+      feButton("Reload Preview", {
+        variant: "saphryn",
+        onClick: () => {
+          spriteBust = Date.now();
+          mountStage();
+          showToast("Reloaded sprites from disk");
+        },
+      }),
+    );
 
     const weaponTabs = cls.battleAnims.length > 1
       ? row(
@@ -679,7 +725,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
             ),
             weaponTabs,
             row(
-              el("div", { class: "showcase-col", style: "align-items: center; gap: 4px;" }, stageHost, stageCaption, hitControlsHost),
+              el("div", { class: "showcase-col", style: "align-items: center; gap: 4px;" }, stageHost, stageCaption, hitControlsHost, asepriteBar),
               cardPortrait,
             ),
           ),

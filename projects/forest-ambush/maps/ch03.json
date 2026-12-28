@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "id": "ch03",
+  "name": "Portal Crossing",
+  "width": 15,
+  "height": 12,
+  "tileset": {
+    "obj1": 1,
+    "obj2": 0,
+    "palette": 2,
+    "config": 3
+  },
+  "legend": {
+    ".": 396,
+    "R": 2896,
+    "F": 2880,
+    "W": 2552,
+    "A": 24
+  },
+  "rows": [
+    "FFFFF.WWW.FFFFF",
+    "FFF...WWW...FFF",
+    "FF....WWW....FF",
+    "F..F..WWW..F..F",
+    "......WWW...F..",
+    "......WWW......",
+    "RRRRARWWWRARRRR",
+    "......WWW......",
+    "F..F..WWW..F..F",
+    "FF....WWW....FF",
+    "FFF...WWW...FFF",
+    "FFFFF.WWW.FFFFF"
+  ],
+  "teleporters": [
+    {
+      "a": {
+        "floor": 0,
+        "x": 4,
+        "y": 6
+      },
+      "b": {
+        "floor": 0,
+        "x": 10,
+        "y": 6
+      }
+    }
+  ],
+  "floorName": "Floor 0",
+  "floors": [],
+  "pushBlocks": []
+}

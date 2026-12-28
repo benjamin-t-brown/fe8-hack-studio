@@ -35,6 +35,8 @@ def fields(body):
 
 
 ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in [
+    ("GET", r"/api/settings", lambda s, m, q, b: reply(s.get_studio_settings())),
+    ("PUT", r"/api/settings", lambda s, m, q, b: reply(s.put_studio_settings(b))),
     ("GET", r"/api/projects", lambda s, m, q, b: reply(s.list())),
     ("POST", r"/api/projects", lambda s, m, q, b: reply(
         s.create(fields(b).get("name"), b.get("template", "vanilla")), 201)),
@@ -96,14 +98,25 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.import_portrait(m["slug"], b), 201)),
     ("DELETE", rf"/api/projects/{SLUG}/portraits/{NUM}", lambda s, m, q, b: reply(
         s.delete_portrait(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/portraits/{NUM}/export", lambda s, m, q, b: reply(
+        s.export_portrait_sheet(m["slug"], int(m["num"])))),
     ("GET", rf"/api/projects/{SLUG}/portraits/{NUM}\.png", lambda s, m, q, b: image(
         s.portrait_png(m["slug"], int(m["num"]), q.get("mini") == "1"))),
     ("POST", rf"/api/projects/{SLUG}/sprites", lambda s, m, q, b: reply(
         s.import_sprite(m["slug"], b), 201)),
     ("DELETE", rf"/api/projects/{SLUG}/sprites/{NUM}", lambda s, m, q, b: reply(
         s.delete_sprite(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/sprites/{NUM}/export", lambda s, m, q, b: reply(
+        s.export_sprite_sheet(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/moving-sprites/{NUM}/export", lambda s, m, q, b: reply(
+        s.export_moving_sprite_sheet(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/assets/open", lambda s, m, q, b: reply(
+        s.open_asset_file(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
-        s.sprite_png(m["slug"], int(m["num"]), q.get("faction", "player")))),
+        s.sprite_png(m["slug"], int(m["num"]), q.get("faction", "player"),
+                     int(q.get("frame", "0")), q.get("strip") == "1"))),
+    ("GET", rf"/api/projects/{SLUG}/sprites/moving/{NUM}\.png", lambda s, m, q, b: image(
+        s.moving_sprite_png(m["slug"], int(m["num"]), q.get("faction", "player")))),
     ("GET", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.get_terrains(m["slug"]))),
     ("PUT", rf"/api/projects/{SLUG}/terrains", lambda s, m, q, b: reply(s.put_terrains(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/terrain-names", lambda s, m, q, b: reply(s.terrain_names(m["slug"]))),
@@ -138,7 +151,8 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("GET", rf"/api/tilesets/{NUM}\.png", lambda s, m, q, b: image(
         rom_assets.tileset_png(int(m["num"])))),
     ("GET", rf"/api/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
-        rom_assets.map_sprite_png(int(m["num"]), q.get("faction", "player"), int(q.get("frame", "0"))))),
+        rom_assets.map_sprite_png(int(m["num"]), q.get("faction", "player"),
+                                  int(q.get("frame", "0")), q.get("strip") == "1"))),
     ("GET", rf"/api/sprites/moving/{NUM}\.png", lambda s, m, q, b: image(
         rom_assets.moving_map_sprite_strip_png(int(m["num"]), q.get("faction", "player")))),
     ("GET", rf"/api/sprites/battle/{NUM}/frames", lambda s, m, q, b: reply(

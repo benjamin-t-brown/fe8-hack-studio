@@ -399,6 +399,7 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None):
 
     frame0_idx = indices[:fw * fh]
     preview_png = encode_png(fw, fh, indices_to_rgba(frame0_idx, fw, fh, pal_rgba))
+    sheet_png = encode_png(fw, fh * 3, indices_to_rgba(indices, fw, fh * 3, pal_rgba))
     return {
         "size_code": size_code,
         "width": fw,
@@ -406,7 +407,52 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None):
         "sheet_4bpp": bytes(sheet_4bpp),
         "frame0_indices": bytes(frame0_idx),
         "preview_png": preview_png,
+        "sheet_png": sheet_png,
     }
+
+
+def pack_moving_map_sprite(png_bytes, palette_bgr555):
+    """Pack a 15-frame moving map sprite PNG (480x32 horizontal or 32x480 vertical) into 4bpp.
+
+    Each frame is 32x32 (4x4 = 16 tiles), 15 frames = 240 tiles = 7680 bytes raw.
+    """
+    w, h, rgba = decode_png(png_bytes)
+    if w == 480 and h == 32:
+        horiz = True
+    elif w == 32 and h == 480:
+        horiz = False
+    else:
+        raise GfxError(f"moving map sprite must be 480x32 (horizontal) or 32x480 (vertical), got {w}x{h}")
+    indices, _, pal_rgba = quantize_16(rgba, w, h, fixed_palette_bgr555=palette_bgr555)
+    sheet_4bpp = bytearray(15 * 16 * 32)
+    for f in range(15):
+        fx = f * 32 if horiz else 0
+        fy = 0 if horiz else f * 32
+        for ty in range(4):
+            for tx in range(4):
+                _write_tile_4bpp(sheet_4bpp, f * 16 + ty * 4 + tx, indices, w, fx + tx * 8, fy + ty * 8)
+    # Normalize to 480x32 horizontal strip for Studio preview
+    if horiz:
+        strip_png = encode_png(480, 32, indices_to_rgba(indices, 480, 32, pal_rgba))
+    else:
+        h_idx = bytearray(480 * 32)
+        for f in range(15):
+            for y in range(32):
+                src = (f * 32 + y) * 32
+                dst = y * 480 + f * 32
+                h_idx[dst:dst + 32] = indices[src:src + 32]
+        strip_png = encode_png(480, 32, indices_to_rgba(h_idx, 480, 32, pal_rgba))
+    return {"sheet_4bpp": bytes(sheet_4bpp), "strip_png": strip_png}
+
+
+def crop_sprite_frame_png(png_bytes, frame=0):
+    """Extract frame `frame` (0..2) from a 3-frame vertical standing sprite strip, or return as-is."""
+    w, h, rgba = decode_png(png_bytes)
+    if h in (48, 96) and (w == 16 or w == 32):
+        fh = h // 3
+        f = max(0, min(2, frame))
+        return encode_png(w, fh, crop_rgba(rgba, w, 0, f * fh, w, fh))
+    return png_bytes
 
 
 def recolor_map_sprite_png(png_bytes, source_palette_bgr555, target_palette_bgr555):

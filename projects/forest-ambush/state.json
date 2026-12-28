@@ -1,12 +1,12 @@
 {
-  "activeApp": "campaign",
-  "chapter": "ch02",
-  "map": "map_my6n71gq",
+  "activeApp": "assets",
+  "chapter": "ch03",
+  "map": "ch03",
   "floor": 0,
   "zoom": 2,
   "pan": {
     "x": 0,
     "y": 0
   },
-  "tool": "unit"
+  "tool": "brush"
 }

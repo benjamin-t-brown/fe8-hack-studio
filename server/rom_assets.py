@@ -525,8 +525,8 @@ def tileset_png_with_palette(tileset_id, bgr555_list):
 
 
 @lru_cache(maxsize=512)
-def map_sprite_png(sprite_id, faction="player", frame=0):
-    """Standing frame (0..2) of a map sprite in the faction's palette."""
+def map_sprite_png(sprite_id, faction="player", frame=0, strip=False):
+    """Standing frame (0..2) or full 3-frame vertical strip of a map sprite in the faction's palette."""
     if faction not in MAP_SPRITE_PALETTES:
         raise AssetNotFound(f"unknown faction {faction!r}")
     if sprite_id not in sprite_ids():
@@ -538,8 +538,20 @@ def map_sprite_png(sprite_id, faction="player", frame=0):
     width, height = FRAME_SIZES[rom.u16(entry + 2)]
     gfx = rom.graphics(rom.pointer(entry + 4))
     colours = rom.palette(MAP_SPRITE_PALETTES[faction])
-    canvas = Canvas(width, height)
     tiles_per_frame = width * height // 64
+    if strip:
+        canvas = Canvas(width, height * 3)
+        for f in range(3):
+            base_tile = f * tiles_per_frame
+            if (base_tile + tiles_per_frame) * 32 > len(gfx):
+                base_tile = 0
+            for index in range(tiles_per_frame):
+                canvas.tile(
+                    gfx, base_tile + index,
+                    index % (width // 8) * 8, f * height + index // (width // 8) * 8, colours,
+                )
+        return canvas.png()
+    canvas = Canvas(width, height)
     base_tile = frame * tiles_per_frame
     if (base_tile + tiles_per_frame) * 32 > len(gfx):
         base_tile = 0

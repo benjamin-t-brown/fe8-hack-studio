@@ -9,3 +9,4 @@ __pycache__/
 .omcl/runs/
 *.bps
 studio/public/mgba/
+.studio-settings.json
