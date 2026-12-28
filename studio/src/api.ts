@@ -366,6 +366,44 @@ export interface BattleAnimDoc {
   modes: Record<string, BattleAnimModeTiming>;
 }
 
+export interface EffectStep {
+  frame: number;
+  duration: number;
+}
+
+export interface EffectDoc {
+  id: string;
+  name: string;
+  template: string | null;
+  /** The vanilla effect this one replaces in game; null for an unused draft. */
+  target: string | null;
+  file: string;
+  path: string;
+  frameCount: number;
+  hitFrame: number | null;
+  hitDelay?: number;
+  blend?: { mode: "alpha" | "additive" | "opaque"; eva?: number; evb?: number };
+  sfx?: Record<string, number | null>;
+  sequences: Record<string, EffectStep[]>;
+  variants: string[];
+  /** Why the files on disk would not build. */
+  error: string | null;
+}
+
+export interface EffectList {
+  effects: EffectDoc[];
+  templates: Array<{ id: string; name: string; kind: "map" | "battle" }>;
+}
+
+export interface EffectFrames {
+  width: number;
+  height: number;
+  images: string[];
+  frames: Array<{ duration: number; image: number }>;
+  /** null for templates without an impact step. */
+  hitFrame: number | null;
+}
+
 export interface PortraitAsset {
   id: number;
   name: string;
@@ -518,6 +556,20 @@ export const api = {
   ) => request<BattleAnimDoc>("PUT", `${project(slug)}/battle-anims/${animId}`, body),
   deleteBattleAnim: (slug: string, animId: number) =>
     request<{ deleted: number }>("DELETE", `${project(slug)}/battle-anims/${animId}`),
+  listEffects: (slug: string) => request<EffectList>("GET", `${project(slug)}/effects`),
+  exportEffect: (slug: string, id: string, overwrite = false) =>
+    request<EffectDoc>("POST", `${project(slug)}/effects/${id}/export`, { overwrite }),
+  newEffect: (slug: string, body: { id: string; template: string; name?: string }) =>
+    request<EffectDoc>("POST", `${project(slug)}/effects`, body),
+  putEffect: (
+    slug: string,
+    id: string,
+    body: Partial<Pick<EffectDoc, "target" | "hitFrame" | "hitDelay" | "blend" | "sfx" | "sequences">>,
+  ) => request<EffectDoc>("PUT", `${project(slug)}/effects/${id}`, body),
+  deleteEffect: (slug: string, id: string) =>
+    request<{ deleted: string }>("DELETE", `${project(slug)}/effects/${id}`),
+  getEffectFrames: (slug: string, id: string, sequence: string, variant: string) =>
+    request<EffectFrames>("GET", `${project(slug)}/effects/${id}/frames?sequence=${sequence}&variant=${variant}`),
   build: (slug: string, chapter?: string | null, playtest = false) => {
     const params = new URLSearchParams();
     if (chapter) params.set("chapter", chapter);

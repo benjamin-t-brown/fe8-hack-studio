@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fe8_banim  # noqa: E402
+import fe8_effects  # noqa: E402
 import fe8_features  # noqa: E402
 import fe8_gfx  # noqa: E402
 import rpgscript_fe8  # noqa: E402
@@ -1862,6 +1863,10 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         custom_battle_anims = fe8_banim.build(rom, project)
     except fe8_banim.BanimError as error:
         raise BuildError(str(error))
+    try:
+        custom_effects = fe8_effects.build(rom, project)
+    except fe8_effects.EffectError as error:
+        raise BuildError(str(error))
     class_manifest = build_classes(rom, project, used_messages)
     used_messages |= set(class_manifest["messages"].values())
     # Before the chapters: triggers check the terrain under them.
@@ -1935,6 +1940,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "custom_sprites": custom_sprites,
         "custom_moving_sprites": custom_moving_sprites,
         "custom_battle_anims": custom_battle_anims,
+        "custom_effects": custom_effects,
         "custom_characters": character_manifest["characters"],
         "custom_classes": class_manifest["classes"],
         "features": enabled_features,

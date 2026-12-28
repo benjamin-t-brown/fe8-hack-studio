@@ -24,6 +24,7 @@ import test_rom  # noqa: E402
 import campaign as campaign_module  # noqa: E402
 import campaign  # noqa: E402
 import fe8_banim  # noqa: E402
+import fe8_effects  # noqa: E402
 import projects  # noqa: E402
 import rom_assets  # noqa: E402
 
@@ -994,6 +995,139 @@ assert.equal(grown.tiles[21], 80);
         status, data = self.request("POST", "/api/projects/banim/build", {})
         self.assertNotEqual(status, 200)
         self.assertIn("strike frame", data["error"])
+
+    def test_effect_pipeline(self):
+        self.ok("POST", "/api/projects", {"name": "Fx", "template": "starter"}, 201)
+        api = "/api/projects/fx/effects"
+        directory = self.dir / "fx" / "effects"
+        listing = self.ok("GET", api)
+        self.assertEqual((listing["effects"], [t["id"] for t in listing["templates"]]), ([], ["warp", "fire", "fire-hit"]))
+        base = Path(rom_assets.base_rom_path()).read_bytes()
+
+        # Vanilla export -> compile reproduces every frame pixel for pixel.
+        for template in ("warp", "fire", "fire-hit"):
+            exported = self.ok("POST", f"{api}/{template}/export", {})
+            self.assertEqual((exported["target"], exported["error"]), (template, None))
+            for name in ("sheet.png", "palette.pal", "effect.json"):
+                self.assertTrue((directory / template / name).is_file(), name)
+            effect = fe8_effects.load_effect(directory / template)
+            tiles, maps = fe8_effects.compile_effect(effect)
+            spec = fe8_effects.TEMPLATES[template]
+            width, height = spec["frameWidth"], spec["frameHeight"]
+            images, cells, _, _ = fe8_effects._vanilla(base, template)
+            self.assertEqual((len(maps), len(tiles)), (len(cells), len(cells)))
+            for data, entries, img, vanilla in zip(tiles, maps, images, cells):
+                got, expected = bytearray(width * height), bytearray(width * height)
+                fe8_effects._draw(got, width, 0, 0, data, entries, width // 8, height // 8)
+                fe8_effects._draw(expected, width, 0, 0, img, vanilla, width // 8, height // 8)
+                self.assertEqual(got, expected, template)
+
+        # A new custom effect is a draft until it takes over a target.
+        new = self.ok("POST", api, {"id": "big-fire", "template": "fire"}, 201)
+        self.assertEqual((new["target"], new["frameCount"]), (None, 12))
+        self.ok("POST", api, {"id": "big-fire", "template": "fire"}, 400)
+        self.ok("POST", api, {"id": "../x", "template": "fire"}, 400)
+        self.ok("POST", api, {"id": "warp", "template": "fire"}, 400)
+        self.ok("GET", f"{api}/missing", status=404)
+        taken = self.ok("PUT", f"{api}/big-fire", {"target": "fire"})
+        self.assertEqual(taken["target"], "fire")
+        self.assertIsNone(self.ok("GET", f"{api}/fire")["target"])
+        self.ok("PUT", f"{api}/big-fire", {"target": "warp"}, 400)
+        self.ok("PUT", f"{api}/big-fire", {"hitFrame": 99}, 400)
+        self.ok("PUT", f"{api}/big-fire", {"blend": {"mode": "nope"}}, 400)
+
+        # Edit pixels, timing, impact, blend and sound; all of it reaches the ROM.
+        folder = directory / "big-fire"
+        width, height, pixels, colours = fe8_banim._indexed_pixels((folder / "sheet.png").read_bytes())
+        for y in range(16, 32):
+            pixels[y * width + 16:y * width + 32] = bytes([7]) * 16
+        (folder / "sheet.png").write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
+        sequence = [{"frame": i, "duration": 4} for i in range(12)]
+        self.ok("PUT", f"{api}/big-fire", {"sequences": {"cast": sequence}, "hitDelay": 10,
+                                           "blend": {"mode": "alpha", "eva": 12, "evb": 8},
+                                           "sfx": {"start": 200, "hit": None}})
+        preview = self.ok("GET", f"{api}/big-fire/frames?variant=near")
+        self.assertEqual((len(preview["frames"]), preview["width"], preview["height"]), (12, 240, 160))
+        self.ok("GET", f"{api}/big-fire/frames?variant=nope", status=400)
+
+        self.ok("POST", "/api/projects/fx/build", {})
+        build = self.dir / "fx" / "build"
+        rom = (build / "MyHack.gba").read_bytes()
+        self.assertEqual(test_rom.apply_bps(base, (build / "MyHack.bps").read_bytes()), rom)
+        hooks = json.loads((build / "hooks.json").read_text(encoding="utf-8"))
+        built = {e["id"]: e for e in hooks["custom_effects"]}
+        self.assertEqual((built["big-fire"]["hitTick"], built["fire"]["target"]), (54, None))
+
+        def target(at):
+            return struct.unpack_from("<I", rom, at)[0] - build_rom.GBA
+
+        spec = fe8_effects.TEMPLATES["fire"]
+        tiles, maps = fe8_effects.compile_effect(fe8_effects.load_effect(folder))
+        self.assertEqual(fe8_banim.unlz77(rom, target(spec["img"])), tiles[0])
+        far = target(spec["tsa_tables"]["far"])
+        self.assertEqual(fe8_banim.unlz77(rom, target(far + 44)), struct.pack("<600H", *maps[23]))
+        self.assertEqual(struct.unpack_from("<4H", rom, target(spec["lut"])), (0, 4, 1, 4))
+        self.assertEqual((rom[0x5DB7A], rom[0x5DB8E], rom[0x5DBBC]), (54, 62, 200))
+        self.assertEqual(rom[0x5DC0C:0x5DC10], fe8_effects.NOP * 2)  # silent hit
+        self.assertEqual((rom[0x5DC20], rom[0x5DC24:0x5DC28]), (0xF8, base[0x5DC24:0x5DC28]))  # Elfire kept
+
+        # The cast background must be over before the hit background takes over its tiles.
+        def cast(*durations):
+            return {"cast": [{"frame": 0, "duration": d} for d in durations]}
+
+        for body in ({"sequences": cast(*[8] * 12), "hitFrame": 6, "hitDelay": 0},
+                     {"sequences": cast(*[40] * 12), "hitFrame": 2, "hitDelay": 0},
+                     {"sequences": cast(20, 20), "hitFrame": 1, "hitDelay": 22}):  # 40 ticks, hit at 42
+            status, data = self.request("PUT", f"{api}/big-fire", body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("cast sequence", data["error"])
+        self.ok("PUT", f"{api}/big-fire", {"sequences": cast(20, 20), "hitFrame": 1, "hitDelay": 23})
+        self.ok("PUT", f"{api}/big-fire", {"sfx": {"hitElfire": 201}, "sequences": cast(*[4] * 12),
+                                           "hitFrame": 11, "hitDelay": 10})
+
+        # The hit flash has its own tiles per frame, a blend override and a length limit.
+        flash = directory / "fire-hit"
+        steps = self.ok("GET", f"{api}/fire-hit")["sequences"]["hit"]
+        self.assertEqual((len(steps), self.ok("GET", f"{api}/fire-hit/frames")["hitFrame"]), (21, None))
+        self.ok("PUT", f"{api}/fire-hit", {"sequences": {"hit": [{"frame": 0, "duration": 32}]}}, 400)
+        self.ok("PUT", f"{api}/fire-hit", {"blend": {"mode": "alpha", "eva": 9, "evb": 7}})
+        self.ok("POST", "/api/projects/fx/build", {})
+        rom = (self.dir / "fx" / "build" / "MyHack.gba").read_bytes()
+        self.assertEqual(rom[0x5DC20], 201)
+        hit = fe8_effects.TEMPLATES["fire-hit"]
+        tiles = fe8_effects.compile_effect(fe8_effects.load_effect(flash))[0]
+        table = target(hit["img_table"])
+        for frame in (0, 20):
+            self.assertEqual(fe8_banim.unlz77(rom, target(table + 4 * frame)), tiles[frame])
+        helper = target(hit["loop"]) - 1
+        self.assertEqual(struct.unpack_from("<I", rom, helper + 52)[0], 0x0805DE75)
+
+        # Hand-edited files stay listable, and a broken neighbour does not block an export.
+        saved = (folder / "effect.json").read_text(encoding="utf-8")
+        info = json.loads(saved)
+        del info["sequences"], info["target"]
+        info["blend"] = 3
+        (folder / "effect.json").write_text(json.dumps(info), encoding="utf-8")
+        broken = self.ok("GET", f"{api}/big-fire")
+        self.assertEqual(broken["sequences"], {})
+        self.assertNotIn("blend", broken)
+        self.assertIn("sequences", broken["error"])
+        self.ok("POST", f"{api}/big-fire/export", {"overwrite": True})
+        (folder / "effect.json").write_text("{", encoding="utf-8")
+        self.ok("POST", f"{api}/warp/export", {"overwrite": True})
+        self.ok("PUT", f"{api}/warp", {"target": "warp"})
+        (folder / "effect.json").write_text(saved, encoding="utf-8")
+        warp = fe8_effects.TEMPLATES["warp"]
+        self.assertNotEqual(rom[warp["img"]:warp["img"] + 4], base[warp["img"]:warp["img"] + 4])
+
+        # A broken sheet is reported in the listing and stops the build.
+        (folder / "sheet.png").write_bytes(fe8_banim.encode_indexed_png(8, 8, bytearray(64), colours))
+        self.assertIn("sheet.png", self.ok("GET", f"{api}/big-fire")["error"])
+        status, data = self.request("POST", "/api/projects/fx/build", {})
+        self.assertNotEqual(status, 200)
+        self.assertIn("effects/big-fire", data["error"])
+        self.ok("DELETE", f"{api}/big-fire")
+        self.ok("DELETE", f"{api}/big-fire", status=404)
 
 
 if __name__ == "__main__":

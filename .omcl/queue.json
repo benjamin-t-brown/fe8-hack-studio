@@ -2015,10 +2015,249 @@
         "rationale": "FE8 spell/map effect sheet packing, timing table compilation, and live mGBA verification."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 2,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T17:03:35Z",
+          "finished_at": "2026-12-28T17:17:42Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-10/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 528.35,
+            "status": "DONE",
+            "summary": "Added an Aseprite pipeline for two vanilla effects. All required commands pass, and live libmgba runs show customized versions of both playing cleanly (screenshots checked).\n\nWhat is included:\n- `tools/fe8_effects.py` exports `sheet.png`, `palette.pal` and `effect.json`, then compiles them into 4bpp LZ77 tiles, tilemaps, palettes and timing tables and repoints the FE8 code.\n- `effect.json` controls frame count, per-step duration, impact step and delay, blend mode and sound effects.\n- `tools/build_rom.py` compiles the effects into `MyHack.gba` and `MyHack.bps`, and lists them under `custom_effects` in `hooks.json`.\n- The server has list, export, new, edit, preview and delete endpoints.\n- Portraits & Sprites has a new Effects tab with export, new custom effect, preview, settings, edit in Aseprite and reload.\n- `tools/test_effects.py` is the live check, and `server/test_server.py` has a new pipeline test (27 tests pass).\n\nLimits to know about:\n- Only two effects can be edited: `warp` (event warps and the Portal command) and `fire` (the battle background shared by Fire and Elfire). Hit flashes, Fire's sprite particles and other spells are not covered.\n- A new custom effect is a copy of one of those two. It starts as a draft and appears in game only once it replaces that vanilla effect. It does not add a new spell or skill.\n- The Effects tab type-checks and builds, but I did not click through it in a browser. The API behind it is covered by the server test.\n\nThe `.omcl` files showing as modified were already modified before this task. Nothing was committed.",
+            "files_changed": [
+              "tools/fe8_effects.py",
+              "tools/test_effects.py",
+              "tools/build_rom.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/AssetsView.ts",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "27 tests OK, including test_effect_pipeline (vanilla round trip pixel for pixel, custom effect edits reach the ROM, BPS round trip, validation errors)."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba and MyHack.bps."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Built with no errors or warnings in the filtered output."
+              },
+              {
+                "command": "python tools/test_effects.py",
+                "passed": true,
+                "notes": "libmgba: edited warp and Fire tiles and palettes matched video memory and were visible on screen; the Portal move and the Fire battle both completed."
+              },
+              {
+                "command": "python tools/test_mechanics.py",
+                "passed": true,
+                "notes": "Regression check of the Portal and other mechanics; all passed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 318.07,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The pipeline works end to end for `warp` and `fire`. All three required commands pass, as does `tools/test_effects.py`, and I checked its warp and Fire screenshots.\n\nOne major defect blocks approval. The `fire` template accepts timings that visibly corrupt the battle screen. Fire's hit graphics reuse the same background tiles and palette as the cast background. If the cast sequence is still running when the impact fires, it draws with the wrong tiles. The validator, build and Studio report no error. I reproduced this in libmgba using unmodified vanilla Fire art and only `effect.json` timing changes. The shipped live test misses it because its sequence (72 ticks) ends before its hit (tick 78).\n\nThere are also four minor issues. The implementor disclosed that only two vanilla effects are supported and that custom effects can only replace one of them. I treated this as a minor scope gap because the acceptance criteria are literally met.\n\nI did not click through the Effects tab in a browser; I reviewed it by reading the code and running the build. My temporary files are removed and no processes were left running.",
+            "acceptance_checks": [
+              {
+                "criterion": "Effects can be exported to `projects/<slug>/effects/<id>/` (`sheet.png`, `palette.pal`, `effect.json`) and new custom effects can be added.",
+                "passed": true,
+                "evidence": "`test_effect_pipeline` passed. It exports `warp` and `fire`, checks that all three files exist, and compares the recompiled frames with vanilla pixel for pixel. It also creates the custom effect `big-fire` through POST and assigns it the `fire` target. Only two templates exist, and a custom effect can only replace its own template's vanilla effect."
+              },
+              {
+                "criterion": "Editing `sheet.png` or `effect.json` and rebuilding compiles cleanly into `MyHack.gba` and `MyHack.bps`.",
+                "passed": true,
+                "evidence": "`test_effect_pipeline` edits pixels, durations, hit delay, blend and SFX, builds, and finds the tiles, tilemap, timing table and patched immediates in the ROM. The BPS reproduces the ROM. `tools/test_effects.py` separately reported \"built ['fire', 'warp']; BPS round trip\"."
+              },
+              {
+                "criterion": "Live libmgba verification confirms a customized effect renders cleanly without graphical corruption.",
+                "passed": false,
+                "evidence": "The shipped `python tools/test_effects.py` passes, and the screenshots I viewed look clean. My own libmgba runs used vanilla Fire art with only the timing changed, and both timings were accepted by the validator. (a) 12 steps of 8 ticks with hitFrame 6 and hitDelay 0: the tiles were overwritten at the hit (tick 48), and a stray red fragment appeared above the mage. (b) 12 steps of 40 ticks with hitFrame 2 and hitDelay 0: the tiles were overwritten at tick 80. Captures at ticks 240, 400 and 480 show the battlefield covered in a repeating garbage tile pattern plus broken red blocks. A vanilla-timing control run rendered cleanly."
+              },
+              {
+                "criterion": "`python server/test_server.py`, `python tools/build_rom.py`, and `npm.cmd --prefix studio run build` all pass.",
+                "passed": true,
+                "evidence": "I ran all three and each exited 0. The server suite ran 27 tests in 123.7s, OK. `build_rom.py` built `build/MyHack.gba` with a 6028-byte patch. The Studio `tsc --noEmit` and vite build succeeded with 51 modules."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "major",
+                "file": "tools/fe8_effects.py",
+                "description": "`load_effect` (line 244) only checks that the `fire` impact tick is 22..210. It never compares the tick with the total length of the `cast` sequence. At impact, `Loop6C_efxFire` starts `efxFireHITBG` (or the Elfire equivalent), which loads new graphics and a new palette into the same BG1 tile area (0x2000) and palette slot. If the cast sequence is still running, `Loop6C_efxFireBG` keeps writing its own tilemaps against the replaced tiles. I reproduced garbage on screen in libmgba with 12x8 ticks/hitFrame 6/hitDelay 0 and with 12x40 ticks/hitFrame 2/hitDelay 0. The server PUT for the first case returned `error: null`. Placing the impact on a middle step is what `hitFrame` and the Studio \"Impact step\" field invite, so ordinary edits reach this.",
+                "required_fix": "Make it impossible to build a `fire` effect whose cast background is still active at impact. Either end the cast background at the hit (truncate the compiled timing table at the near-range hit tick so the background clears before the hit background starts), or reject it in `load_effect` with a clear error when the `cast` total exceeds the near-range hit tick. Allow for the exact proc ordering on the boundary tick. If rejecting, document the rule in the README and the Effects tab. Add a server test for the rule and a live case in `tools/test_effects.py` with the impact at the earliest allowed point, checking frames after the hit for corruption."
+              },
+              {
+                "severity": "minor",
+                "file": "tools/fe8_effects.py",
+                "description": "The `fire` template is documented as covering Fire and Elfire, but `sfx.hit` patches only the Fire branch (0x5DC08, song 0xF7). Elfire's hit sound is a separate immediate at 0x5DC20 (song 0xF8) and is never changed. A custom or silent hit sound is therefore ignored for Elfire, and nothing tells the user.",
+                "required_fix": "Patch the Elfire hit sound as well (for example with a separate `hitElfire` key), or state in the README and the Effects tab that `sfx.hit` applies to Fire only."
+              },
+              {
+                "severity": "minor",
+                "file": "server/assets.py",
+                "description": "`_effect_summary` copies raw values from `effect.json`, so a hand-edited file without `sequences` returns `sequences: null` along with the error. `effectInspector` in `AssetsView.ts` then calls `Object.keys(item.sequences)`, which throws on null. By code reading, the whole Effects tab is then replaced by \"Could not load effects\" and the useful `error` message is never shown.",
+                "required_fix": "Keep the summary's safe defaults when a field is missing or has the wrong type (at least `sequences`, `blend` and `sfx`), so the inspector can show \"Would not build: ...\". Add a test for an `effect.json` without `sequences`."
+              },
+              {
+                "severity": "minor",
+                "file": "server/assets.py",
+                "description": "Two error paths in `export_effect` are fragile. With `overwrite` set and an `effect.json` that has no `target` key (which `load_info` accepts), `info[\"target\"]` raises KeyError and gives a 500. Also, if any other effect folder has invalid JSON, exporting an unrelated vanilla effect fails with \"effect.json is not valid JSON\" without naming the broken effect. I reproduced both.",
+                "required_fix": "Use `info.get(\"target\")`. When scanning other effects for a claimed target, skip unreadable files or name the broken effect in the error. `_clear_target` reads the files the same way and needs the same handling."
+              },
+              {
+                "severity": "minor",
+                "file": "tools/fe8_effects.py",
+                "description": "Coverage is narrow compared with the specification, which names battle spell animations and map effects such as portals, hit flashes and custom skills. Only the warp circle and the Fire/Elfire cast background are exportable. Two custom battle effects cannot be active at once, because each must replace the single `fire` slot. The implementor and the README disclose this.",
+                "required_fix": "Add at least the Fire hit background (`efxFireHITBG`) as a hit-flash template, or have the task owner explicitly accept the two-template scope and record the rest as follow-up work."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-28T17:17:42Z",
+          "finished_at": "2026-12-28T17:35:21Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-10/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 679.1,
+            "status": "DONE",
+            "summary": "Fixed the major defect and all four minor issues from review. All required commands and the live libmgba effect check pass.\n\n- **Cast/hit overlap (major):** a `fire` effect now fails validation, in both the server PUT and the build, unless the `cast` total is at least 3 ticks below the impact tick. The 3 ticks cover the proc-order delay, based on the FE8 frame-timer code. The error says how to fix it, and the README and Effects tab state the rule. Both of your reproductions are now rejected by the server test.\n- **Live check for the overlap:** `tools/test_effects.py` puts the impact at the earliest allowed tick and checks the BG1 tilemap through the hit flash. It passes with no foreign content. With the validator bypassed in a temporary copy, the check saw cast-background writes inside the hit frames.\n- **Elfire hit sound:** there is a new `sfx.hitElfire` key. `sfx.hit` is Fire only, and an `effect.json` without the new key keeps the vanilla Elfire sound.\n- **Hand-edited `effect.json`:** the summary keeps safe defaults for missing or mistyped fields, so the Studio can show the build error.\n- **Export errors:** a missing `target` no longer raises, and a broken neighbouring `effect.json` no longer blocks exporting or retargeting another effect.\n- **Coverage:** added a `fire-hit` hit-flash template (`efxFireHITBG`) with its own tiles for each frame, blend override and a 31-tick limit. It can be customized alongside `fire`. Live, the blend register held the custom value throughout the flash.\n\nRemaining limits:\n- Three vanilla slots are editable: `warp`, `fire` and `fire-hit`. Other spells, Elfire's hit graphics, Fire's sprite particles and new custom skills are not covered.\n- A custom effect replaces one of those slots; it does not add a new spell.\n- I did not click through the Effects tab in a browser. It type-checks and builds, and the server test covers its API.\n\nNothing was committed. The `.omcl` changes are not mine.",
+            "files_changed": [
+              "tools/fe8_effects.py",
+              "tools/test_effects.py",
+              "tools/build_rom.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/AssetsView.ts",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "27 tests OK, including the extended effect pipeline test."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba and patch."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Built with no errors."
+              },
+              {
+                "command": "python tools/test_effects.py",
+                "passed": true,
+                "notes": "Customized warp, fire and fire-hit render in libmgba, the battle returns to the map, and the BPS round trip matches. Screenshots spot-checked."
+              },
+              {
+                "command": "temporary copy of tools/test_effects.py with the cast/impact rule bypassed",
+                "passed": true,
+                "notes": "Negative control: the tilemap check saw cast-background writes inside the hit frames, as expected. The temporary copy was removed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 379.5,
+            "verdict": "APPROVE",
+            "summary": "The effect pipeline works from export through edit, build and in-game playback. All three required commands pass, and so does the live check in tools/test_effects.py. The earlier cast/hit overlap defect is fixed: overlapping timings are rejected by both the server and the build. I also ran the live battle at the earliest impact tick (22), the latest (210), at long range, and with Elfire. All four played and returned to the map, and the three Fire runs showed no foreign tiles during the hit flash. The implementor had not clicked through the Effects tab, so I did that in headless Edge: export, new custom effect, Use In Game, saving settings and preview all worked with no JavaScript exceptions. Edit in Aseprite and Delete were not clicked in the browser. Two minor issues remain. A truncated sheet.png makes the effects list, preview and build return a generic HTTP 500, and the template dropdown resets after each action. Coverage is limited to three vanilla slots (warp, fire, fire-hit), and a custom effect replaces a slot rather than adding a spell; the README says so. I accept this because the criteria do not require more slots.",
+            "acceptance_checks": [
+              {
+                "criterion": "Effects can be exported to projects/<slug>/effects/<id>/ (sheet.png, palette.pal, effect.json) and new custom effects can be added.",
+                "passed": true,
+                "evidence": "test_effect_pipeline passes: it exports warp, fire and fire-hit, checks that all three files exist, and compares every recompiled frame with vanilla pixel for pixel. In headless Edge I exported warp and fire, created custom effect 'blaze', assigned it to the fire slot and saved a new impact delay. On disk, blaze had target 'fire' and hitDelay 40, and the original fire effect had become a draft."
+              },
+              {
+                "criterion": "Editing sheet.png or effect.json and rebuilding compiles cleanly into MyHack.gba and MyHack.bps.",
+                "passed": true,
+                "evidence": "The server test edits pixels, timing, impact, blend and sound, builds, checks the resulting ROM bytes, and confirms the BPS patch reproduces the ROM. tools/test_effects.py repeats the BPS round trip with all three effects customized. Overlapping cast/impact timings return HTTP 400 with an explanatory message."
+              },
+              {
+                "criterion": "Live libmgba verification confirms a customized effect renders cleanly without graphical corruption.",
+                "passed": true,
+                "evidence": "python tools/test_effects.py passed in 39 s. Custom warp, fire and fire-hit tiles and palettes matched in video memory, 86 hit-flash tilemap samples showed no foreign content, and the battle returned to the map. My temporary variants (impact at tick 22, impact at tick 210, long range, Elfire) also passed. I viewed a sample of the screenshots and saw no corruption."
+              },
+              {
+                "criterion": "python server/test_server.py passes.",
+                "passed": true,
+                "evidence": "Ran 27 tests in 120 s: OK."
+              },
+              {
+                "criterion": "python tools/build_rom.py passes.",
+                "passed": true,
+                "evidence": "Built build/MyHack.gba with 5844 bytes of new data, 11 repointed entries and a 6028-byte patch."
+              },
+              {
+                "criterion": "npm.cmd --prefix studio run build passes.",
+                "passed": true,
+                "evidence": "51 modules transformed, built in 1.75 s with no errors shown."
+              },
+              {
+                "criterion": "Studio UI offers an Effects preview/export/reload workflow (specification item 3).",
+                "passed": true,
+                "evidence": "The Effects tab under Portraits & Sprites rendered in headless Edge with an animated 240x160 preview, step and impact fields, blend, SFX and the action buttons. No JavaScript exceptions were reported. I did not click Edit in Aseprite, Reload Preview or Delete there; the delete API is covered by the server test."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "tools/fe8_effects.py",
+                "description": "load_effect catches only OSError and BanimError around load_sheet. A truncated sheet.png, for example one read while the editor is still saving, raises zlib.error, or struct.error if the header is cut. I reproduced this over HTTP by cutting sheet.png in half: GET /effects, GET /effects/fire/frames and POST /build all returned 500 'server error: Error -5 while decompressing data' without naming the effect. One such file stops the whole Effects tab from loading until it is repaired. Re-exporting with overwrite recovers it.",
+                "required_fix": "Convert zlib.error and struct.error to EffectError in load_effect, or to BanimError in fe8_banim._indexed_pixels, with a message such as 'sheet.png is damaged or incomplete'. Add a truncated-PNG case to test_effect_pipeline that expects a per-effect error in the listing and a build error naming effects/<id>."
+              },
+              {
+                "severity": "minor",
+                "file": "studio/src/views/AssetsView.ts",
+                "description": "The template dropdown in the Effects toolbar is rebuilt on every render and always returns to 'Warp circle (map)'. After exporting Fire, clicking '+ New Custom Effect' without reselecting the template creates a warp effect instead of a fire one.",
+                "required_fix": "Keep the chosen template in the view state, or set the dropdown to the selected effect's template when rendering."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1905.54
     }
   ]
 }

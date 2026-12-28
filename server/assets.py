@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import fe8_banim  # noqa: E402
+import fe8_effects  # noqa: E402
 import fe8_gfx  # noqa: E402
 import rom_assets  # noqa: E402
 from storage import NotFound, ProjectError, read_json, require_object, write_json
@@ -577,6 +578,165 @@ class AssetsMixin:
         result["images"] = ["data:image/png;base64," + base64.b64encode(p).decode("ascii")
                             for p in result["images"]]
         result["custom"] = True
+        return result
+
+    # ---------- Spell and map effects (projects/<slug>/effects/<id>/) ----------
+
+    def _effect_dir(self, slug, effect_id):
+        if not fe8_effects.ID_PATTERN.fullmatch(effect_id):
+            raise ProjectError("effect id must be 1..32 lower-case letters, digits, '-' or '_'")
+        return self.path(slug) / "effects" / effect_id
+
+    def _effect_info(self, directory, effect_id):
+        if not (directory / "effect.json").is_file():
+            raise NotFound(f"effect {effect_id!r} has not been exported")
+        try:
+            return fe8_effects.load_info(directory)
+        except fe8_effects.EffectError as error:
+            raise ProjectError(str(error))
+
+    def _effect_summary(self, slug, effect_id):
+        """effect.json plus paths; "error" says why the current files would not build."""
+        directory = self._effect_dir(slug, effect_id)
+        summary = {"id": effect_id, "file": f"effects/{effect_id}/sheet.png",
+                   "path": str((directory / "sheet.png").resolve()), "error": None,
+                   "name": effect_id, "template": None, "target": None, "frameCount": 0,
+                   "hitFrame": None, "sequences": {}, "variants": []}
+        try:
+            info = self._effect_info(directory, effect_id)
+            # Hand edits may be missing or mistyped: keep the safe default for those.
+            for key, kind in (("name", str), ("template", str), ("target", str), ("frameCount", int),
+                              ("hitFrame", int), ("hitDelay", int)):
+                if type(info.get(key)) is kind:
+                    summary[key] = info[key]
+            blend, sfx, sequences = info.get("blend"), info.get("sfx"), info.get("sequences")
+            if isinstance(blend, dict):
+                summary["blend"] = blend
+            if isinstance(sfx, dict):
+                summary["sfx"] = sfx
+            if isinstance(sequences, dict):
+                summary["sequences"] = {
+                    name: steps for name, steps in sequences.items()
+                    if isinstance(steps, list) and all(isinstance(step, dict) for step in steps)}
+            summary["variants"] = list(fe8_effects.TEMPLATES[info["template"]]["variants"])
+            fe8_effects.compile_effect(fe8_effects.load_effect(directory))
+        except (ProjectError, fe8_effects.EffectError) as error:
+            summary["error"] = str(error)
+        return summary
+
+    def list_effects(self, slug):
+        with self.lock:
+            ids = fe8_effects.effect_dirs(self.path(slug))
+            return {"effects": [self._effect_summary(slug, i) for i in ids],
+                    "templates": [{"id": key, "name": spec["name"], "kind": spec["kind"]}
+                                  for key, spec in fe8_effects.TEMPLATES.items()]}
+
+    def get_effect(self, slug, effect_id):
+        with self.lock:
+            self._effect_info(self._effect_dir(slug, effect_id), effect_id)
+            return self._effect_summary(slug, effect_id)
+
+    def _write_effect(self, slug, effect_id, template, target, name=None):
+        try:
+            fe8_effects.export_effect(rom_assets.load().data, template,
+                                      self._effect_dir(slug, effect_id), name=name, target=target)
+        except (fe8_effects.EffectError, fe8_banim.BanimError) as error:
+            raise ProjectError(str(error))
+        self._touch(self.path(slug))
+
+    def _effect_targets(self, slug, skip):
+        """(directory, effect.json) of the other effects; unreadable ones are left to their own error."""
+        for other, directory in fe8_effects.effect_dirs(self.path(slug)).items():
+            if other == skip:
+                continue
+            try:
+                info = read_json(directory / "effect.json", None)
+            except (ProjectError, OSError, ValueError):
+                continue
+            if isinstance(info, dict):
+                yield directory, info
+
+    def _clear_target(self, slug, target, keep):
+        """Only one effect may replace a vanilla effect."""
+        for directory, info in self._effect_targets(slug, keep):
+            if info.get("target") == target:
+                info["target"] = None
+                fe8_effects.save_info(directory, info)
+
+    def export_effect(self, slug, effect_id, data=None):
+        """Export a vanilla effect under its template id. Existing edits are kept unless overwrite."""
+        overwrite = require_object(data or {}).get("overwrite") is True
+        with self.lock:
+            directory = self._effect_dir(slug, effect_id)
+            exists = (directory / "effect.json").is_file()
+            if not exists or overwrite:
+                info = self._effect_info(directory, effect_id) if exists else None
+                template = info["template"] if info else effect_id
+                if template not in fe8_effects.TEMPLATES:
+                    raise ProjectError(f"no vanilla effect {effect_id!r}")
+                taken = any(other.get("target") == template
+                            for _, other in self._effect_targets(slug, effect_id))
+                target = info.get("target") if info else None if taken else template
+                self._write_effect(slug, effect_id, template, target, info and info.get("name"))
+            return self._effect_summary(slug, effect_id)
+
+    def new_effect(self, slug, data):
+        """Create a custom effect from a template. It is a draft until given a target."""
+        body = require_object(data)
+        effect_id, template = body.get("id"), body.get("template")
+        if template not in fe8_effects.TEMPLATES:
+            raise ProjectError(f"template must be one of {', '.join(fe8_effects.TEMPLATES)}")
+        if not isinstance(effect_id, str) or effect_id in fe8_effects.TEMPLATES:
+            raise ProjectError("id is required and must differ from the template names")
+        with self.lock:
+            directory = self._effect_dir(slug, effect_id)
+            if directory.exists():
+                raise ProjectError(f"effect {effect_id!r} already exists")
+            self._write_effect(slug, effect_id, template, None, _clean_name(body.get("name"), effect_id))
+            return self._effect_summary(slug, effect_id)
+
+    def put_effect(self, slug, effect_id, data):
+        """Edit effect.json: any of target, name, sequences, hitFrame, hitDelay, blend, sfx."""
+        require_object(data)
+        keys = ("target", "name", "sequences", "hitFrame", "hitDelay", "blend", "sfx")
+        unknown = sorted(set(data) - set(keys))
+        if unknown:
+            raise ProjectError(f"unknown effect field {unknown[0]!r}")
+        with self.lock:
+            directory = self._effect_dir(slug, effect_id)
+            info = self._effect_info(directory, effect_id)
+            info.update(data)
+            previous = (directory / "effect.json").read_bytes()
+            fe8_effects.save_info(directory, info)
+            try:
+                fe8_effects.load_effect(directory)
+            except fe8_effects.EffectError as error:
+                (directory / "effect.json").write_bytes(previous)
+                raise ProjectError(str(error))
+            if data.get("target"):
+                self._clear_target(slug, data["target"], effect_id)
+            self._touch(self.path(slug))
+            return self._effect_summary(slug, effect_id)
+
+    def delete_effect(self, slug, effect_id):
+        with self.lock:
+            directory = self._effect_dir(slug, effect_id)
+            if not directory.is_dir():
+                raise NotFound(f"effect {effect_id!r} has not been exported")
+            shutil.rmtree(directory)
+            self._touch(self.path(slug))
+            return {"deleted": effect_id}
+
+    def effect_frames(self, slug, effect_id, sequence=None, variant=None):
+        with self.lock:
+            directory = self._effect_dir(slug, effect_id)
+            self._effect_info(directory, effect_id)
+            try:
+                result = fe8_effects.preview(directory, sequence, variant)
+            except fe8_effects.EffectError as error:
+                raise ProjectError(str(error))
+        result["images"] = ["data:image/png;base64," + base64.b64encode(p).decode("ascii")
+                            for p in result["images"]]
         return result
 
     def open_asset_file(self, slug, data):

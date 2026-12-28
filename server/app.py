@@ -20,6 +20,7 @@ ROM_TYPE = "application/octet-stream"
 SLUG = r"(?P<slug>[^/]+)"
 KEY = r"(?P<key>[^/]+)"
 NUM = r"(?P<num>\d{1,5})"
+EFFECT = r"(?P<effect>[a-z0-9_-]{1,32})"
 
 
 def image(data):
@@ -124,6 +125,18 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_battle_anim(m["slug"], int(m["num"]), b))),
     ("DELETE", rf"/api/projects/{SLUG}/battle-anims/{NUM}", lambda s, m, q, b: reply(
         s.delete_battle_anim(m["slug"], int(m["num"])))),
+    ("GET", rf"/api/projects/{SLUG}/effects", lambda s, m, q, b: reply(s.list_effects(m["slug"]))),
+    ("POST", rf"/api/projects/{SLUG}/effects", lambda s, m, q, b: reply(s.new_effect(m["slug"], b), 201)),
+    ("POST", rf"/api/projects/{SLUG}/effects/{EFFECT}/export", lambda s, m, q, b: reply(
+        s.export_effect(m["slug"], m["effect"], b))),
+    ("GET", rf"/api/projects/{SLUG}/effects/{EFFECT}/frames", lambda s, m, q, b: reply(
+        s.effect_frames(m["slug"], m["effect"], q.get("sequence"), q.get("variant")))),
+    ("GET", rf"/api/projects/{SLUG}/effects/{EFFECT}", lambda s, m, q, b: reply(
+        s.get_effect(m["slug"], m["effect"]))),
+    ("PUT", rf"/api/projects/{SLUG}/effects/{EFFECT}", lambda s, m, q, b: reply(
+        s.put_effect(m["slug"], m["effect"], b))),
+    ("DELETE", rf"/api/projects/{SLUG}/effects/{EFFECT}", lambda s, m, q, b: reply(
+        s.delete_effect(m["slug"], m["effect"]))),
     ("POST", rf"/api/projects/{SLUG}/assets/open", lambda s, m, q, b: reply(
         s.open_asset_file(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/sprites/map/{NUM}\.png", lambda s, m, q, b: image(

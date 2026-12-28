@@ -60,6 +60,32 @@ durations, frame count, strike and commands from the front one and keeps just it
 Save, then build: every folder there is compiled into `MyHack.gba` and `MyHack.bps`.
 Named characters with their own battle palette still use it, by colour index.
 
+## Spell and map effects in Aseprite
+
+**Portraits & Sprites → Effects** exports a vanilla effect or creates a custom copy of one in
+`projects/<slug>/effects/<id>/`:
+
+- `sheet.png`: indexed 16-colour frame grid (colour 0 is transparent).
+- `palette.pal`: used only if the sheet is saved without an indexed palette.
+- `effect.json`: `target`, `frameCount`, `sequences` (`frame`/`duration` in 1/60 s ticks),
+  `hitFrame` + `hitDelay` (impact), `blend` (`alpha`, `additive`, `opaque`) and `sfx`
+  (song ids 1..255, `null` for silence).
+
+| Template | Plays for | Frames | Limits |
+|---|---|---|---|
+| `warp` | event warps and the Portal command | 32x56, sequences `out` and `in` | 16 frames, 128 unique tiles, even durations |
+| `fire` | Fire and Elfire battle background | 240x160: all `near` frames, then all `far` frames | 32 frames, 256 unique tiles |
+| `fire-hit` | Fire hit flash (not Elfire), sequence `hit` | 240x160 | 32 frames, 256 unique tiles per frame, 31 ticks |
+
+For `fire`, the `cast` durations must add up to at least 3 ticks less than the impact tick
+(the durations of the first `hitFrame` steps plus `hitDelay`): the hit background reuses the
+cast background's tiles and palette. `sfx.hit` is Fire's hit sound and `sfx.hitElfire` is
+Elfire's. `fire-hit` has no `hitFrame`, `hitDelay` or `sfx`; it starts at the impact.
+
+An effect is compiled into the game only when it has a `target` (the vanilla effect it
+replaces); one effect per target. New custom effects start as drafts. These three templates
+are the only engine slots: a custom effect takes one over, it does not add a new spell.
+
 ## Command line
 
 ```sh
@@ -67,6 +93,7 @@ python tools/build_rom.py [--project projects/<slug>] [--chapter ch01]
 python server/test_server.py
 python tools/test_rom.py
 python tools/test_banim.py   # live battle with a customized animation
+python tools/test_effects.py # live warp, Fire and Fire hit with customized effects
 npm --prefix studio run build
 ```
 

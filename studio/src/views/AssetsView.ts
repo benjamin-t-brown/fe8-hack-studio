@@ -3,7 +3,7 @@
  * standing map sprites, and import custom PNGs (auto-quantized to 16-color GBA
  * format and packed into MyHack.gba on build).
  */
-import { api, assetUrl, PortraitAsset, ProjectAssets, SpriteAsset } from "../api";
+import { api, assetUrl, EffectDoc, EffectList, PortraitAsset, ProjectAssets, SpriteAsset } from "../api";
 import { el, feBadge, feButton, feWindow, showConfirmModal, showToast } from "../ui/components";
 import { loadViewState, saveViewState } from "../ui/persist";
 
@@ -54,7 +54,8 @@ export function renderAssets(slug: string | null, ready: Promise<unknown>): HTML
 function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
   let assets = initial;
   const saved = loadViewState(slug, "assets", {
-    tab: "portraits" as "portraits" | "sprites",
+    tab: "portraits" as "portraits" | "sprites" | "effects",
+    selectedEffect: null as string | null,
     query: "",
     customOnly: false,
     faction: "player" as (typeof FACTIONS)[number],
@@ -62,7 +63,8 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     selectedPortrait: assets.portraits[0]?.id ?? (null as number | null),
     selectedSprite: assets.sprites[0]?.id ?? (null as number | null),
   });
-  let tab: "portraits" | "sprites" = saved.tab;
+  let tab: "portraits" | "sprites" | "effects" = saved.tab;
+  let selectedEffect: string | null = saved.selectedEffect;
   let query = saved.query;
   let customOnly = saved.customOnly;
   let faction: (typeof FACTIONS)[number] = saved.faction;
@@ -73,7 +75,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
   let spriteScrollTop = 0;
   let rev = Date.now();
   const persist = () =>
-    saveViewState(slug, "assets", { tab, query, customOnly, faction, spriteScale, selectedPortrait, selectedSprite });
+    saveViewState(slug, "assets", { tab, query, customOnly, faction, spriteScale, selectedPortrait, selectedSprite, selectedEffect });
 
   const tabsHost = el("div", { class: "fe-tabs", style: "margin-bottom: 12px;" });
   const contentHost = el("div", {});
@@ -539,10 +541,242 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     });
   };
 
+  const renderEffects = () => {
+    const host = el("div", {}, "Loading effects…");
+    contentHost.replaceChildren(host);
+    void api
+      .listEffects(slug)
+      .then((list) => {
+        if (tab === "effects" && host.isConnected) mountEffects(host, list);
+      })
+      .catch((err) => host.replaceChildren(`Could not load effects: ${message(err)}`));
+  };
+
+  const mountEffects = (host: HTMLElement, list: EffectList) => {
+    const current = list.effects.find((e) => e.id === selectedEffect) ?? list.effects[0] ?? null;
+    selectedEffect = current?.id ?? null;
+    const run = (action: Promise<unknown>, done: string) =>
+      void action
+        .then(() => {
+          showToast(done, "success");
+          render();
+        })
+        .catch((err) => showToast(message(err), "danger"));
+
+    const templateSelect = el(
+      "select",
+      { class: "fe-select" },
+      ...list.templates.map((t) => el("option", { value: t.id }, t.name)),
+    );
+    const idInput = el("input", { class: "fe-input", maxlength: "32", placeholder: "new-effect-id", style: "max-width: 180px;" });
+    const toolbar = el(
+      "div",
+      { class: "showcase-row", style: "gap: 10px; margin-bottom: 10px; flex-wrap: wrap;" },
+      templateSelect,
+      feButton("Export Vanilla", {
+        variant: "primary",
+        onClick: () => {
+          selectedEffect = templateSelect.value;
+          run(api.exportEffect(slug, templateSelect.value), "Effect exported (existing edits are kept)");
+        },
+      }),
+      idInput,
+      feButton("+ New Custom Effect", {
+        variant: "gold",
+        onClick: () => {
+          const id = idInput.value.trim();
+          run(
+            api.newEffect(slug, { id, template: templateSelect.value }).then(() => {
+              selectedEffect = id;
+            }),
+            `Created effect ${id}`,
+          );
+        },
+      }),
+    );
+
+    const picker = el(
+      "div",
+      { class: "showcase-row", style: "gap: 6px; margin-bottom: 10px; flex-wrap: wrap;" },
+      ...list.effects.map((e) =>
+        feButton(`${e.id}${e.target ? " ●" : ""}`, {
+          active: e.id === selectedEffect,
+          onClick: () => {
+            selectedEffect = e.id;
+            render();
+          },
+        }),
+      ),
+    );
+
+    host.replaceChildren(
+      toolbar,
+      picker,
+      current
+        ? effectInspector(current, run)
+        : el("div", { class: "fe-script-note" }, "No effects yet. Export a vanilla effect or create a custom one."),
+    );
+  };
+
+  const effectInspector = (item: EffectDoc, run: (action: Promise<unknown>, done: string) => void) => {
+    const sequences = Object.keys(item.sequences);
+    const image = el("img", { alt: item.id, style: "image-rendering: pixelated;" });
+    const caption = el("div", { class: "fe-script-note" }, "");
+    let playing = 0;
+
+    const play = (sequence: string, variant: string) => {
+      const token = ++playing;
+      void api
+        .getEffectFrames(slug, item.id, sequence, variant)
+        .then((data) => {
+          image.width = data.width * (data.width > 100 ? 1.5 : 4);
+          let step = 0;
+          const tick = () => {
+            if (token !== playing || !caption.isConnected) return;
+            const frame = data.frames[step];
+            image.src = data.images[frame.image];
+            caption.textContent = `${sequence} / ${variant}: step ${step + 1}/${data.frames.length}${step === data.hitFrame ? " (impact)" : ""}`;
+            step = (step + 1) % data.frames.length;
+            // GBA ticks are 1/60 s; hold the last step briefly before looping.
+            window.setTimeout(tick, (frame.duration * 1000) / 60 + (step === 0 ? 500 : 0));
+          };
+          tick();
+        })
+        .catch((err) => {
+          caption.textContent = message(err);
+        });
+    };
+    if (!item.error) queueMicrotask(() => play(sequences[0], item.variants[0]));
+
+    const number = (value: number | undefined, max: number) => {
+      const input = el("input", { class: "fe-input", type: "number", min: "0", max: String(max), style: "width: 80px;" });
+      input.value = String(value ?? 0);
+      return input;
+    };
+    const impact = item.template !== "fire-hit"; // the hit flash itself starts at the impact
+    const rule =
+      item.template === "fire"
+        ? "The cast steps must add up to at least 3 ticks less than the impact tick (the first \"Impact step\" durations plus \"Impact delay\"). SFX hit = Fire, hitElfire = Elfire."
+        : item.template === "fire-hit"
+          ? "Fire only (not Elfire). The hit steps may add up to 31 ticks."
+          : "";
+    const hitFrame = number(item.hitFrame ?? 0, 63);
+    const hitDelay = number(item.hitDelay, 200);
+    const blendMode = el(
+      "select",
+      { class: "fe-select" },
+      ...["alpha", "additive", "opaque"].map((m) => el("option", { value: m }, m)),
+    );
+    blendMode.value = item.blend?.mode ?? "alpha";
+    const eva = number(item.blend?.eva ?? 16, 16);
+    const evb = number(item.blend?.evb ?? 16, 16);
+    const durations = sequences.map((name) => {
+      const input = el("input", { class: "fe-input", style: "width: 100%;" });
+      input.value = item.sequences[name].map((s) => `${s.frame}:${s.duration}`).join(" ");
+      return [name, input] as const;
+    });
+    const sounds = Object.entries(item.sfx ?? {}).map(([key, song]) => {
+      const input = number(song ?? 0, 255);
+      return [key, input] as const;
+    });
+    const field = (label: string, control: HTMLElement) =>
+      el("label", { class: "fe-field" }, el("span", { class: "fe-label" }, label), control);
+
+    const save = () => {
+      const parsed = Object.fromEntries(
+        durations.map(([name, input]) => [
+          name,
+          input.value
+            .trim()
+            .split(/\s+/)
+            .map((pair) => {
+              const [frame, duration] = pair.split(":").map(Number);
+              return { frame, duration };
+            }),
+        ]),
+      );
+      run(
+        api.putEffect(slug, item.id, {
+          sequences: parsed,
+          ...(impact ? { hitFrame: Number(hitFrame.value), hitDelay: Number(hitDelay.value) } : {}),
+          blend: { mode: blendMode.value as "alpha", eva: Number(eva.value), evb: Number(evb.value) },
+          sfx: Object.fromEntries(sounds.map(([key, input]) => [key, Number(input.value) || null])),
+        }),
+        "Saved effect.json",
+      );
+    };
+
+    return feWindow(`Effect: ${item.name}`, [
+      el(
+        "div",
+        { class: "showcase-col", style: "gap: 12px;" },
+        el(
+          "div",
+          { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
+          feBadge(item.template ?? "?", "saphryn"),
+          item.target ? feBadge(`REPLACES ${item.target.toUpperCase()}`, "gold") : feBadge("DRAFT (not in game)", "flag"),
+          feBadge(`${item.frameCount} FRAMES`, "flag"),
+        ),
+        item.error ? el("div", { class: "fe-script-note" }, `Would not build: ${item.error}`) : null,
+        el("div", { class: "fe-asset-stage-box" }, image),
+        caption,
+        el(
+          "div",
+          { class: "showcase-row", style: "gap: 6px; flex-wrap: wrap;" },
+          ...sequences.flatMap((sequence) =>
+            item.variants.map((variant) =>
+              feButton(`▶ ${sequence} / ${variant}`, { onClick: () => play(sequence, variant) }),
+            ),
+          ),
+        ),
+        ...durations.map(([name, input]) => field(`"${name}" steps (frame:ticks)`, input)),
+        rule ? el("div", { class: "fe-script-note" }, rule) : null,
+        el(
+          "div",
+          { class: "showcase-row", style: "gap: 10px; flex-wrap: wrap;" },
+          impact ? field("Impact step", hitFrame) : null,
+          impact ? field("Impact delay", hitDelay) : null,
+          field("Blend", blendMode),
+          field("EVA (alpha)", eva),
+          field("EVB (alpha)", evb),
+          ...sounds.map(([key, input]) => field(`SFX ${key} (0 = none)`, input)),
+        ),
+        el(
+          "div",
+          { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
+          feButton("Save Settings", { variant: "gold", onClick: save }),
+          feButton("Edit in Aseprite", {
+            variant: "primary",
+            onClick: () => run(api.openAssetInAseprite(slug, item.file), "Opened sheet.png — save it, then Reload Preview"),
+          }),
+          feButton("Reload Preview", { variant: "saphryn", onClick: () => render() }),
+          item.target
+            ? feButton("Make Draft", { onClick: () => run(api.putEffect(slug, item.id, { target: null }), "Effect is now a draft") })
+            : feButton("Use In Game", {
+                variant: "success",
+                onClick: () => run(api.putEffect(slug, item.id, { target: item.template }), "Effect will be used on next build"),
+              }),
+          feButton("Delete", {
+            variant: "danger",
+            onClick: () =>
+              showConfirmModal("Delete Effect?", [el("p", {}, `Delete effects/${item.id} and its edited files?`)], {
+                onOkay: () => run(api.deleteEffect(slug, item.id), `Deleted effect ${item.id}`),
+              }),
+          }),
+        ),
+        el(
+          "div",
+          { class: "fe-script-note" },
+          `${item.path} — keep it indexed with 16 colours, then Rebuild. "fire" plays for both Fire and Elfire; "warp" plays for event warps and Portals.`,
+        ),
+      ),
+    ]);
+  };
+
   const render = () => {
     persist();
     tabsHost.replaceChildren(
-      ...([["portraits", `Portraits (${assets.portraits.length})`], ["sprites", `Map Sprites (${assets.sprites.length})`]] as const).map(([id, label]) =>
+      ...([["portraits", `Portraits (${assets.portraits.length})`], ["sprites", `Map Sprites (${assets.sprites.length})`], ["effects", "Effects"]] as const).map(([id, label]) =>
         el(
           "button",
           {
@@ -559,7 +793,8 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
       ),
     );
     if (tab === "portraits") renderPortraits();
-    else renderSprites();
+    else if (tab === "sprites") renderSprites();
+    else renderEffects();
   };
 
   root.replaceChildren(feWindow("Portraits & Sprites", [tabsHost, contentHost]));
