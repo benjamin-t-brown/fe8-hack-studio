@@ -198,10 +198,121 @@
         "rationale": "Cross-target GBA Thumb + native C gameplay mechanics with clean hook manifests."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T05:42:42Z",
+          "finished_at": "2026-12-28T06:09:48Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-02/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1210.27,
+            "status": "DONE",
+            "summary": "All four mechanics are in `mechanics/*.c`. Each file has a portable C core plus FE8 US Thumb glue, and `tools/build_rom.py` compiles, injects and lists them in `build/hooks.json` on every build. All tests pass, including mGBA playthroughs of every mechanic.\n\n**What was built**\n- **Counter rule:** eligible weapon types or item ids are set in `campaign.json` under `mechanics.counterRule`.\n- **Rankless weapon:** type 0x0D with its own 16x16 icon and name. It skips rank checks, gains no WExp, and falls back to the class's first battle animation.\n- **Teleporters:** a \"Warp\" unit command with the warp flash and sound, plus an ASMC and a `{\"teleport\": true}` script step.\n- **Push blocks and destructibles:** \"Push N/E/S/W\" commands and pressure plates that set a flag and can run a script. A pushed block survives reset and Resume. Destructibles use the game's own snag and cracked-wall system.\n- Without settings or special tiles, the hooks leave gameplay as vanilla.\n\n**Things to know**\n- Building a ROM, including from the Studio server, now needs an ARM GCC (vitasdk, `arm-none-eabi` or `ARM_PREFIX`).\n- The native side is portable C ready to link, but I did not link it into `super-sacred-stones`. That needs the engine to supply unit, item and map lookups.\n- Map features compile for floor 0 only.\n- The unit menu holds 11 entries. A unit with many vanilla actions that also has Warp and several Push directions at once could exceed that; there is no guard.\n- I changed one mock in `server/test_server.py`. It replaced `subprocess.Popen` for the whole process, which also intercepted the compiler.\n- To get FE8 function addresses I downloaded the public FE-CLib-Mokha symbol list to a temp folder, then deleted it. The addresses are written into the source, so builds do not need it.\n- I also updated the README and the design doc. `.omcl/queue.json` was already modified and I did not touch it.",
+            "files_changed": [
+              "mechanics/mechanics.h",
+              "mechanics/counter_rule.c",
+              "mechanics/rankless_weapon.c",
+              "mechanics/teleporter.c",
+              "mechanics/push_blocks.c",
+              "tools/build_rom.py",
+              "tools/test_mechanics.py",
+              "server/test_server.py",
+              "docs/DESIGN-HACK-STUDIO.md",
+              "README.md"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba with all hooks; hooks.json updated; about 3 s."
+              },
+              {
+                "command": "python tools/test_mechanics.py",
+                "passed": true,
+                "notes": "Host C99/C11 with -Werror -pedantic, ARMv4T Thumb compile, ROM, BPS and determinism checks, and mGBA tests of all four mechanics plus block persistence after Resume."
+              },
+              {
+                "command": "python tools/test_rom.py",
+                "passed": true,
+                "notes": "Existing mGBA and super-sacred-stones headless regressions pass."
+              },
+              {
+                "command": "python tools/test_rpgscript.py",
+                "passed": true,
+                "notes": "17 tests OK."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "25 tests OK after narrowing the Popen mock in test_launch_native."
+              },
+              {
+                "command": "python tools/build_rom.py --project projects/{forest-ambush,my-new-campaign}",
+                "passed": true,
+                "notes": "Both Studio projects build."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 414.81,
+            "verdict": "APPROVE",
+            "summary": "Independent review of HACK-02 passes all acceptance criteria. All four custom mechanics (`counter_rule.c`, `rankless_weapon.c`, `teleporter.c`, `push_blocks.c`) cleanly separate a portable C99 core (`mechanics.h`, zero globals/FE8 types, ready to link into `super-sacred-stones`) from verified FE8 US ARM7TDMI Thumb hook glue. `tools/build_rom.py` compiles, validates, and injects all hooks and data patches deterministically into `build/MyHack.gba`, `build/MyHack.bps`, and `build/hooks.json` without conflicting with existing Tier 1/2 features. `python tools/build_rom.py`, `python tools/test_mechanics.py`, `python tools/test_rom.py` (mGBA + `super-sacred-stones`), `python tools/test_rpgscript.py` (17/17), and `python server/test_server.py` (25/25) all pass. Three minor, non-blocking polish items are noted.",
+            "acceptance_checks": [
+              {
+                "criterion": "All 4 mechanics compile cleanly to GBA Thumb hooks (injected into build/MyHack.gba) AND compile cleanly as standard host C (zero warnings).",
+                "evidence": "Verified by running `python tools/test_mechanics.py` (exit 0): all four files in `mechanics/` (`counter_rule.c`, `rankless_weapon.c`, `teleporter.c`, `push_blocks.c`) compiled cleanly with `-Wall -Wextra -Werror -pedantic` under both `-std=c99` and `-std=c11` (zero warnings), and compiled cleanly to ARMv4T Thumb-1 (`-mcpu=arm7tdmi -mthumb -Wall -Wextra -Werror`, verified via `readelf -A`, zero warnings, empty `.data`/`.bss`), then linked into ROM free space and injected into `build/MyHack.gba`.",
+                "passed": true
+              },
+              {
+                "criterion": "`python tools/build_rom.py` injects all hooks and updates `build/hooks.json`.",
+                "evidence": "Verified by running `python tools/build_rom.py` (exit 0: `built C:/progs/fe-hack-studio/build/MyHack.gba: 5412 bytes of new data, 11 repointed entries, patch 5596 bytes`) and inspecting `build/hooks.json`: all 6 entry hooks (`Hook_BattleInitTargetCanCounter`, `Hook_CanUnitUseWeapon`, `Hook_GetBattleUnitUpdatedWeaponExp`, `Hook_GetWeaponTypeDisplayString`, `Hook_GetBattleAnimationId`, `Hook_RefreshTerrainBmMap`), 5 unit menu hooks (`Warp`, `Push N/E/S/W`), 2 ASMCs (`Mech_TeleportASMC`, `Mech_SpawnBlocksASMC`), `gUnitActionMenuItems` repoint, and the `mechanics` manifest section are recorded. Also verified compatible with all Tier 1/2 features (`server/test_server.py` 25/25 OK), `tools/test_rpgscript.py` (17/17 OK), and `tools/test_rom.py` (mGBA + super-sacred-stones headless PASS).",
+                "passed": true
+              },
+              {
+                "criterion": "`python tools/test_mechanics.py` verifies every mechanic (counter-weapon gating, rankless weapon, teleporter warp, pushable block + pressure plate) and passes.",
+                "evidence": "Verified by running `python tools/test_mechanics.py` (exit 0, 24s): all 10 checks passed — host C99/C11 compile, host unit tests for all 4 mechanics + `pack_mech_config` ABI match, GBA ARM7TDMI Thumb compile, ROM hook/data/determinism/BPS verification, and live mGBA playthroughs verifying counter-weapon gating, rankless weapon usability without rank and zero WExp gain, Warp teleporter command, Push block movement + terrain update + pressure-plate event trigger + Suspend/Resume persistence, and destructible obstacle destruction.",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "In `PushSelected`, moving a block off a non-origin tile overwrites `gBmMapBaseTiles[push.fromY][push.fromX]` with `floorTile`, so pushing a block off a tile whose original metatile differed from `floorTile` (such as a road or distinct plate tile) temporarily replaces its visual tile until a Suspend/Resume reload restores the map's base tile.",
+                "file": "mechanics/push_blocks.c",
+                "required_fix": "Optionally store the displaced tile value in the unused `trap->data[0..1]` bytes when moving onto a tile and restore it when leaving.",
+                "severity": "minor"
+              },
+              {
+                "description": "In `Chapter.build_features_of_map`, an explicit `floorTile` value from map JSON is not passed through `self.tile_of((), floor, \"floor\")`, so an invalid tile value (e.g., non-multiple-of-4 or >= 4096) would not be rejected with a clear `BuildError`.",
+                "file": "tools/build_rom.py",
+                "required_fix": "Validate explicit `floorTile` with `self.tile_of((), floor, \"floor\")` when present.",
+                "severity": "minor"
+              },
+              {
+                "description": "In `Mechanics._settings`, items converted to the rankless weapon type keep their vanilla `weaponRank` byte (`record + 0x1C`), so the in-game HelpBox can still display the original rank letter even though rank checks and WExp gain are bypassed.",
+                "file": "tools/build_rom.py",
+                "required_fix": "Zero `self.rom.data[record + 0x1C]` (required weapon rank) for configured rankless items so the HelpBox displays `--`.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1625.38
     },
     {
       "id": "STUDIO-01",

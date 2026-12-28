@@ -6,6 +6,8 @@ a GBA ROM and natively in `super-sacred-stones`. Design: [docs/DESIGN-HACK-STUDI
 ## Requirements
 
 - Python 3.10+ and Node.js 20+.
+- An ARM GCC to build ROMs (`mechanics/*.c` is compiled on every build): vitasdk at
+  `C:/progs/vitasdk`, `arm-none-eabi-gcc` on `PATH`, or set `ARM_PREFIX`.
 - A clean FE8 US ROM (never committed). Set `FE8_US_ROM` if it is not at
   `C:/progs/msys2/tmp/opencode/rom/`.
 - For "Test in Native Engine": `super-sacred-stones` built for the US ROM (`-DFE8_REGION=us`)

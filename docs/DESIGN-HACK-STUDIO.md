@@ -52,9 +52,37 @@ All authored content lives as clean, diffable JSON + PNG assets in Git:
 
 `python tools/build_rom.py [--base-rom PATH]` (or `FE8_US_ROM`) writes new data into the
 unused ROM space at `0x08B2A610` and repoints `gChapterDataAssetTable` (map, map changes,
-events) and `gMsgTable`. No game code is patched yet, so `hooks.json` has an empty
-`custom_hooks` list. `python tools/test_rom.py` plays the result in libmgba and in the
+events) and `gMsgTable`. `python tools/test_rom.py` plays the result in libmgba and in the
 `super-sacred-stones` headless engine.
+
+#### Custom mechanics as implemented (HACK-02)
+
+Every build compiles `mechanics/*.c` to ARM7TDMI Thumb (`arm-vita-eabi-` or
+`arm-none-eabi-` GCC, or `ARM_PREFIX`), places it in free space and hooks it in.
+`hooks.json` lists the hooks (`custom_hooks`) and settings (`mechanics`). The same
+files compile as plain C99; a native engine calls the `Mech_*` rules in
+`mechanics.h` and supplies its own unit, item and map lookups. Without settings the
+game plays as vanilla. `python tools/test_mechanics.py` tests host, Thumb and mGBA.
+
+`campaign.json`:
+
+```json
+"mechanics": {
+  "counterRule": { "types": ["sword"], "items": ["iron_lance"] },
+  "ranklessWeapon": { "items": ["iron_lance"], "name": "Arcane" }
+}
+```
+
+`types` are `sword lance axe bow anima light dark monster rankless`. Rankless items
+must be unlocked vanilla weapons; `icon` (16 rows of 16 hex palette digits)
+replaces the built-in icon.
+
+Map documents (floor 0 only): `teleporters` (`{a, b}`), `pushBlocks`
+(`{x, y, tile?}`), `floorTile` (left behind by a block; default the commonest tile),
+`plates` (`{x, y, flag, script?, doneFlag?}`) and `destructibles`
+(`{x, y, tile?, rubble?, hp?}`, one wall HP per chapter, snags always 20). Units get
+"Warp" on a teleporter and "Push N/E/S/W" beside a block. Scripts may use
+`{"teleport": true}` to warp the active unit.
 
 Terrain and tileset edits (STUDIO-03B):
 - `projects/<slug>/terrains.json` holds only differences from vanilla (`0x00..0x40`) plus

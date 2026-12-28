@@ -636,7 +636,8 @@ assert.equal(grown.tiles[21], 80);
         url = "/api/projects/s/launch-native"
         exe = self.dir / "fe8.exe"
         with mock.patch.dict(os.environ, {"FE8_NATIVE_EXE": str(exe)}), \
-                mock.patch.object(projects.subprocess, "Popen") as popen:
+                mock.patch.object(projects, "subprocess") as launcher:
+            popen = launcher.Popen  # only the launcher's: the build runs the ARM compiler
             popen.return_value.pid = 1234
             self.assertIn("not found", self.ok("POST", url, {}, 503)["error"])
             dry = self.ok("POST", url, {"chapter": "ch01", "dryRun": True})

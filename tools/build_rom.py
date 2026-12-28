@@ -3,17 +3,22 @@
 
 New data is written into unused (0xFF) space of the clean FE8 US ROM and reached
 by repointing tables the game (and super-sacred-stones) reads from ROM. Vanilla
-terrain stat overrides are edited in place. Game code is only patched for net-new
-terrain ids (the bound of the four move-cost copy loops) and by opt-in
+terrain stat overrides are edited in place. Game code is patched by the custom
+mechanics (mechanics/*.c, compiled to Thumb and hooked in on every build), for
+net-new terrain ids (the bound of the four move-cost copy loops) and by opt-in
 campaign.json features.
-The output depends only on the base ROM and the project.
+The output depends only on the base ROM, the project and the ARM compiler
+(arm-vita-eabi or arm-none-eabi GCC; set ARM_PREFIX to choose).
 """
 import argparse
 import hashlib
 import json
 import os
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -287,9 +292,272 @@ def command(cmd, sub=0, arg=0, words=()):
     return [(cmd << 8 | length << 4 | sub) | (arg & 0xFFFF) << 16, *words]
 
 
+# ---- custom mechanics (mechanics/*.c) -----------------------------------------
+
+MECH_DIR = ROOT / "mechanics"
+MECH_SOURCES = ("counter_rule.c", "rankless_weapon.c", "teleporter.c", "push_blocks.c")
+MECH_CFLAGS = ("-std=gnu99", "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork", "-mfloat-abi=soft",
+               "-Os", "-ffreestanding", "-fno-builtin", "-fno-jump-tables", "-fno-common",
+               "-fno-tree-loop-distribute-patterns", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror")
+MECH_MAX_TELEPORTERS = MECH_MAX_BLOCKS = MECH_MAX_PLATES = 32
+MECH_NO_CHAPTER = 0xFF
+MECH_COUNTER_ANY = 0xFFFFFFFF
+RANKLESS_TYPE = 0x0D  # no vanilla item has it
+RANKLESS_ICON = 0xDF  # an icon no vanilla item uses
+ITEM_TABLE, ITEM_SIZE = 0x809B10, 0x24
+ITEM_ICONS = 0x5926F4
+IA_WEAPON = 0x1
+IA_LOCK_ANY = 0x3D3C00  # IA_LOCK_0..7 and IA_UNUSABLE
+WEAPON_TYPES = {"sword": 0, "lance": 1, "axe": 2, "bow": 3, "anima": 5, "light": 6, "dark": 7,
+                "monster": 0x0B, "rankless": RANKLESS_TYPE}
+# (hook function, vanilla function it replaces, vanilla bytes it overwrites)
+MECH_HOOKS = (
+    ("Hook_BattleInitTargetCanCounter", 0x2C844, "10b51d4948680079"),
+    ("Hook_CanUnitUseWeapon", 0x16574, "30b5041c0d1c002d"),
+    ("Hook_GetBattleUnitUpdatedWeaponExp", 0x2C0B4, "f0b5071c0b203856"),
+    ("Hook_GetWeaponTypeDisplayString", 0x16E20, "30b58bb06a460949"),
+    ("Hook_GetBattleAnimationId", 0x58848, "f0b557464e464546e0b483b00c1c9946"),
+    ("Hook_RefreshTerrainBmMap", 0x19A64, "f0b557464e464546"),
+)
+UNIT_MENU_ITEMS, UNIT_MENU_DEF, MENU_ITEM_SIZE = 0x59CA34, 0x59D1F0, 0x24
+MENU_COMMANDS = (("Warp", "Mech_Warp"), ("Push N", "Mech_PushNorth"), ("Push E", "Mech_PushEast"),
+                 ("Push S", "Mech_PushSouth"), ("Push W", "Mech_PushWest"))
+TERRAIN_WALL_DAMAGED, TERRAIN_PILLAR, TERRAIN_SNAG = 0x1B, 0x1D, 0x33
+TERRAIN_WALL, TERRAIN_PEAK = 0x1A, 0x12
+TERRAIN_RUBBLE, TERRAIN_PLAINS = 0x1C, 0x01
+# Built-in icon of the rankless type (colors of item icon palette 0; "0" is transparent).
+RANKLESS_ICON_ART = (
+    "0000000000000000",
+    "0000000440000000",
+    "0000004114000000",
+    "0000004174000000",
+    "0000041777400000",
+    "0044417777444000",
+    "0411777777777400",
+    "0041777777774000",
+    "0004177777740000",
+    "0000477777400000",
+    "0004777447774000",
+    "0004774004774000",
+    "0047740000477400",
+    "0044000000004400",
+    "0000000000000000",
+    "0000000000000000",
+)
+
+
+def arm_toolchain():
+    """The GCC prefix: ARM_PREFIX, vitasdk's, or arm-none-eabi on PATH."""
+    candidates = [os.environ.get("ARM_PREFIX"), "C:/progs/vitasdk/bin/arm-vita-eabi-",
+                  os.environ.get("VITASDK") and os.environ["VITASDK"] + "/bin/arm-vita-eabi-",
+                  "arm-none-eabi-"]
+    for prefix in candidates:
+        if prefix and shutil.which(prefix + "gcc"):
+            return prefix
+    raise BuildError("no ARM compiler for mechanics/*.c (install devkitARM or vitasdk, or set ARM_PREFIX)")
+
+
+def compile_mechanics(address):
+    """Compile and link mechanics/*.c at `address`. Returns (Thumb blob, {symbol: address})."""
+    prefix = arm_toolchain()
+
+    def run(tool, *arguments):
+        try:
+            result = subprocess.run([prefix + tool, *map(str, arguments)], capture_output=True,
+                                    text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise BuildError(f"{tool} failed: {error}")
+        require(result.returncode == 0 and not result.stderr.strip(),
+                f"compiling mechanics failed:\n{result.stderr[-4000:]}")
+        return result.stdout
+
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        (work / "link.ld").write_text(
+            f"SECTIONS {{ . = {address:#x}; .blob : {{ KEEP(*(.mech_config)) *(.text*) *(.rodata*) *(.glue*) "
+            "*(.v4_bx) } .bad : { *(.data*) *(.bss*) *(COMMON) } "
+            "/DISCARD/ : { *(.ARM.exidx*) *(.ARM.attributes) *(.comment) } }\n")
+        elf, image = work / "mechanics.elf", work / "mechanics.bin"
+        # libgcc supplies only the indirect-call veneers (_call_via_rX).
+        run("gcc", *MECH_CFLAGS, "-DMECH_GBA", "-nostdlib", "-I", MECH_DIR, "-T", work / "link.ld",
+            "-Wl,--build-id=none", "-o", elf, *(MECH_DIR / name for name in MECH_SOURCES), "-lgcc")
+        sections = run("objdump", "-h", elf)
+        require(not any(line.split()[1:2] == [".bad"] and int(line.split()[2], 16)
+                        for line in sections.splitlines() if len(line.split()) > 2),
+                "mechanics must not use .data or .bss")
+        run("objcopy", "-O", "binary", "-j", ".blob", elf, image)
+        symbols = {}
+        for line in run("nm", elf).splitlines():
+            parts = line.split()
+            if len(parts) == 3:
+                symbols[parts[2]] = int(parts[0], 16)
+        return image.read_bytes(), symbols
+
+
+def pack_mech_config(config):
+    """struct MechConfig (mechanics/mechanics.h)."""
+    items = bytearray(32)
+    for item in config["counter_items"]:
+        items[item >> 3] |= 1 << (item & 7)
+    lists = (("teleporters", MECH_MAX_TELEPORTERS, "<5B", 5), ("blocks", MECH_MAX_BLOCKS, "<4B2H", 8),
+             ("plates", MECH_MAX_PLATES, "<4B", 4))
+    out = bytearray(struct.pack("<II32s4B", 0x4843454D, config["counter_types"], bytes(items),
+                                config["rankless_type"], *(len(config[name]) for name, *_ in lists)))
+    for name, maximum, layout, size in lists:
+        require(len(config[name]) <= maximum, f"at most {maximum} {name} per campaign")
+        if name == "blocks":
+            out += bytes(-len(out) % 2)
+        entries = b"".join(struct.pack(layout, c, x, y, 0, *rest) if name == "blocks"
+                           else struct.pack(layout, c, x, y, *rest) for c, x, y, *rest in config[name])
+        out += entries + bytes(maximum * size - len(entries))
+    out += config["rankless_name"].encode("ascii").ljust(16, b"\0")
+    out += bytes(-len(out) % 4)
+    return bytes(out)
+
+
+class Mechanics:
+    """The compiled hooks of one build and the settings they read."""
+
+    def __init__(self, rom, campaign, items):
+        self.rom = rom
+        start = (rom.cursor + 3) & ~3
+        code, self.symbols = compile_mechanics(GBA + start)
+        self.address = rom.alloc(code)
+        self.size = len(code)
+        self.config = {"counter_types": MECH_COUNTER_ANY, "counter_items": [], "rankless_type": RANKLESS_TYPE,
+                       "rankless_name": "Arcane", "teleporters": [], "blocks": [], "plates": []}
+        self.rankless_items = []
+        self.destructibles = []
+        self.hooks = []
+        self._settings(campaign.get("mechanics") or {}, items)
+        self._install_hooks()
+        self._install_menu()
+
+    def thumb(self, name):
+        require(name in self.symbols, f"mechanics symbol {name} is missing")
+        return self.symbols[name] | 1
+
+    def _settings(self, settings, items):
+        require(isinstance(settings, dict) and set(settings) <= {"counterRule", "ranklessWeapon"},
+                "campaign.json: mechanics may hold counterRule and ranklessWeapon")
+
+        def item_id(key):
+            require(key in items, f"campaign.json: unknown item {key!r}")
+            number = items[key]["id"]
+            require(0 < number < 0xBD, f"campaign.json: item {key!r} is not a vanilla item")
+            return number
+
+        rule = settings.get("counterRule")
+        if rule is not None:
+            require(isinstance(rule, dict) and set(rule) <= {"types", "items"},
+                    "campaign.json: counterRule may hold types and items")
+            types = rule.get("types", [])
+            require(all(t in WEAPON_TYPES for t in types),
+                    f"campaign.json: counterRule types are {', '.join(WEAPON_TYPES)}")
+            self.config["counter_types"] = sum(1 << WEAPON_TYPES[t] for t in set(types))
+            self.config["counter_items"] = sorted({item_id(k) for k in rule.get("items", [])})
+
+        rankless = settings.get("ranklessWeapon")
+        if rankless is None:
+            return
+        require(isinstance(rankless, dict) and set(rankless) <= {"items", "name", "icon"},
+                "campaign.json: ranklessWeapon may hold items, name and icon")
+        name = rankless.get("name", "Arcane")
+        require(isinstance(name, str) and 0 < len(name) < 16 and all(" " <= c <= "~" for c in name),
+                "campaign.json: ranklessWeapon name must be 1-15 ASCII characters")
+        self.config["rankless_name"] = name
+        art = rankless.get("icon", RANKLESS_ICON_ART)
+        require(len(art) == 16 and all(len(row) == 16 and all(c in "0123456789abcdef" for c in row)
+                                       for row in art),
+                "campaign.json: ranklessWeapon icon must be 16 rows of 16 hex digits")
+        # 16x16 4bpp: four 8x8 tiles, the left pixel in the low nibble.
+        icon = bytes(int(art[ty + y][tx + x + 1] + art[ty + y][tx + x], 16)
+                     for ty in (0, 8) for tx in (0, 8) for y in range(8) for x in range(0, 8, 2))
+        self.rom.data[ITEM_ICONS + RANKLESS_ICON * 128:ITEM_ICONS + (RANKLESS_ICON + 1) * 128] = icon
+        for key in rankless.get("items", []):
+            number = item_id(key)
+            record = ITEM_TABLE + number * ITEM_SIZE
+            attributes = self.rom.u32(record + 8)
+            require(attributes & IA_WEAPON and not attributes & IA_LOCK_ANY,
+                    f"campaign.json: rankless item {key!r} must be an unlocked weapon")
+            self.rom.data[record + 7] = RANKLESS_TYPE
+            self.rom.data[record + 0x1D] = RANKLESS_ICON
+            self.rankless_items.append(number)
+
+    def _install_hooks(self):
+        for name, offset, vanilla in MECH_HOOKS:
+            expected = bytes.fromhex(vanilla)
+            require(self.rom.base[offset:offset + len(expected)] == expected,
+                    f"{name}: unexpected code at {offset:#x}")
+            require(self.rom.data[offset:offset + len(expected)] == expected,
+                    f"{name}: {offset:#x} is already patched")
+            target = self.thumb(name)
+            if len(expected) == 8:  # ldr r3, [pc, #0]; bx r3; .word target
+                patch = struct.pack("<2HI", 0x4B00, 0x4718, target)
+            else:  # four arguments: go through r12 and keep r3
+                patch = struct.pack("<6HI", 0xB408, 0x4B02, 0x469C, 0xBC08, 0x4760, 0x46C0, target)
+            self.rom.data[offset:offset + len(patch)] = patch
+            self.hooks.append({"name": name, "kind": "entry", "address": GBA + offset,
+                               "target": target, "original": vanilla.replace(" ", "")})
+
+    def _install_menu(self):
+        """Extend the unit action menu; the new commands hide themselves when unusable."""
+        rom = self.rom
+        entries = []
+        offset = UNIT_MENU_ITEMS
+        while any(rom.data[offset:offset + MENU_ITEM_SIZE]):
+            entries.append(bytes(rom.data[offset:offset + MENU_ITEM_SIZE]))
+            offset += MENU_ITEM_SIZE
+        require(entries and rom.u32(UNIT_MENU_DEF + 8) == GBA + UNIT_MENU_ITEMS, "unexpected unit menu")
+        help_message = struct.unpack_from("<H", entries[-1], 6)[0]  # Wait's
+        added = []
+        for label, symbol in MENU_COMMANDS:
+            record = struct.pack("<IHHBB2x6I", rom.alloc(label.encode() + b"\0"), 0, help_message, 0, 0,
+                                 self.thumb(symbol + "Usability"), 0, self.thumb(symbol + "Selected"), 0, 0, 0)
+            added.append(record)
+            self.hooks.append({"name": label, "kind": "menu", "usability": self.thumb(symbol + "Usability"),
+                               "target": self.thumb(symbol + "Selected")})
+        # Wait stays last.
+        table = rom.alloc(b"".join(entries[:-1] + added + entries[-1:]) + bytes(MENU_ITEM_SIZE))
+        _repoint_table_refs(rom, UNIT_MENU_ITEMS, table, "gUnitActionMenuItems", len(rom.data) // 8)
+        for name in ("Mech_TeleportASMC", "Mech_SpawnBlocksASMC"):
+            self.hooks.append({"name": name, "kind": "asmc", "target": self.thumb(name)})
+
+    def remap_chapter(self, source, target):
+        """quick_boot copied chapter slot `source` over `target`."""
+        for name in ("teleporters", "blocks", "plates"):
+            self.config[name] = [(target if e[0] == source else e[0], *e[1:])
+                                 for e in self.config[name] if e[0] != target]
+
+    def write_config(self):
+        packed = pack_mech_config(self.config)
+        at = self.address - GBA
+        size_at = self.symbols["gMechConfigSize"] - GBA
+        require(self.symbols["gMechConfig"] == self.address and self.rom.u32(size_at) == len(packed),
+                "struct MechConfig and pack_mech_config disagree")
+        self.rom.data[at:at + len(packed)] = packed
+
+    def manifest(self):
+        return {"address": self.address, "size": self.size, "config_size": len(pack_mech_config(self.config)),
+                "counter_eligible": {"type_mask": self.config["counter_types"],
+                                     "items": self.config["counter_items"]},
+                "rankless": {"type": RANKLESS_TYPE, "icon": RANKLESS_ICON,
+                             "name": self.config["rankless_name"], "items": self.rankless_items},
+                "teleporters": [dict(zip(("rom_chapter", "ax", "ay", "bx", "by"), e))
+                                for e in self.config["teleporters"]],
+                "push_blocks": [dict(zip(("rom_chapter", "x", "y", "tile", "floor_tile"), e))
+                                for e in self.config["blocks"]],
+                "pressure_plates": [dict(zip(("rom_chapter", "x", "y", "flag"), e))
+                                    for e in self.config["plates"]],
+                "destructibles": self.destructibles}
+
+
 class Chapter:
-    def __init__(self, rom, chapter, units, items, messages, scenes=None):
+    def __init__(self, rom, chapter, units, items, messages, scenes=None, mechanics=None):
         self.rom, self.data = rom, chapter
+        self.mechanics = mechanics
+        self.has_blocks = False
+        self.map_changes = []
         self.units, self.items, self.messages = units, items, messages
         self.name = chapter["id"]
         self.slot = chapter["rom_chapter"]
@@ -328,7 +596,107 @@ class Chapter:
         require(all(c in legend for r in rows for c in r), f"{self.name}: tile missing from legend")
         tiles = [legend[c] for row in rows for c in row]
         require(all(0 <= t < 4096 and t % 4 == 0 for t in tiles), f"{self.name}: bad tile value")
+        if self.mechanics is not None:
+            self.build_features_of_map(tiles)
         return struct.pack(f"<BB{len(tiles)}H", width, height, *tiles)
+
+    def tileset_terrain(self):
+        config_id = self.rom.data[self.record + 7]
+        config = lz77_decompress(self.rom.data, self.rom.u32(ASSET_TABLE + 4 * config_id) - GBA)
+        return config[0x2000:0x2400]
+
+    def tile_of(self, terrain, preferred, label):
+        """A tile value of the chapter's tileset with the wanted terrain."""
+        terrains = self.tileset_terrain()
+        if preferred is not None:
+            require(type(preferred) is int and 0 <= preferred < 4096 and preferred % 4 == 0,
+                    f"{self.name}: bad {label} tile {preferred!r}")
+            return preferred
+        for wanted in terrain:
+            if wanted in terrains:
+                return terrains.index(wanted) * 4
+        raise BuildError(f"{self.name}: the tileset has no {label} tile; name one in the map")
+
+    def build_features_of_map(self, tiles):
+        """Teleporters, push blocks, pressure plates and destructibles of floor 0."""
+        spec, mechanics = self.data["map"], self.mechanics
+        width, height = spec["width"], spec["height"]
+        taken = set()
+
+        def spot(entry, label, claim=True):
+            require(isinstance(entry, dict), f"{self.name}: bad {label}")
+            x, y = entry.get("x"), entry.get("y")
+            require(type(x) is int and type(y) is int, f"{self.name}: {label} needs x and y")
+            self.check_tile(x, y)
+            if claim:
+                require((x, y) not in taken, f"{self.name}: two special tiles at ({x},{y})")
+                taken.add((x, y))
+            return x, y
+
+        for pair in spec.get("teleporters", []):
+            floors = {pair[end].get("floor", 0) for end in ("a", "b")}
+            if floors != {0}:
+                continue  # multi-floor maps are not compiled yet
+            a, b = spot(pair["a"], "teleporter"), spot(pair["b"], "teleporter")
+            mechanics.config["teleporters"].append((self.slot, *a, *b))
+
+        blocks = [b for b in spec.get("pushBlocks", []) if b.get("floor", 0) == 0]
+        if blocks:
+            floor = spec.get("floorTile")
+            if floor is None:
+                floor = max(sorted(set(tiles)), key=tiles.count)
+            for block in blocks:
+                x, y = spot(block, "push block")
+                tile = block.get("tile")
+                if tile is None and tiles[y * width + x] == floor:
+                    tile = self.tile_of((TERRAIN_PILLAR, TERRAIN_WALL, TERRAIN_PEAK), None, "push block")
+                if tile is not None:
+                    tiles[y * width + x] = self.tile_of((), tile, "push block")
+                require(tiles[y * width + x] != floor, f"{self.name}: a push block looks like the floor")
+                # The game would give these terrains their own HP at the block's first tile.
+                require(self.tileset_terrain()[tiles[y * width + x] >> 2] not in (TERRAIN_WALL_DAMAGED, TERRAIN_SNAG),
+                        f"{self.name}: a push block cannot use a destructible tile")
+                mechanics.config["blocks"].append((self.slot, x, y, tiles[y * width + x], floor))
+            require(sum(b[0] == self.slot for b in mechanics.config["blocks"]) <= MECH_MAX_BLOCKS,
+                    f"{self.name}: too many push blocks")
+            self.has_blocks = True
+
+        for plate in spec.get("plates", []):
+            x, y = spot(plate, "pressure plate", claim=False)
+            flag = self.flag(plate["flag"])
+            mechanics.config["plates"].append((self.slot, x, y, flag))
+
+        hit_points = set()
+        for wall in spec.get("destructibles", []):
+            x, y = spot(wall, "destructible")
+            tile = self.tile_of((TERRAIN_WALL_DAMAGED, TERRAIN_SNAG), wall.get("tile"), "destructible")
+            terrain = self.tileset_terrain()[tile >> 2]
+            require(terrain in (TERRAIN_WALL_DAMAGED, TERRAIN_SNAG),
+                    f"{self.name}: a destructible tile needs cracked wall or snag terrain")
+            # A cracked wall under another one is part of it and gets no HP of its own.
+            require(terrain != TERRAIN_WALL_DAMAGED or y == 0
+                    or self.tileset_terrain()[tiles[(y - 1) * width + x] >> 2] != terrain,
+                    f"{self.name}: destructible walls cannot be stacked")
+            rubble = self.tile_of((TERRAIN_RUBBLE, TERRAIN_PLAINS), wall.get("rubble"), "rubble")
+            tiles[y * width + x] = tile
+            self.map_changes.append((x, y, rubble))
+            if "hp" in wall:
+                require(type(wall["hp"]) is int and 1 <= wall["hp"] <= 99, f"{self.name}: wall hp must be 1..99")
+                hit_points.add(wall["hp"])
+            mechanics.destructibles.append({"rom_chapter": self.slot, "x": x, "y": y,
+                                            "tile": tile, "rubble": rubble})
+        require(len(hit_points) <= 1, f"{self.name}: a chapter has one wall HP")
+        if self.map_changes:
+            # Chapter record mapCrackedWallHeath (snags always have 20 HP).
+            if hit_points or not self.rom.data[self.record + 0x2C]:
+                self.rom.data[self.record + 0x2C] = min(hit_points, default=20)
+
+    def build_map_changes(self):
+        """struct MapChange {s8 id; u8 x, y, w, h; u16 const *tiles} list, ended by id -1."""
+        blob = bytearray()
+        for number, (x, y, rubble) in enumerate(self.map_changes):
+            blob += struct.pack("<5B3xI", number, x, y, 1, 1, self.rom.alloc(struct.pack("<H", rubble)))
+        return self.rom.alloc(bytes(blob) + b"\xff" + bytes(11))
 
     def unit_group(self, name):
         if name in self.groups:
@@ -420,7 +788,7 @@ class Chapter:
         if scene is not None:
             # If a chapter's openingScript is a dialogue helper that does not explicitly
             # call +loadUnits(player), load player units first so the chapter has a party.
-            auto_load = []
+            auto_load = self.opening_asmc(name)
             if name == "opening" and self.data.get("openingScript") and self.data.get("units", {}).get("player"):
                 expanded = self.compiler._expand_calls(scene.body, {scene.name})
                 has_load = any(
@@ -440,6 +808,7 @@ class Chapter:
             words, _ = self.compiler.compile(scene, auto_load + code, exit_label + prep_call)
             self.scenes.check(self.compiler)
             return self.rom.words(words)
+        code += self.opening_asmc(name)
         for step in self.data["scripts"][name]:
             require(len(step) == 1, f"{self.name}: script step needs exactly one command: {step}")
             (op, value), = step.items()
@@ -465,6 +834,9 @@ class Chapter:
                 code += command(EV_STALL, 0, value)
             elif op == "set_flag":
                 code += command(EV_EVSET, 9, self.flag(value))
+            elif op == "teleport":
+                require(self.mechanics is not None, f"{self.name}: no mechanics")
+                code += command(EV_ASMC, 0, 0, [self.mechanics.thumb("Mech_TeleportASMC")])
             elif op == "return_to_title":
                 code += command(EV_CHANGECHAPTER, 0, 0)
             else:
@@ -473,6 +845,11 @@ class Chapter:
         code += prep_call
         code += command(EV_END)
         return self.rom.words(code)
+
+    def opening_asmc(self, name):
+        if name != "opening" or not self.has_blocks:
+            return []
+        return command(EV_ASMC, 0, 0, [self.mechanics.thumb("Mech_SpawnBlocksASMC")])
 
     def load_scenes(self):
         """The chapter's own .rpgscript file overrides JSON scripts of the same name."""
@@ -550,6 +927,14 @@ class Chapter:
                 raise BuildError(f"{self.name}: unknown trigger type {trigger['type']!r}")
             triggers.append(dict(trigger, event=address))
 
+        for plate in self.data["map"].get("plates", []):
+            if "script" not in plate:
+                continue
+            require("doneFlag" in plate and plate["doneFlag"] != plate["flag"],
+                    f"{self.name}: a plate script needs its own doneFlag")
+            address = script(plate["script"])
+            misc += [LIST_FLAG | self.flag(plate["doneFlag"]) << 16, address, self.flag(plate["flag"])]
+            triggers.append(dict(plate, type="plate", event=address))
         misc += [LIST_FLAG, EVENT_SCRIPT_GAME_OVER, EVFLAG_GAMEOVER]
         victory = self.data["victory"]
         require(victory["type"] == "defeat_all", f"{self.name}: unsupported victory type")
@@ -559,6 +944,7 @@ class Chapter:
         misc += [LIST_FLAG, ending, EVFLAG_DEFEAT_ALL]
 
         used |= {victory["script"], *(t["script"] for t in self.data.get("triggers", []))}
+        used |= {p["script"] for p in self.data["map"].get("plates", []) if "script" in p}
         for scene in own_scenes:
             if scene.trigger and scene.trigger != "load" and scene.name not in used:
                 self.scenes.warnings.append(
@@ -584,7 +970,7 @@ class Chapter:
         events_id = rom.data[self.record + 0x74]
         rom.repoint("gChapterDataAssetTable", ASSET_TABLE, layout_id, map_address)
         rom.repoint("gChapterDataAssetTable", ASSET_TABLE, changes_id,
-                    rom.alloc(b"\xff" + bytes(11)))
+                    self.build_map_changes())
         rom.repoint("gChapterDataAssetTable", ASSET_TABLE, events_id, group)
         return {"rom_chapter": self.slot, "flags": self.flags, "map": map_address,
                 "events": group, "event_lists": lists, "unit_groups": self.groups,
@@ -882,11 +1268,11 @@ def build_tileset_palettes(rom, project):
     return sorted(merged)
 
 
-def _repoint_table_refs(rom, old_offset, new_addr, label):
+def _repoint_table_refs(rom, old_offset, new_addr, label, scan_end=CODE_SCAN_END // 4):
     """Replace 4-byte-aligned code pointers to `GBA + old_offset` with `new_addr`."""
     needle = struct.pack("<I", GBA + old_offset)
     found = 0
-    for off in range(0, CODE_SCAN_END, 4):
+    for off in range(0, scan_end * 4, 4):
         if rom.data[off:off + 4] == needle:
             struct.pack_into("<I", rom.data, off, new_addr)
             rom.repointed.append({"table": label, "index": found, "entry": GBA + off,
@@ -1424,6 +1810,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     tileset_palettes = build_tileset_palettes(rom, project)
     custom_portraits = build_portraits(rom, project)
     custom_sprites = build_sprites(rom, project)
+    mechanics = Mechanics(rom, campaign, items)
 
     scenes = None
     if rpgscript_fe8.script_files(project):
@@ -1439,7 +1826,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
             continue
         if isinstance(data.get("map"), str):  # Studio projects keep maps separately
             data["map"] = read_json(project / "maps" / f"{data['map']}.json")
-        chapter = Chapter(rom, data, units, items, dialogue, scenes)
+        chapter = Chapter(rom, data, units, items, dialogue, scenes, mechanics)
         require(chapter.slot not in slots, f"{chapter_id}: rom_chapter used twice")
         slots.add(chapter.slot)
         # The slot's own title/objective messages are what both targets display.
@@ -1455,6 +1842,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         chapters[chapter_id] = chapter.build()
 
     enabled_features = build_features(rom, campaign)
+    mechanics.write_config()
     patch = make_bps(base, bytes(rom.data))
     if (playtest or boot_chapter is not None) and "defaultFastConfig" not in enabled_features:
         playtest_config(rom)
@@ -1465,6 +1853,9 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         if slot is not None and not (native and slot > 1):
             if slot:
                 quick_boot(rom, slot)
+            if slot > 1:
+                mechanics.remap_chapter(slot, 1)
+                mechanics.write_config()
             boot = {"chapter": boot_chapter, "rom_chapter": slot}
     target = bytes(rom.data)
     hooks = {
@@ -1475,7 +1866,8 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "free_space": {"start": GBA + FREE_START, "used": rom.cursor - FREE_START,
                        "end": GBA + FREE_END},
         "repointed": rom.repointed,
-        "custom_hooks": [],
+        "custom_hooks": mechanics.hooks,
+        "mechanics": mechanics.manifest(),
         "terrains": terrain_manifest,
         "tileset_configs": tileset_configs,
         "tileset_palettes": tileset_palettes,
