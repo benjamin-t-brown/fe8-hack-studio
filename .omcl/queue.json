@@ -2971,6 +2971,166 @@
         }
       ],
       "total_duration_sec": 2208.15
+    },
+    {
+      "id": "HACK-15",
+      "phase": "Phase 3: Sprite & Asset Pipelines",
+      "title": "Custom Animated Map Tiles Pipeline (Aseprite Export/Edit, Live Preview & ROM Packing)",
+      "description": "Add a full Aseprite pipeline for FE8 animated map tiles (`MapObjAnimFrm` / `objAnimId` — water, torches, waterfalls, etc.) plus live animated preview in Studio:\n\n1. **Tile Animation Codec & Compiler (`tools/fe8_tileanim.py`):**\n   - Use `C:/progs/super-sacred-stones` as reference for `ROMChapterData.objAnimId`, `gChapterDataAssetTable`, `struct MapObjAnimFrm` (`u16 duration, u16 size, const u8 *gfx`), and the exact BG VRAM destination tile offset where FE8 DMAs animated map tiles.\n   - Export any tileset's `objAnimId` to `projects/<slug>/tile_anims/<id>/` containing an indexed 16-color `sheet.png` (PLTE + tRNS, frames arranged in a clear grid of 8x8 tiles matching the animation's tile count, using the selected tileset palette bank) and `tileanim.json` (frame durations in 60fps ticks, tilesPerFrame, paletteBank, target tileset/objAnimId).\n   - Support creating a new/cloned custom tile animation, adding/removing frames, and editing per-frame durations.\n   - Compile `sheet.png` + `tileanim.json` into 4bpp tile strips + `MapObjAnimFrm[]` table in free ROM space.\n2. **ROM Packing (`tools/build_rom.py`):**\n   - Automatically detect and compile `projects/<slug>/tile_anims/` into `MyHack.gba` and `MyHack.bps`, repointing `gChapterDataAssetTable[objAnimId]` (or patching chapter `objAnimId` when a custom animation is assigned to a tileset/chapter) and recording entries in `build/hooks.json`.\n3. **Studio API (`server/rom_assets.py`, `server/assets.py`, `server/app.py`):**\n   - Expose endpoints to list tile animations (vanilla `objAnimId` per tileset + project custom overrides), export to `tile_anims/<id>/`, create/clone a new tile animation, open `sheet.png` in Aseprite, update `tileanim.json` (durations, palette bank), serve live animated frame previews, and reset/delete.\n4. **Studio UI (`studio/src/api.ts`, `studio/src/views/TerrainsView.ts`, `studio/src/views/MapEditorView.ts`):**\n   - In **Terrains & Tilesets**, add an **Animated Tiles** section for the selected tileset showing the live animated tile strip preview, palette bank selector (0-9 for preview), per-frame duration inputs, **Export / Edit in Aseprite**, **+ New Custom Tile Anim**, **Reload Preview**, and **Reset**.\n   - In **Map Editor**, add an **Animate Tiles** toggle (enabled by default or easily toggled in the toolbar) that animates the chapter's `objAnim` tiles live on the map canvas using the vanilla or custom frames.\n5. **Verification (`tools/test_tileanim.py`, `server/test_server.py`):**\n   - Verify vanilla round-trip (export -> compile -> pixel-exact match).\n   - Live libmgba test proving customized animated tiles (edited pixels + custom durations) DMA into BG VRAM and cycle frames on the map in-game, plus BPS round-trip.",
+      "depends_on": [
+        "HACK-11"
+      ],
+      "target_files": [
+        "tools/fe8_tileanim.py",
+        "tools/test_tileanim.py",
+        "tools/build_rom.py",
+        "server/rom_assets.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/TerrainsView.ts",
+        "studio/src/views/MapEditorView.ts"
+      ],
+      "acceptance_criteria": [
+        "Vanilla FE8 tileset `objAnimId` animations export to indexed 16-color `sheet.png` + `tileanim.json` and compile back pixel-exact.",
+        "Editing `sheet.png` pixels, frame count, or frame durations compiles cleanly into `MyHack.gba` and `MyHack.bps`.",
+        "Live libmgba test (`python tools/test_tileanim.py`) confirms custom animated tiles load into VRAM and cycle frames on the map in-game.",
+        "Terrains & Tilesets has a working Animated Tiles section (live preview, palette bank picker, frame durations, Export/Edit in Aseprite, New/Clone, Reload, Reset), and Map Editor has a working Animate Tiles preview toggle.",
+        "python tools/test_tileanim.py, python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python tools/test_tileanim.py",
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 MapObjAnimFrm codec/compiler, libmgba VRAM verification, and Terrains/MapEditor animated tile UI."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 1,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-28T21:44:02Z",
+          "finished_at": "2026-12-28T22:02:58Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-15/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 722.6,
+            "status": "DONE",
+            "summary": "Animated map tiles (`objAnimId`) can now be exported, edited, previewed live and packed into the ROM. All four required commands pass.\n\n**What was built**\n- `tools/fe8_tileanim.py`: exports to `tile_anims/<id>/sheet.png` (indexed, 256px wide, frames stacked) plus `tileanim.json`, and compiles back to 4bpp strips and a `MapObjAnimFrm[]` table. The game copies each frame to VRAM 0x0600A000 (tile 0x100 of the tileset graphics).\n- Targets: `{objAnimId}` repoints the vanilla asset. `{tileset}` or `{chapter}` copies `gChapterDataAssetTable` to free space, adds new asset ids and patches each chapter's `objAnimId`. A null target is a draft.\n- API: `/tile-anims` to list, export, create/clone, update and delete, plus `/frames` and `/preview`. Aseprite opens through the existing `/assets/open`.\n- UI: an Animated Tiles section under Terrains & Tilesets > Tilesets, and an Animate Tiles toggle in the Map Editor (on by default).\n\n**Behaviour to know about**\n- Durations are on-screen 60fps ticks, which is the ROM value plus 1 (vanilla 28 shows as 29).\n- The number of frames follows the sheet height. Extra rows painted in Aseprite reuse the last duration.\n- \"Reset\" deletes the custom animation, so the game uses vanilla tiles again.\n- Native-engine builds skip `{tileset}` and `{chapter}` assignments, because I did not confirm that engine follows a relocated table.\n\n**Verification beyond the required commands**\n- A headless Edge run against a temporary project showed the Terrains preview animating, new-anim, target and duration edits saving, the map cycling frames, the toggle freezing it, and no console errors.\n- `python tools/test_effects.py` still passes.\n- Launching the real Aseprite program was not exercised; the test mocks it.\n\n**Before committing**\n- `studio/src/views/MapEditorView.ts` already had uncommitted changes before this task. They are still there, mixed with mine.\n- `studio/src/components/MapCanvas.ts` also changed, although it was not in the expected file list.\n- The `projects/forest-ambush` and `.omcl` changes were not made by me.",
+            "files_changed": [
+              "tools/fe8_tileanim.py",
+              "tools/test_tileanim.py",
+              "tools/build_rom.py",
+              "server/rom_assets.py",
+              "server/assets.py",
+              "server/app.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/TerrainsView.ts",
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/components/MapCanvas.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/test_tileanim.py",
+                "passed": true,
+                "notes": "17 vanilla tileset animations round-trip pixel-exact. Live mGBA for both the replace and relocated-table targets: custom frames in VRAM cycle at exactly 10/23/45 ticks and are visible on the map. BPS round trip passes."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "35 tests OK, including the new test_tile_anim_pipeline."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built MyHack.gba and BPS for the default project, which has no tile animations."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc and vite build with no warnings or errors in the output."
+              },
+              {
+                "command": "python tools/test_effects.py",
+                "passed": true,
+                "notes": "Extra regression check of the effects pipeline."
+              },
+              {
+                "command": "headless Edge UI smoke test (temporary script)",
+                "passed": true,
+                "notes": "Terrains preview animates, edits persist, map animates and the toggle stops it, no console errors."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 413.15,
+            "verdict": "APPROVE",
+            "summary": "All acceptance criteria are met. I read the diff, ran the four required commands (all exit 0), probed ROM-packing edge cases with a separate script, and drove the built Studio UI in headless Edge against a temporary copy of a project. Export, edit, compile and in-game cycling work for both the repointed vanilla asset and the relocated asset table. I found no critical or major issues, only two minor ones that do not block. Not exercised: launching the real Aseprite program (the open call was stubbed) and native-engine builds. The tree also holds changes the implementor says are not from this task: `projects/forest-ambush`, `.omcl`, and earlier edits in `MapEditorView.ts` (tool shortcuts, tile sheet drag selection). The `projects/forest-ambush` diff also shifted slightly during my review, although my server and browser used only the temporary copy. Stage files selectively when committing.",
+            "acceptance_checks": [
+              {
+                "criterion": "Vanilla FE8 tileset objAnimId animations export to indexed 16-color sheet.png + tileanim.json and compile back pixel-exact.",
+                "passed": true,
+                "evidence": "`python tools/test_tileanim.py` reports 17 vanilla tileset animations round-trip pixel-exact. The test checks PNG colour type 3, PLTE and tRNS chunks, 16 colours, and byte equality of tiles, durations and sizes against the ROM. My own probe re-saved a sheet as RGBA and all 16 frames still loaded identically."
+              },
+              {
+                "criterion": "Editing sheet.png pixels, frame count, or frame durations compiles cleanly into MyHack.gba and MyHack.bps.",
+                "passed": true,
+                "evidence": "The live test builds a sheet with painted pixels, 3 frames instead of 16, and durations 10/23/45, and its BPS patch reproduces the ROM. My probe built four animations together (chapter, tileset, vanilla replacement, draft): chapter 0 got asset 236, the other 14 tileset 1 chapters got 237, vanilla asset 5 was repointed, the draft was not assigned, and the BPS round trip passed. A bad sheet height, a junk PNG, a missing PNG and a duplicate target each gave a clear BuildError."
+              },
+              {
+                "criterion": "Live libmgba test (python tools/test_tileanim.py) confirms custom animated tiles load into VRAM and cycle frames on the map in-game.",
+                "passed": true,
+                "evidence": "Exit 0. For both the replace and tileset targets, 3 custom frames were seen in VRAM at 0x0600A000, cycling every [10, 23, 45] ticks, and the on-screen map changed with the frames (magenta pixels 2502 / 3 / 3)."
+              },
+              {
+                "criterion": "Terrains & Tilesets has a working Animated Tiles section (live preview, palette bank picker, frame durations, Export/Edit in Aseprite, New/Clone, Reload, Reset), and Map Editor has a working Animate Tiles preview toggle.",
+                "passed": true,
+                "evidence": "Checked in headless Edge on the built UI with a temporary project. The strip preview showed 7 distinct frames in 2.5 s. The bank picker, a duration edit (77), adding and removing a frame, Export (anim5, with the Aseprite open request stubbed), clone (anim_custom_1), Reload and Reset all worked, with server state confirmed for the edits. In the Map Editor, Animate Tiles was on by default; the map canvas showed 7 distinct frames with it on and 1 with it off. No console errors in the run that covered Reset and the Map Editor."
+              },
+              {
+                "criterion": "python tools/test_tileanim.py, python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "I ran all four and each exited 0. test_server.py: 35 tests OK in 190 s, including test_tile_anim_pipeline. build_rom.py wrote MyHack.gba and MyHack.bps, with custom_tile_anims recorded in hooks.json (empty for the default project). The Studio build passed tsc and vite."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "tools/build_rom.py",
+                "description": "Native-engine builds skip animations targeted at a tileset or chapter without any message. The manifest entry has no assetId, while Studio still previews the custom animation, so a user of Test in Native Engine sees vanilla tiles with no explanation.",
+                "required_fix": "Optional follow-up: show a warning in the native build output or in the Studio 'Used by' control when a tileset or chapter target is skipped."
+              },
+              {
+                "severity": "minor",
+                "file": "studio/src/views/MapEditorView.ts",
+                "description": "In currentAnimation(), the image.decode() Promise.all has no rejection handler. If a frame fails to decode, the result is an unhandled rejection and the map stays static with no message.",
+                "required_fix": "Optional follow-up: pass the existing `fail` handler as the rejection callback of that promise."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1136.05
     }
   ]
 }

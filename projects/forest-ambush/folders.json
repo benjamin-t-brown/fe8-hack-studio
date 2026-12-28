@@ -17,6 +17,12 @@
       "name": "Portal Crossing",
       "kind": "asset",
       "parentId": null
+    },
+    {
+      "id": "map_my7s3imx",
+      "name": "Prologue",
+      "kind": "asset",
+      "parentId": null
     }
   ],
   "scripts": [

@@ -27,6 +27,7 @@ import fe8_banim  # noqa: E402
 import fe8_effects  # noqa: E402
 import fe8_features  # noqa: E402
 import fe8_gfx  # noqa: E402
+import fe8_tileanim  # noqa: E402
 import rpgscript_fe8  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1982,6 +1983,10 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     # Before the chapters: triggers check the terrain under them.
     tileset_configs = build_tileset_configs(rom, project, terrains)
     tileset_palettes = build_tileset_palettes(rom, project)
+    try:
+        custom_tile_anims, tile_anim_slots = fe8_tileanim.build(rom, project)
+    except fe8_tileanim.TileAnimError as error:
+        raise BuildError(str(error))
     custom_portraits = build_portraits(rom, project)
     custom_sprites = build_sprites(rom, project)
     custom_moving_sprites = build_moving_sprites(rom, project)
@@ -2020,6 +2025,13 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     mechanics.install_intercept()
     enabled_features = build_features(rom, campaign)
     mechanics.write_config()
+    # Last: it copies the asset table with everything the steps above repointed. The native
+    # engine does not follow a relocated table, so it keeps each chapter's own animation.
+    if not native:
+        try:
+            fe8_tileanim.finalize(rom, tile_anim_slots, _repoint_table_refs)
+        except fe8_tileanim.TileAnimError as error:
+            raise BuildError(str(error))
     patch = make_bps(base, bytes(rom.data))
     if (playtest or boot_chapter is not None) and "defaultFastConfig" not in enabled_features:
         playtest_config(rom)
@@ -2054,6 +2066,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "custom_moving_sprites": custom_moving_sprites,
         "custom_battle_anims": custom_battle_anims,
         "custom_effects": custom_effects,
+        "custom_tile_anims": custom_tile_anims,
         "custom_characters": character_manifest["characters"],
         "custom_classes": class_manifest["classes"],
         "features": enabled_features,

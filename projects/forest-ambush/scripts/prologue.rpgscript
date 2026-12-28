@@ -1,3 +1,49 @@
 // Helper script: run it with +:prologue()
-@prologue
-  
+@prologue1
+  // Load a map with Orion running to the north
+  Orion: "This isn't looking good, old boy.  They're gaining on us."
+  // Orion runs to the north and two guards spawn
+  Guard: "He went this way!"
+  +clearPortraits()
+  // Orion gallops to a side passage ahead of the guards and stops at a locked door
+  Orion: "They've locked all the entrances..."
+  Orion: "What's over there?"
+  // Camera pans to the cart where Grant, Sinead, Brynne, and Gavin are
+  // Brynne and Gavin move a box to the cart and walk away
+  Orion: "It'll have to do."
+  Orion: "Sorry about this, lad, but I'll have to leave you here."
+  // Orion dismounts and sends his horse ahead of him
+  Guard: "There he goes!  After him!"
+  // They gallop past Orion who is hiding in an alley
+  // Orion runs around the corner and hides himself in the cart, unseen
+
+@prologue2
+  // Camera pans to the family
+  Whelan: "Got all the cargo in the cart?"
+  Brynne: "Yes, Father."
+  Whelan: "Then let's get going!  To your positions!"
+  // He runs around the cart twice with a lot of energy
+  Whelan: "Where is my bodyguard!"
+  Gavin: "She's over there, talking to that priest."
+  // Camera pans up to Sinead and a priest
+  Sinead: "Thanks for keeping the gate open."
+  Sinead: "This is for your trouble."
+  // Lost 5000 gold
+  Sinead: "I don't know what caused such a fuss in the Temple."
+  Sinead: "But I don't want to be here to find out."
+  Priest: "The Chantry gladly accepts your donation."
+  // Priest looks down
+  Priest: "Such a lovely family you have here."
+  Sinead: "They aren't mine."
+  Sinead: "I'm doing their dad a favor."
+  Priest: "But of course. I'd hate to presume anything."
+  Priest: "Do stay safe on the roads in the north."
+  Priest: "Word is that there are Chixans in the woods."
+  Sinead: ""
+  // Sinead walks back to the cart
+  // Camera pans to see the whole family and the cart
+  Whelan: "Ahh! My bodyguard! Where have you been!  We must be going."
+  // Whelan runs to the other side of the cart
+  Brynne: "What were you saying to that priest?"
+  Sinead: "Don't worry about it.  Let's get out of here."
+  // The famly gets in formation and slowly moves out

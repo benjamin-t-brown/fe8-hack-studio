@@ -2,7 +2,7 @@
  * Terrains & Tilesets: terrain stats and movement costs, metatile -> terrain
  * painting and custom auto-tile brushes. Every change is saved immediately.
  */
-import { api, assetUrl, TerrainOverride, TerrainsData, TerrainStats, TilesetConfig, TilesetInfo, TilesetPalette } from "../api";
+import { api, assetUrl, TerrainOverride, TileAnimDoc, TileAnimFrames, TileAnimList, TerrainsData, TerrainStats, TilesetConfig, TilesetInfo, TilesetPalette } from "../api";
 import { Brush, EAST, neighbourMask, NORTH, SOUTH, WEST } from "../autotile";
 import { drawMetatile, dropImages, loadImage, terrainColour } from "../components/MapCanvas";
 import { feTilesetPicker } from "../components/TilesetPicker";
@@ -28,6 +28,9 @@ const ui = {
   overlay: true,
   brush: "",
   bank: 0,
+  /** Selected entry of the Animated Tiles section and the preview bank of vanilla ones. */
+  anim: "",
+  animBank: {} as Record<number, number>,
   swatch: 1,
   rampStart: 1,
   rampEnd: 4,
@@ -128,6 +131,9 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
   Object.assign(ui, loadViewState(slug, "terrains", { ...ui }));
   let current: TilesetData | null = null;
   let currentPalette: TilesetPalette | null = null;
+  let animList: TileAnimList | null = null;
+  let animFrames: { key: string; data: TileAnimFrames } | null = null;
+  let animLoading = "";
   let copiedBank: string[] | null = null;
   let paletteRev = Date.now();
   /** Brush slot (N/E/S/W mask) that the next sheet click fills; null paints terrain. */
@@ -583,7 +589,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
         label,
       );
     const changed = Object.keys(config.terrain).length;
-    return el(
+    const grid = el(
       "div",
       { class: "fe-terrains-grid fe-terrains-grid--tiles" },
       feWindow(`Tileset ${current.id}`, [
@@ -616,6 +622,260 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       ]),
       feWindow("Auto-Tile Brushes", brushPanel()),
     );
+    return el("div", { class: "showcase-col", style: "gap: 10px;" }, grid, animPanel());
+  };
+
+  // ---------- Animated tiles (Tilesets tab) ----------
+
+  /** A vanilla animation of the tileset ("v:<objAnimId>") or one of the project's (its id). */
+  const animEntries = (): Array<{ key: string; label: string; doc: TileAnimDoc | null; objAnimId?: number }> => {
+    if (!animList) return [];
+    const active = tileset();
+    const vanilla = animList.tilesets.find((t) => t.tileset === active.id)?.objAnimIds ?? [];
+    const uses = ({ target, tileset: home }: TileAnimDoc) =>
+      target
+        ? target.tileset === active.id ||
+          vanilla.some((v) => v.objAnimId === target.objAnimId) ||
+          (target.chapter !== undefined && active.chapters.includes(target.chapter))
+        : home === active.id;
+    return [
+      ...vanilla.map((v) => ({ key: `v:${v.objAnimId}`, label: `Vanilla ${v.objAnimId}`, doc: null, objAnimId: v.objAnimId })),
+      ...animList.anims.filter(uses).map((doc) => ({ key: doc.id, label: `${doc.name} ★`, doc })),
+    ];
+  };
+
+  const loadAnims = async () => {
+    animList = await api.listTileAnims(slug);
+    animFrames = null;
+  };
+
+  /** Run a tile animation change after the pending saves, then reload from the server. */
+  const animTask = (work: () => Promise<unknown>) =>
+    queue(async () => {
+      try {
+        await work();
+      } finally {
+        await loadAnims();
+      }
+    });
+
+  const openSheet = async (doc: TileAnimDoc) => {
+    const opened = await api.openAssetInAseprite(slug, doc.file);
+    showToast(
+      opened.editor === "default"
+        ? `Opened ${doc.file} in default editor (set ASEPRITE_EXE for Aseprite)`
+        : `Opened ${doc.file} in ${opened.editor} — save it, then Reload Preview`,
+      "success",
+    );
+  };
+
+  /** The animated tile strip, playing at 60 ticks per second until it leaves the page. */
+  const animCanvas = ({ frames, tilesPerFrame }: TileAnimFrames) => {
+    const height = (tilesPerFrame / 32) * 8;
+    const canvas = el("canvas", {
+      class: "fe-sprite",
+      width: "256",
+      height: String(height),
+      style: `width: 512px; max-width: 100%; image-rendering: pixelated; background: #101830;`,
+    });
+    const context = canvas.getContext("2d")!;
+    const images = frames.map((f) => Object.assign(new Image(), { src: f.image }));
+    const total = frames.reduce((sum, f) => sum + f.duration, 0);
+    const step = () => {
+      if (!canvas.isConnected) return;
+      let tick = Math.floor((performance.now() * 60) / 1000) % total;
+      const at = frames.findIndex((f) => (tick -= f.duration) < 0);
+      if (images[at].complete && images[at].naturalWidth) {
+        context.clearRect(0, 0, 256, height);
+        context.drawImage(images[at], 0, 0);
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    return canvas;
+  };
+
+  const newAnimModal = (selected: TileAnimDoc | null) => {
+    const active = tileset();
+    let n = 1;
+    while (animList!.anims.some((a) => a.id === `anim_custom_${n}`)) n++;
+    const id = el("input", { class: "fe-input" });
+    id.value = `anim_custom_${n}`;
+    const own = animList!.tilesets.find((t) => t.tileset === active.id)?.objAnimIds ?? [];
+    const sources: Array<[string, string]> = [
+      ...(selected ? [[`c:${selected.id}`, `Clone ${selected.name}`] as [string, string]] : []),
+      ...animList!.vanilla
+        .slice()
+        .sort((a, b) => Number(own.some((o) => o.objAnimId === b.objAnimId)) - Number(own.some((o) => o.objAnimId === a.objAnimId)))
+        .map((v): [string, string] => [`v:${v.objAnimId}`, `Vanilla animation ${v.objAnimId} (${v.frames.length} frames)`]),
+      ["static", "This tileset's static tiles (2 frames)"],
+    ];
+    let source = !selected && !own.length ? "static" : sources[0][0];
+    showConfirmModal(
+      "New Custom Tile Animation",
+      [field("Id", id), field("Start from", select(sources, source, (v) => (source = v)))],
+      {
+        onOkay: () =>
+          animTask(async () => {
+            const made = await api.newTileAnim(slug, {
+              id: id.value.trim(),
+              tileset: active.id,
+              ...(source.startsWith("c:") ? { clone: source.slice(2) } : {}),
+              ...(source.startsWith("v:") ? { source: Number(source.slice(2)) } : {}),
+            });
+            ui.anim = made.id;
+          }),
+      },
+    );
+  };
+
+  const animPanel = (): HTMLElement => {
+    const title = "Animated Tiles";
+    if (!animList) {
+      void loadAnims().then(() => root.isConnected && render(), fail);
+      return feWindow(title, [note("Loading…")]);
+    }
+    const active = tileset();
+    const entries = animEntries();
+    const entry = entries.find((e) => e.key === ui.anim) ?? entries[0];
+    const doc = entry?.doc ?? null;
+    const own = animList.tilesets.find((t) => t.tileset === active.id)?.objAnimIds ?? [];
+    const tabs = row(
+      ...entries.map((e) =>
+        tabButton(e.label, e.key === entry.key, () => {
+          ui.anim = e.key;
+          render();
+        }),
+      ),
+    );
+    const create = feButton("+ New Custom Tile Anim", { variant: "gold", onClick: () => newAnimModal(doc) });
+    const reload = feButton("Reload Preview", {
+      variant: "saphryn",
+      onClick: () => animTask(async () => {}),
+    });
+    if (!entry) {
+      return feWindow(title, [note("This tileset has no animated tiles. A new animation replaces tiles 0x100 and up of its graphics."), row(create, reload)]);
+    }
+
+    const bankKey = doc ? doc.paletteBank : ui.animBank[active.id];
+    const key = `${active.id}:${entry.key}:${bankKey ?? "auto"}`;
+    const frames = animFrames?.key === key ? animFrames.data : null;
+    if (!frames && !doc?.error && animLoading !== key) {
+      animLoading = key;
+      void api
+        .getTileAnimFrames(slug, { tileset: active.id, id: doc?.id, objAnimId: entry.objAnimId, bank: bankKey })
+        .then((result) => {
+          animFrames = { key, data: result };
+          if (root.isConnected) render();
+        }, fail)
+        .finally(() => (animLoading = ""));
+    }
+
+    const durations =
+      doc?.frames ?? animList.vanilla.find((v) => v.objAnimId === entry.objAnimId)?.frames ?? [];
+    const putFrames = (next: Array<{ duration: number; from?: number }>) =>
+      animTask(() => api.putTileAnim(slug, doc!.id, { frames: next }));
+    const kept = () => doc!.frames.map((f, from) => ({ duration: f.duration, from }));
+    const durationInputs = el(
+      "div",
+      { class: "showcase-row", style: "gap: 6px; flex-wrap: wrap;" },
+      ...durations.map((f, i) => {
+        const input = textInput(f.duration, (v) => {
+          const next = kept();
+          next[i].duration = Math.max(2, Math.min(600, Math.round(Number(v)) || 2));
+          putFrames(next);
+        }, "number");
+        input.min = "2";
+        input.max = "600";
+        input.disabled = !doc;
+        input.style.width = "70px";
+        return el(
+          "div",
+          { class: "showcase-col", style: "gap: 2px; align-items: center;" },
+          el("span", { class: "fe-label" }, `#${i}`),
+          input,
+          doc
+            ? feButton("✕", {
+                variant: "icon",
+                title: `Remove frame ${i}`,
+                disabled: durations.length === 1,
+                onClick: () => putFrames(kept().filter((_, at) => at !== i)),
+              })
+            : null,
+        );
+      }),
+    );
+
+    const bank = doc ? doc.paletteBank : (frames?.paletteBank ?? 0);
+    const bankSelect = select(
+      Array.from({ length: 10 }, (_, i): [string, string] => [String(i), `Bank ${i}`]),
+      String(bank),
+      (v) => {
+        if (doc) animTask(() => api.putTileAnim(slug, doc.id, { paletteBank: Number(v) }));
+        else {
+          ui.animBank[active.id] = Number(v);
+          render();
+        }
+      },
+    );
+
+    const edit = feButton("Export / Edit in Aseprite", {
+      variant: "primary",
+      onClick: () =>
+        animTask(async () => {
+          let target = doc;
+          if (!target) {
+            target = await api.exportTileAnim(slug, entry.objAnimId!, active.id);
+            ui.anim = target.id;
+          }
+          await openSheet(target);
+        }),
+    });
+
+    let use: Child = null;
+    if (doc) {
+      const options: Array<[string, string]> = [
+        ["", "Draft (not used in game)"],
+        ...own.map((v): [string, string] => [`objAnimId:${v.objAnimId}`, `Replace vanilla animation ${v.objAnimId}`]),
+        [`tileset:${active.id}`, `All chapters of tileset ${active.id}`],
+        ...active.chapters.map((c): [string, string] => [`chapter:${c}`, `ROM chapter slot ${c} only`]),
+      ];
+      const current = doc.target ? Object.entries(doc.target)[0].join(":") : "";
+      if (!options.some(([v]) => v === current)) options.push([current, current]);
+      use = field(
+        "Used by",
+        select(options, current, (v) => {
+          const [kind, value] = v.split(":");
+          animTask(() => api.putTileAnim(slug, doc.id, { target: v ? { [kind]: Number(value) } : null }));
+        }),
+      );
+    }
+
+    return feWindow(title, [
+      tabs,
+      doc?.error ? el("div", { class: "fe-warning" }, doc.error) : null,
+      frames ? animCanvas(frames) : note(doc?.error ? "Fix sheet.png, then Reload Preview." : "Loading preview…"),
+      row(el("span", { class: "fe-label" }, "Palette bank"), bankSelect),
+      el("div", { class: "fe-label" }, "Frame durations (60fps ticks)"),
+      durationInputs,
+      doc
+        ? row(feButton("+ Frame", { onClick: () => putFrames([...kept(), { duration: doc.frames[doc.frames.length - 1]?.duration ?? 30 }]) }))
+        : note("Vanilla animation: Export it to edit pixels, frames and durations."),
+      use,
+      row(
+        edit,
+        create,
+        reload,
+        feButton("Reset", {
+          variant: "danger",
+          disabled: !doc,
+          onClick: () =>
+            showConfirmModal("Delete Custom Tile Animation?", [el("p", {}, `Delete tile_anims/${doc!.id}? The game uses the vanilla tiles again.`)], {
+              onOkay: () => animTask(() => api.deleteTileAnim(slug, doc!.id)),
+            }),
+        }),
+      ),
+    ]);
   };
 
   // ---------- Palettes tab ----------
@@ -869,6 +1129,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       slot = null;
       current = null;
       currentPalette = null;
+      animList = null;
       render();
     };
     const body = ui.tab === "terrains" ? terrainsTab() : ui.tab === "tilesets" ? tilesetsTab() : palettesTab();

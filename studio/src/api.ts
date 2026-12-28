@@ -469,6 +469,51 @@ export class ApiError extends Error {
   }
 }
 
+export interface TileAnimTarget {
+  objAnimId?: number;
+  tileset?: number;
+  chapter?: number;
+}
+
+/** A project animation of the map tiles (projects/<slug>/tile_anims/<id>/). */
+export interface TileAnimDoc {
+  id: string;
+  name: string;
+  file: string;
+  path: string;
+  error: string | null;
+  /** Vanilla objAnimId it was made from. */
+  source: number | null;
+  tileset: number | null;
+  /** Null: a draft that is not used in game. */
+  target: TileAnimTarget | null;
+  tilesPerFrame: number;
+  paletteBank: number;
+  /** Durations in 60fps ticks. */
+  frames: Array<{ duration: number }>;
+}
+
+export interface TileAnimList {
+  anims: TileAnimDoc[];
+  vanilla: Array<{ objAnimId: number; tilesPerFrame: number; frames: Array<{ duration: number }> }>;
+  tilesets: Array<{ tileset: number; objAnimIds: Array<{ objAnimId: number; chapters: number[] }> }>;
+}
+
+export interface TileAnimFrames {
+  paletteBank: number;
+  tilesPerFrame: number;
+  frames: Array<{ duration: number; image: string }>;
+}
+
+/** The animated metatiles of a map: each image is laid out like the tileset sheet. */
+export interface TileAnimPreview {
+  objAnimId: number;
+  source: string | null;
+  error: string | null;
+  metatiles: number[];
+  frames: Array<{ duration: number; image: string }>;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api${path}`, {
     method,
@@ -627,6 +672,35 @@ export const api = {
   },
   launchNative: (slug: string, chapter?: string | null) =>
     request<NativeLaunch>("POST", `${project(slug)}/launch-native`, chapter ? { chapter } : {}),
+  listTileAnims: (slug: string) => request<TileAnimList>("GET", `${project(slug)}/tile-anims`),
+  exportTileAnim: (slug: string, objAnimId: number, tileset: number, overwrite = false) =>
+    request<TileAnimDoc>("POST", `${project(slug)}/tile-anims/export`, { objAnimId, tileset, overwrite }),
+  newTileAnim: (slug: string, body: { id: string; tileset: number; source?: number; clone?: string; name?: string }) =>
+    request<TileAnimDoc>("POST", `${project(slug)}/tile-anims`, body),
+  putTileAnim: (
+    slug: string,
+    id: string,
+    body: {
+      name?: string;
+      target?: TileAnimTarget | null;
+      paletteBank?: number;
+      frames?: Array<{ duration: number; from?: number }>;
+    },
+  ) => request<TileAnimDoc>("PUT", `${project(slug)}/tile-anims/${id}`, body),
+  deleteTileAnim: (slug: string, id: string) => request<{ deleted: string }>("DELETE", `${project(slug)}/tile-anims/${id}`),
+  getTileAnimFrames: (slug: string, query: { tileset: number; id?: string; objAnimId?: number; bank?: number }) =>
+    request<TileAnimFrames>(
+      "GET",
+      `${project(slug)}/tile-anims/frames?${Object.entries(query)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => `${key}=${value}`)
+        .join("&")}`,
+    ),
+  getTileAnimPreview: (slug: string, tileset: number, chapter?: number) =>
+    request<TileAnimPreview>(
+      "GET",
+      `${project(slug)}/tile-anims/preview?tileset=${tileset}${chapter === undefined ? "" : `&chapter=${chapter}`}`,
+    ),
   getProjectTilesets: (slug: string) =>
     request<Array<TilesetInfo & { terrain: number[] }>>("GET", `${project(slug)}/tilesets`),
   getBrushes: (slug: string, tileset: number) => request<Brush[]>("GET", `${project(slug)}/tilesets/${tileset}/brushes`),

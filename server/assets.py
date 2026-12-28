@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import fe8_banim  # noqa: E402
 import fe8_effects  # noqa: E402
 import fe8_gfx  # noqa: E402
+import fe8_tileanim  # noqa: E402
 import rom_assets  # noqa: E402
 from storage import NotFound, ProjectError, read_json, require_object, write_json
 
@@ -214,6 +215,10 @@ def _class_id(body):
     if value is not None and (type(value) is not int or not 1 <= value <= 127):
         raise ProjectError("classId must be 1..127")
     return value
+
+
+def _png_url(data):
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
 def _clean_name(value, fallback):
@@ -1204,6 +1209,285 @@ class AssetsMixin:
         result["images"] = ["data:image/png;base64," + base64.b64encode(p).decode("ascii")
                             for p in result["images"]]
         return result
+
+    # ---------- Animated map tiles (projects/<slug>/tile_anims/<id>/) ----------
+
+    def _anim_dir(self, slug, anim_id):
+        if not isinstance(anim_id, str) or not fe8_tileanim.ID_PATTERN.fullmatch(anim_id):
+            raise ProjectError("animation id must be 1..32 lower-case letters, digits, '-' or '_'")
+        return self.path(slug) / "tile_anims" / anim_id
+
+    def _anim_info(self, directory, anim_id):
+        if not (directory / "tileanim.json").is_file():
+            raise NotFound(f"no tile animation {anim_id!r}")
+        try:
+            return fe8_tileanim.load_info(directory)
+        except fe8_tileanim.TileAnimError as error:
+            raise ProjectError(str(error))
+
+    def _anim_summary(self, slug, anim_id):
+        """tileanim.json plus paths; "error" says why the current files would not build."""
+        directory = self._anim_dir(slug, anim_id)
+        summary = {"id": anim_id, "file": f"tile_anims/{anim_id}/sheet.png",
+                   "path": str((directory / "sheet.png").resolve()), "error": None, "name": anim_id,
+                   "source": None, "tileset": None, "target": None, "tilesPerFrame": 0,
+                   "paletteBank": 0, "frames": []}
+        try:
+            info = self._anim_info(directory, anim_id)
+            summary.update({k: info[k] for k in ("name", "source", "tileset", "target",
+                                                "tilesPerFrame", "paletteBank", "frames") if k in info})
+            # The sheet decides the frame count.
+            summary["frames"] = [{"duration": t} for t, _ in fe8_tileanim.load(directory)[1]]
+        except (ProjectError, fe8_tileanim.TileAnimError) as error:
+            summary["error"] = str(error)
+        return summary
+
+    def _tileset_palette160(self, slug, tileset_id):
+        """The project's colours for a tileset, or None when it keeps the vanilla ones."""
+        stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+        custom = stored.get("palette")
+        return tuple(custom) if isinstance(custom, list) and len(custom) == 160 else None
+
+    def _anim_tileset(self, slug, tileset_id):
+        """(tileset entry, 160 BGR555 colours as the project has them)."""
+        data = rom_assets.load().data
+        if type(tileset_id) is not int:
+            raise ProjectError("tileset must be an integer")
+        try:
+            entry = fe8_tileanim.tileset(data, tileset_id)
+        except fe8_tileanim.TileAnimError as error:
+            raise NotFound(str(error))
+        return entry, self._tileset_palette160(slug, tileset_id) or fe8_tileanim.tileset_palette(data, entry)
+
+    def list_tile_anims(self, slug):
+        with self.lock:
+            data = rom_assets.load().data
+            ids = fe8_tileanim.anim_dirs(self.path(slug))
+            return {
+                "anims": [self._anim_summary(slug, i) for i in ids],
+                "vanilla": [{"objAnimId": i, "tilesPerFrame": len(frames[0][1]) // 32,
+                             "frames": [{"duration": t} for t, _ in frames]}
+                            for i in fe8_tileanim.vanilla_anim_ids(data)
+                            for frames in [fe8_tileanim.vanilla_frames(data, i)]],
+                "tilesets": [{"tileset": t["id"],
+                              "objAnimIds": [{"objAnimId": i, "chapters": chapters} for i, chapters
+                                             in fe8_tileanim.tileset_anim_ids(data, t["id"]).items()]}
+                             for t in fe8_tileanim.tilesets(data)],
+            }
+
+    def _anim_targets(self, slug, skip):
+        """(directory, tileanim.json) of the other animations."""
+        for other, directory in fe8_tileanim.anim_dirs(self.path(slug)).items():
+            if other != skip:
+                try:
+                    yield directory, fe8_tileanim.load_info(directory)
+                except fe8_tileanim.TileAnimError:
+                    continue  # reported by its own summary
+
+    def _clear_anim_target(self, slug, target, keep):
+        """Only one animation may take a target."""
+        for directory, info in self._anim_targets(slug, keep):
+            if info.get("target") == target:
+                info["target"] = None
+                fe8_tileanim.save_info(directory, info)
+
+    def export_tile_anim(self, slug, data):
+        """Export a vanilla objAnimId as `anim<id>`. Existing edits are kept unless overwrite."""
+        body = require_object(data)
+        anim, overwrite = body.get("objAnimId"), body.get("overwrite") is True
+        with self.lock:
+            rom = rom_assets.load().data
+            if type(anim) is not int or anim not in fe8_tileanim.vanilla_anim_ids(rom):
+                raise ProjectError(f"no vanilla tile animation {anim!r}")
+            tileset_id = body.get("tileset")
+            if tileset_id is None:
+                tileset_id = next(t["id"] for t in fe8_tileanim.tilesets(rom)
+                                  if anim in fe8_tileanim.tileset_anim_ids(rom, t["id"]))
+            entry, palette = self._anim_tileset(slug, tileset_id)
+            anim_id = f"anim{anim}"
+            directory = self._anim_dir(slug, anim_id)
+            if overwrite or not (directory / "tileanim.json").is_file():
+                frames = fe8_tileanim.vanilla_frames(rom, anim)
+                target = {"objAnimId": anim}
+                taken = any(info.get("target") == target for _, info in self._anim_targets(slug, anim_id))
+                fe8_tileanim.create(
+                    directory, frames, name=f"Animation {anim}", source=anim, tileset_id=tileset_id,
+                    palette160=palette, target=None if taken else target,
+                    bank=fe8_tileanim.default_bank(rom, entry, len(frames[0][1]) // 32))
+                self._touch(self.path(slug))
+            return self._anim_summary(slug, anim_id)
+
+    def new_tile_anim(self, slug, data):
+        """Create a draft animation: a copy of another one ("clone": id), of a vanilla one
+        ("source": objAnimId) or of the tileset's own static tiles."""
+        body = require_object(data)
+        anim_id, clone, source = body.get("id"), body.get("clone"), body.get("source")
+        with self.lock:
+            directory = self._anim_dir(slug, anim_id)
+            if directory.exists() or re.fullmatch(r"anim\d+", anim_id):
+                raise ProjectError(f"animation {anim_id!r} already exists or is a reserved name")
+            rom = rom_assets.load().data
+            entry, palette = self._anim_tileset(slug, body.get("tileset"))
+            bank = None
+            try:
+                if clone is not None:
+                    info, frames = fe8_tileanim.load(self._anim_dir(slug, clone))
+                    source, bank = info.get("source"), info["paletteBank"]
+                elif source is not None:
+                    frames = fe8_tileanim.vanilla_frames(rom, source)
+                else:
+                    start = fe8_tileanim.FIRST_TILE * 32
+                    strip = fe8_tileanim.tileset_gfx(rom, entry)[start:start + 64 * 32].ljust(64 * 32, b"\0")
+                    frames = [(30, strip), (30, strip)]
+            except fe8_tileanim.TileAnimError as error:
+                raise ProjectError(str(error))
+            if bank is None:
+                bank = fe8_tileanim.default_bank(rom, entry, len(frames[0][1]) // 32)
+            fe8_tileanim.create(directory, frames, name=_clean_name(body.get("name"), anim_id),
+                                source=source, tileset_id=entry["id"], palette160=palette, bank=bank)
+            self._touch(self.path(slug))
+            return self._anim_summary(slug, anim_id)
+
+    def put_tile_anim(self, slug, anim_id, data):
+        """Edit name, target, paletteBank and frames.
+
+        frames is the whole new list of {"duration", "from"?}: "from" is the current
+        frame whose pixels it takes (default: the frame at the same position, or the last).
+        """
+        require_object(data)
+        unknown = sorted(set(data) - {"name", "target", "paletteBank", "frames"})
+        if unknown:
+            raise ProjectError(f"unknown tile animation field {unknown[0]!r}")
+        with self.lock:
+            directory = self._anim_dir(slug, anim_id)
+            info = self._anim_info(directory, anim_id)
+            previous = {name: (directory / name).read_bytes() for name in ("tileanim.json", "sheet.png")
+                        if (directory / name).is_file()}
+            try:
+                if "name" in data:
+                    info["name"] = _clean_name(data["name"], anim_id)
+                if "target" in data:
+                    fe8_tileanim.check_target(data["target"])
+                    info["target"] = data["target"]
+                pixels = None
+                if "frames" in data or "paletteBank" in data:
+                    current = fe8_tileanim.load(directory)[1]
+                    pixels = [gfx for _, gfx in current]
+                    info["frames"] = [{"duration": t} for t, _ in current]
+                if "frames" in data:
+                    frames = data["frames"]
+                    if not isinstance(frames, list) or not all(isinstance(f, dict) for f in frames):
+                        raise ProjectError("frames must be a list of objects")
+                    picked = [f.get("from", min(n, len(pixels) - 1)) for n, f in enumerate(frames)]
+                    if not all(type(i) is int and 0 <= i < len(pixels) for i in picked):
+                        raise ProjectError("frame \"from\" must name an existing frame")
+                    pixels = [pixels[i] for i in picked]
+                    info["frames"] = [{"duration": f.get("duration")} for f in frames]
+                if "paletteBank" in data:
+                    bank = data["paletteBank"]
+                    if type(bank) is not int or not 0 <= bank < 10:
+                        raise ProjectError("paletteBank must be 0..9")
+                    palette = self._anim_tileset(slug, info.get("tileset"))[1]
+                    info.update(paletteBank=bank, colors=list(palette[bank * 16:bank * 16 + 16]))
+                fe8_tileanim.save_info(directory, info)
+                fe8_tileanim.load_info(directory)
+                if pixels is not None:
+                    fe8_tileanim.write_sheet(directory, pixels, info["colors"])
+                if info.get("target") and "target" in data:
+                    self._check_anim_target(info["target"])
+            except (ProjectError, fe8_tileanim.TileAnimError) as error:
+                for name, content in previous.items():
+                    (directory / name).write_bytes(content)
+                raise ProjectError(str(error))
+            if data.get("target"):
+                self._clear_anim_target(slug, data["target"], anim_id)
+            self._touch(self.path(slug))
+            return self._anim_summary(slug, anim_id)
+
+    @staticmethod
+    def _check_anim_target(target):
+        rom = rom_assets.load().data
+        (kind, value), = target.items()
+        if kind == "objAnimId" and value not in fe8_tileanim.vanilla_anim_ids(rom):
+            raise ProjectError(f"no vanilla tile animation {value}")
+        if kind == "tileset":
+            fe8_tileanim.tileset(rom, value)
+        if kind == "chapter" and not 0 <= value < fe8_tileanim.CHAPTER_COUNT:
+            raise ProjectError(f"no ROM chapter {value}")
+
+    def delete_tile_anim(self, slug, anim_id):
+        with self.lock:
+            directory = self._anim_dir(slug, anim_id)
+            if not directory.is_dir():
+                raise NotFound(f"no tile animation {anim_id!r}")
+            shutil.rmtree(directory)
+            self._touch(self.path(slug))
+            return {"deleted": anim_id}
+
+    def tile_anim_frames(self, slug, tileset_id, anim_id=None, obj_anim_id=None, bank=None):
+        """Tile strip frames of a project (`anim_id`) or vanilla animation in a tileset's bank."""
+        with self.lock:
+            rom = rom_assets.load().data
+            entry, palette = self._anim_tileset(slug, tileset_id)
+            try:
+                if anim_id is not None:
+                    directory = self._anim_dir(slug, anim_id)
+                    info = self._anim_info(directory, anim_id)
+                    frames = fe8_tileanim.load(directory)[1]
+                    bank = info["paletteBank"] if bank is None else bank
+                else:
+                    frames = fe8_tileanim.vanilla_frames(rom, obj_anim_id)
+                    if bank is None:
+                        bank = fe8_tileanim.default_bank(rom, entry, len(frames[0][1]) // 32)
+            except fe8_tileanim.TileAnimError as error:
+                raise ProjectError(str(error))
+            if not 0 <= bank < 10:
+                raise ProjectError("bank must be 0..9")
+        colors = palette[bank * 16:bank * 16 + 16]
+        return {"paletteBank": bank, "tilesPerFrame": len(frames[0][1]) // 32,
+                "frames": [{"duration": ticks, "image": _png_url(rom_assets.tile_strip_png(gfx, colors))}
+                           for ticks, gfx in frames]}
+
+    def tile_anim_preview(self, slug, tileset_id, chapter=None):
+        """What the map of a tileset (on ROM slot `chapter`) animates: the animated metatiles
+        per frame, from the project's animation when one applies, else vanilla."""
+        with self.lock:
+            rom = rom_assets.load().data
+            entry, _ = self._anim_tileset(slug, tileset_id)
+            custom = self._tileset_palette160(slug, tileset_id)
+            vanilla = fe8_tileanim.tileset_anim_ids(rom, tileset_id)
+            if chapter is not None and chapter in entry["chapters"]:
+                anim = fe8_tileanim.chapter_anim_id(rom, chapter)
+            else:
+                chapter, anim = None, next(iter(vanilla), 0)
+            found = {(kind, value): (name, directory)
+                     for name, directory in fe8_tileanim.anim_dirs(self.path(slug)).items()
+                     for info in [self._readable_anim(directory)] if info and info.get("target")
+                     for kind, value in info["target"].items()}
+            # Same precedence as the build.
+            match = next((found[key] for key in (("chapter", chapter), ("tileset", tileset_id),
+                                                 ("objAnimId", anim)) if key in found), None)
+            frames, source, problem = None, None, None
+            if match:
+                try:
+                    frames, source = fe8_tileanim.load(match[1])[1], match[0]
+                except fe8_tileanim.TileAnimError as error:
+                    problem = f"{match[0]}: {error}"
+            if frames is None:
+                frames = fe8_tileanim.vanilla_frames(rom, anim) if anim in fe8_tileanim.vanilla_anim_ids(rom) else []
+        metatiles, images = [], []
+        if frames:
+            metatiles, images = rom_assets.tile_anim_overlay(tileset_id, tuple(g for _, g in frames), custom)
+        return {"objAnimId": anim, "source": source, "error": problem, "metatiles": metatiles,
+                "frames": [{"duration": ticks, "image": _png_url(image)}
+                           for (ticks, _), image in zip(frames, images)]}
+
+    @staticmethod
+    def _readable_anim(directory):
+        try:
+            return fe8_tileanim.load_info(directory)
+        except fe8_tileanim.TileAnimError:
+            return None
 
     def open_asset_file(self, slug, data):
         """Open an exported project asset PNG in Aseprite (or default image editor)."""

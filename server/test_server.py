@@ -27,6 +27,7 @@ import campaign  # noqa: E402
 import fe8_banim  # noqa: E402
 import fe8_effects  # noqa: E402
 import fe8_gfx  # noqa: E402
+import fe8_tileanim  # noqa: E402
 import projects  # noqa: E402
 import rom_assets  # noqa: E402
 
@@ -1290,6 +1291,82 @@ assert.equal(grown.tiles[21], 80);
             custom = self.ok("GET", f"{api}/11/frames?mode={mode}")
             self.assertTrue(custom["custom"])
             self.assertEqual(vanilla[mode], pixels(custom), f"mode {mode}")
+
+    def test_tile_anim_pipeline(self):
+        self.ok("POST", "/api/projects", {"name": "Water", "template": "starter"}, 201)
+        api = "/api/projects/water/tile-anims"
+        root = self.dir / "water" / "tile_anims"
+        data = Path(rom_assets.base_rom_path()).read_bytes()
+        self.assertEqual(fe8_tileanim.tilesets(data),
+                         [{k: t[k] for k in ("id", "obj1", "obj2", "palette", "config", "chapters")}
+                          for t in rom_assets.tilesets()])
+        listing = self.ok("GET", api)
+        self.assertEqual(listing["anims"], [])
+        self.assertEqual([v["objAnimId"] for v in listing["vanilla"]], [5, 18, 28, 125, 211])
+        self.assertEqual(listing["tilesets"][0]["objAnimIds"][0]["objAnimId"], 5)
+
+        vanilla = self.ok("GET", f"{api}/frames?tileset=1&objAnimId=5")
+        self.assertEqual((len(vanilla["frames"]), vanilla["tilesPerFrame"]), (16, 128))
+        preview = self.ok("GET", f"{api}/preview?tileset=1")
+        self.assertEqual((preview["objAnimId"], preview["source"], len(preview["frames"])), (5, None, 16))
+        self.assertTrue(preview["metatiles"])
+
+        exported = self.ok("POST", f"{api}/export", {"objAnimId": 5, "tileset": 1})
+        self.assertEqual((exported["id"], exported["target"], exported["error"]),
+                         ("anim5", {"objAnimId": 5}, None))
+        self.assertEqual([g for _, g in fe8_tileanim.load(root / "anim5")[1]],
+                         [g for _, g in fe8_tileanim.vanilla_frames(data, 5)])
+
+        # Durations, palette bank and adding/removing frames.
+        edited = self.ok("PUT", f"{api}/anim5", {"frames": [
+            {"from": 3, "duration": 12}, {"from": 0, "duration": 34}]})
+        self.assertEqual(edited["frames"], [{"duration": 12}, {"duration": 34}])
+        frames = fe8_tileanim.load(root / "anim5")[1]
+        self.assertEqual(frames[0][1], fe8_tileanim.vanilla_frames(data, 5)[3][1])
+        grown = self.ok("PUT", f"{api}/anim5", {"frames": edited["frames"] + [{"duration": 9}]})
+        self.assertEqual(len(grown["frames"]), 3)
+        self.assertEqual(self.ok("PUT", f"{api}/anim5", {"paletteBank": 3})["paletteBank"], 3)
+        self.assertEqual(fe8_tileanim.load(root / "anim5")[1][0], frames[0])  # indices survive
+        before = (root / "anim5" / "tileanim.json").read_bytes()
+        for bad in ({"frames": []}, {"frames": [{"duration": 1}]}, {"paletteBank": 10},
+                    {"target": {"objAnimId": 6}}, {"target": {"tileset": 99}}, {"tilesPerFrame": 32},
+                    {"frames": [{"duration": 5, "from": 7}]}):
+            status, _ = self.request("PUT", f"{api}/anim5", bad)
+            self.assertIn(status, (400, 404), bad)
+            self.assertEqual((root / "anim5" / "tileanim.json").read_bytes(), before, bad)
+
+        # New custom animations: a clone, and one from a tileset without animation.
+        clone = self.ok("POST", api, {"id": "falls", "clone": "anim5", "tileset": 1}, 201)
+        self.assertEqual((clone["target"], len(clone["frames"])), (None, 3))
+        fresh = self.ok("POST", api, {"id": "torch", "tileset": 4}, 201)
+        self.assertEqual((fresh["tilesPerFrame"], len(fresh["frames"]), fresh["error"]), (64, 2, None))
+        self.assertEqual(self.request("POST", api, {"id": "falls", "tileset": 1})[0], 400)
+        self.assertEqual(self.request("POST", api, {"id": "anim9", "tileset": 1})[0], 400)
+        self.ok("PUT", f"{api}/torch", {"target": {"objAnimId": 5}})
+        anims = {a["id"]: a for a in self.ok("GET", api)["anims"]}
+        self.assertIsNone(anims["anim5"]["target"])  # one animation per target
+        self.ok("PUT", f"{api}/falls", {"target": {"tileset": 1}})
+        preview = self.ok("GET", f"{api}/preview?tileset=1&chapter=0")
+        self.assertEqual((preview["source"], len(preview["frames"])), ("falls", 3))
+
+        # The sheet decides the frame count, and it can be opened in the editor.
+        info, frames = fe8_tileanim.load(root / "falls")
+        fe8_tileanim.write_sheet(root / "falls", [g for _, g in frames] * 2, info["colors"])
+        anims = {a["id"]: a for a in self.ok("GET", api)["anims"]}
+        self.assertEqual([f["duration"] for f in anims["falls"]["frames"]], [12, 34, 9, 9, 9, 9])
+        with mock.patch("assets._open_file_in_aseprite", return_value={"opened": True}) as opened:
+            self.ok("POST", "/api/projects/water/assets/open", {"file": "tile_anims/falls/sheet.png"})
+        self.assertEqual(opened.call_args[0][0].name, "sheet.png")
+
+        self.ok("POST", "/api/projects/water/build", {})
+        hooks = json.loads((self.dir / "water" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual({a["id"]: a.get("assetId") for a in hooks["custom_tile_anims"]},
+                         {"anim5": None, "falls": 236, "torch": 5})
+
+        for anim_id in ("anim5", "falls", "torch"):
+            self.ok("DELETE", f"{api}/{anim_id}")
+        self.assertEqual(self.ok("GET", api)["anims"], [])
+        self.assertIsNone(self.ok("GET", f"{api}/preview?tileset=1")["source"])
 
     def test_effect_pipeline(self):
         self.ok("POST", "/api/projects", {"name": "Fx", "template": "starter"}, 201)

@@ -1,12 +1,12 @@
 {
   "activeApp": "cutscene",
   "chapter": "ch03",
-  "map": "ch01",
+  "map": "map_my7s3imx",
   "floor": 0,
   "zoom": 2,
   "pan": {
     "x": 0,
-    "y": 0
+    "y": 4
   },
   "tool": "brush"
 }

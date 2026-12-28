@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import build_rom  # noqa: E402
+import fe8_tileanim  # noqa: E402
 import fe8_banim  # noqa: E402
 
 # File offsets.
@@ -512,6 +513,55 @@ def _render_tileset_png(tileset_id, custom_bgr555=None):
                         colours[bank * 16:bank * 16 + 16],
                         hflip=bool(cell & 0x400), vflip=bool(cell & 0x800), opaque=True)
     return canvas.png()
+
+
+def _colour_list(palette160):
+    """RGBA of a custom 160-colour palette (scaled like _render_tileset_png), or the ROM's."""
+    return [bytes([(c >> shift & 31) * 255 // 31 for shift in (0, 5, 10)] + [255]) for c in palette160]
+
+
+def tile_strip_png(gfx, colors_bgr555):
+    """One frame of a tile animation, 32 tiles wide; colour 0 is transparent."""
+    colours = _colour_list(colors_bgr555)
+    canvas = Canvas(256, (len(gfx) // 32 + 31) // 32 * 8)
+    for tile in range(len(gfx) // 32):
+        canvas.tile(gfx, tile, tile % 32 * 8, tile // 32 * 8, colours)
+    return canvas.png()
+
+
+@lru_cache(maxsize=64)
+def tile_anim_overlay(tileset_id, frames, custom_bgr555=None):
+    """The metatiles that use animated tiles, rendered once per frame.
+
+    `frames` is a tuple of 4bpp strips. Returns (metatile numbers, [512x512 PNG laid
+    out like the tileset sheet, transparent everywhere else]).
+    """
+    entry = next((t for t in tilesets() if t["id"] == tileset_id), None)
+    if entry is None:
+        raise AssetNotFound(f"no tileset {tileset_id}")
+    rom = load()
+    base = fe8_tileanim.tileset_gfx(rom.data, entry)
+    config = rom.graphics(rom.pointer(ASSET_TABLE + 4 * entry["config"]))
+    colours = (_colour_list(custom_bgr555) if custom_bgr555 is not None
+               else rom.palette(rom.pointer(ASSET_TABLE + 4 * entry["palette"]), 160))
+    first = fe8_tileanim.FIRST_TILE
+    end = first + max(len(f) for f in frames) // 32
+    cells = [struct.unpack_from("<4H", config, metatile * 8) for metatile in range(1024)]
+    metatiles = [m for m, quad in enumerate(cells) if any(first <= c & 0x3FF < end for c in quad)]
+    images = []
+    for frame in frames:
+        gfx = bytearray(base).ljust(end * 32, b"\0")
+        gfx[first * 32:first * 32 + len(frame)] = frame
+        canvas = Canvas(512, 512)
+        for metatile in metatiles:
+            for corner, cell in enumerate(cells[metatile]):
+                bank = (cell >> 12) % 10
+                canvas.tile(gfx, cell & 0x3FF,
+                            metatile % 32 * 16 + corner % 2 * 8, metatile // 32 * 16 + corner // 2 * 8,
+                            colours[bank * 16:bank * 16 + 16],
+                            hflip=bool(cell & 0x400), vflip=bool(cell & 0x800), opaque=True)
+        images.append(canvas.png())
+    return metatiles, images
 
 
 @lru_cache(maxsize=64)

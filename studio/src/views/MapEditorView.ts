@@ -33,6 +33,7 @@ import { Cell, drawMetatile, loadImage, MapCanvas, Rect } from "../components/Ma
 import { feTilesetPicker, feTilesetPreview } from "../components/TilesetPicker";
 import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feIconSelect, feWindow, showConfirmModal, showToast } from "../ui/components";
 import { IconName } from "../ui/icons";
+import { loadViewState, saveViewState } from "../ui/persist";
 
 // ---------- Document shapes ----------
 
@@ -139,15 +140,15 @@ interface ProjectData {
 }
 
 type Tool = "select" | "brush" | "rect" | "fill" | "pick" | "unit" | "trigger" | "portal" | "block";
-const TOOLS: Array<{ id: Tool; icon: IconName; title: string }> = [
-  { id: "select", icon: "select", title: "Select / move units" },
-  { id: "brush", icon: "brush", title: "Brush" },
+const TOOLS: Array<{ id: Tool; icon: IconName; title: string; shortcut?: string }> = [
+  { id: "select", icon: "select", title: "Select / move units (M)", shortcut: "m" },
+  { id: "brush", icon: "brush", title: "Brush (B)", shortcut: "b" },
   { id: "rect", icon: "rect", title: "Rect" },
-  { id: "fill", icon: "fill", title: "Fill" },
-  { id: "pick", icon: "pick", title: "Eyedropper" },
-  { id: "unit", icon: "unit", title: "Unit (right-click removes)" },
+  { id: "fill", icon: "fill", title: "Fill (F)", shortcut: "f" },
+  { id: "pick", icon: "pick", title: "Eyedropper (K)", shortcut: "k" },
+  { id: "unit", icon: "unit", title: "Unit (right-click removes) (U)", shortcut: "u" },
   { id: "trigger", icon: "trigger", title: "Trigger (drag an AREA; right-click removes)" },
-  { id: "portal", icon: "portal", title: "Teleporter (click two pads)" },
+  { id: "portal", icon: "portal", title: "Teleporter (click two pads) (P)", shortcut: "p" },
   { id: "block", icon: "block", title: "Push Block" },
 ];
 
@@ -424,9 +425,18 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let tool: Tool = TOOLS.some((t) => t.id === workspace?.tool) ? (workspace!.tool as Tool) : "brush";
   let zoom = Math.min(4, Math.max(1, Math.round(workspace?.zoom || 2)));
   let floorIndex = workspace?.floor ?? 0;
-  let paletteMode: "terrain" | "raw" = "terrain";
+  const savedView = loadViewState(data.slug, "map", {
+    paletteMode: "terrain" as "terrain" | "raw",
+    rawTile: -1,
+    sheetScroll: 0,
+    sheetScrollX: 0,
+    sheetZoom: 1,
+    sheetGrid: false,
+    animate: true,
+  });
+  let paletteMode: "terrain" | "raw" = savedView.paletteMode === "raw" ? "raw" : "terrain";
   let brushId = "road";
-  let rawTile = -1; // defaults to the tileset's plains tile
+  let rawTile = savedView.rawTile; // defaults to the tileset's plains tile
   let inspector: "Selection" | "Units" | "Triggers" | "Meta" = "Selection";
   let showGrid = true;
   let showTriggers = true;
@@ -444,10 +454,14 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let preview: Rect | null = null;
   let dragged: Placement | null = null;
   let stroke: string | null = null;
-  let sheetScroll = 0;
-  let sheetScrollX = 0;
-  let sheetZoom = 1;
-  let sheetGrid = false;
+  let sheetScroll = savedView.sheetScroll;
+  let sheetScrollX = savedView.sheetScrollX;
+  let sheetZoom = savedView.sheetZoom;
+  let sheetGrid = savedView.sheetGrid;
+  let sheetScrollTimer = 0;
+  let animate = savedView.animate !== false;
+  const savePaletteView = () =>
+    saveViewState(data.slug, "map", { paletteMode, rawTile, sheetScroll, sheetScrollX, sheetZoom, sheetGrid, animate });
   let stamp: { width: number; height: number; tiles: number[] } | null = null;
   let pickingRect = false;
   const hiddenWaves = new Set<string>();
@@ -757,11 +771,56 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       pan: { x: viewport.scrollLeft, y: viewport.scrollTop },
     });
     ctx.saveState();
+    savePaletteView();
   };
   viewport.addEventListener("scroll", () => {
     window.clearTimeout(scrollTimer);
     scrollTimer = window.setTimeout(() => root.isConnected && persist(), 500);
   });
+
+  // ----- Animated tiles -----
+  let animation: { key: string; metatiles: Set<number>; images: HTMLImageElement[]; durations: number[] } | null = null;
+  let animationTimer = 0;
+  /** Index of the frame on screen at this moment (60 ticks per second). */
+  const animationClock = (durations: number[]) => {
+    const total = durations.reduce((sum, d) => sum + d, 0);
+    let tick = Math.floor((performance.now() * 60) / 1000) % total;
+    const index = durations.findIndex((d) => (tick -= d) < 0);
+    return { index, left: (-tick * 1000) / 60 };
+  };
+  const tick = () => {
+    window.clearTimeout(animationTimer);
+    if (!root.isConnected || !animate || !animation?.images.length) return;
+    draw();
+  };
+  const currentAnimation = () => {
+    if (!animate) return null;
+    const id = tileset().id;
+    const slot = data.map?.chapter?.rom_chapter;
+    const key = `${id}:${slot ?? ""}`;
+    if (animation?.key !== key) {
+      const loading = (animation = { key, metatiles: new Set<number>(), images: [], durations: [] });
+      api.getTileAnimPreview(data.slug, id, slot).then((result) => {
+        if (animation !== loading) return;
+        if (result.error) showToast(`Tile animation: ${result.error}`, "danger");
+        const images = result.frames.map((f) => Object.assign(new Image(), { src: f.image }));
+        void Promise.all(images.map((image) => image.decode())).then(() => {
+          if (animation !== loading) return;
+          Object.assign(loading, {
+            metatiles: new Set(result.metatiles),
+            images,
+            durations: result.frames.map((f) => f.duration),
+          });
+          tick();
+        });
+      }, fail);
+    }
+    if (!animation.images.length) return null;
+    const { index, left } = animationClock(animation.durations);
+    window.clearTimeout(animationTimer);
+    animationTimer = window.setTimeout(tick, left + 1);
+    return { sheet: animation.images[index], metatiles: animation.metatiles };
+  };
 
   const draw = () => {
     if (!data.map) return;
@@ -775,6 +834,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       showGrid,
       showTriggers,
       showTerrain,
+      animation: currentAnimation(),
       units: onGround
         ? groups()
             .filter((g) => !hiddenWaves.has(g))
@@ -900,6 +960,11 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       overlay("Grid", showGrid, () => ((showGrid = !showGrid), draw())),
       overlay("Triggers", showTriggers, () => ((showTriggers = !showTriggers), draw())),
       overlay("Terrain", showTerrain, () => ((showTerrain = !showTerrain), draw())),
+      overlay("Animate Tiles", animate, () => {
+        animate = !animate;
+        savePaletteView();
+        draw();
+      }),
       el("span", { style: "width: 8px;" }),
       ...[1, 2, 3, 4].map((z) =>
         feButton(`${z}x`, {
@@ -926,6 +991,8 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       height: String(dim),
       title: "Click a tile (or drag a box) to paint; right-click map to eyedrop/stamp",
     });
+    let sheetStart: Cell | null = null;
+    let sheetCur: Cell | null = null;
     const paintSheet = () => {
       const context = picker.getContext("2d")!;
       context.imageSmoothingEnabled = false;
@@ -944,9 +1011,29 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         }
         context.stroke();
       }
-      context.strokeStyle = "#ffe878";
-      context.lineWidth = 2;
-      context.strokeRect(((rawTile >> 2) % 32) * cellPx + 1, Math.floor((rawTile >> 2) / 32) * cellPx + 1, cellPx - 2, cellPx - 2);
+      if (sheetStart && sheetCur) {
+        const x1 = Math.min(sheetStart.x, sheetCur.x);
+        const y1 = Math.min(sheetStart.y, sheetCur.y);
+        const w = Math.abs(sheetCur.x - sheetStart.x) + 1;
+        const h = Math.abs(sheetCur.y - sheetStart.y) + 1;
+        context.fillStyle = "rgba(36, 184, 216, 0.25)";
+        context.fillRect(x1 * cellPx, y1 * cellPx, w * cellPx, h * cellPx);
+        context.strokeStyle = "#24b8d8";
+        context.lineWidth = 2;
+        context.strokeRect(x1 * cellPx + 1, y1 * cellPx + 1, w * cellPx - 2, h * cellPx - 2);
+      } else {
+        const sx = (rawTile >> 2) % 32;
+        const sy = Math.floor((rawTile >> 2) / 32);
+        const sw = stamp ? Math.min(stamp.width, 32 - sx) : 1;
+        const sh = stamp ? Math.min(stamp.height, 32 - sy) : 1;
+        if (stamp && (sw > 1 || sh > 1)) {
+          context.fillStyle = "rgba(255, 232, 120, 0.2)";
+          context.fillRect(sx * cellPx, sy * cellPx, sw * cellPx, sh * cellPx);
+        }
+        context.strokeStyle = "#ffe878";
+        context.lineWidth = 2;
+        context.strokeRect(sx * cellPx + 1, sy * cellPx + 1, sw * cellPx - 2, sh * cellPx - 2);
+      }
     };
     if (image.complete) paintSheet();
     else image.addEventListener("load", paintSheet, { once: true });
@@ -954,16 +1041,31 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     scroller.addEventListener("scroll", () => {
       sheetScroll = scroller.scrollTop;
       sheetScrollX = scroller.scrollLeft;
+      window.clearTimeout(sheetScrollTimer);
+      sheetScrollTimer = window.setTimeout(() => root.isConnected && savePaletteView(), 150);
     });
-    let sheetStart: Cell | null = null;
-    const sheetCell = (e: PointerEvent): Cell => ({
-      x: Math.max(0, Math.min(31, Math.floor(e.offsetX / cellPx))),
-      y: Math.max(0, Math.min(31, Math.floor(e.offsetY / cellPx))),
-    });
+    const sheetCell = (e: PointerEvent): Cell => {
+      const r = picker.getBoundingClientRect();
+      const scaleX = r.width ? dim / r.width : 1;
+      const scaleY = r.height ? dim / r.height : 1;
+      return {
+        x: Math.max(0, Math.min(31, Math.floor(((e.clientX - r.left) * scaleX) / cellPx))),
+        y: Math.max(0, Math.min(31, Math.floor(((e.clientY - r.top) * scaleY) / cellPx))),
+      };
+    };
     picker.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       sheetStart = sheetCell(e);
+      sheetCur = sheetStart;
       picker.setPointerCapture(e.pointerId);
+      paintSheet();
+    });
+    picker.addEventListener("pointermove", (e) => {
+      if (!sheetStart) return;
+      const next = sheetCell(e);
+      if (sheetCur && next.x === sheetCur.x && next.y === sheetCur.y) return;
+      sheetCur = next;
+      paintSheet();
     });
     picker.addEventListener("pointerup", (e) => {
       if (!sheetStart) return;
@@ -973,6 +1075,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       const x2 = Math.max(sheetStart.x, end.x);
       const y2 = Math.max(sheetStart.y, end.y);
       sheetStart = null;
+      sheetCur = null;
       const w = x2 - x1 + 1;
       const h = y2 - y1 + 1;
       if (w === 1 && h === 1) {
@@ -991,10 +1094,12 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       persist();
       renderAll();
     });
-    queueMicrotask(() => {
+    const restoreSheetScroll = () => {
       scroller.scrollTop = sheetScroll;
       scroller.scrollLeft = sheetScrollX;
-    });
+    };
+    queueMicrotask(restoreSheetScroll);
+    window.requestAnimationFrame(restoreSheetScroll);
     const controls = row(
       ...[1, 2, 3].map((z) =>
         feButton(`${z}x`, {
@@ -1003,6 +1108,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           title: `Tileset zoom ${z}x`,
           onClick: () => {
             sheetZoom = z;
+            savePaletteView();
             renderPalette();
           },
         }),
@@ -1015,6 +1121,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           checked: sheetGrid,
           onChange: () => {
             sheetGrid = !sheetGrid;
+            savePaletteView();
             renderPalette();
           },
         }),
@@ -1033,6 +1140,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       tab(label, paletteMode === id, () => {
         paletteMode = id;
         if (id === "terrain") stamp = null;
+        savePaletteView();
         renderPalette();
       });
     const body: Child[] =
@@ -2048,13 +2156,26 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
 
   activeSave = () => (root.isConnected ? save() : null);
   keyHandler = (e) => {
-    if (!root.isConnected || !(e.ctrlKey || e.metaKey) || document.querySelector(".fe-modal-backdrop")) return;
+    if (!root.isConnected || document.querySelector(".fe-modal-backdrop")) return;
     const key = e.key.toLowerCase();
-    const typing = (e.target as HTMLElement).matches?.("input, textarea, select");
-    if (key === "s") void save();
-    else if (!typing && key === "z") void travel(e.shiftKey ? "redo" : "undo").catch(fail);
-    else if (!typing && key === "y") void travel("redo").catch(fail);
-    else return;
+    const target = e.target as HTMLElement | null;
+    const typing = !!target && (target.matches?.("input, textarea, select") || target.isContentEditable);
+    if (e.ctrlKey || e.metaKey) {
+      if (key === "s") void save();
+      else if (!typing && key === "z") void travel(e.shiftKey ? "redo" : "undo").catch(fail);
+      else if (!typing && key === "y") void travel("redo").catch(fail);
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (typing || e.altKey) return;
+    const matched = TOOLS.find((t) => t.shortcut === key);
+    if (!matched) return;
+    tool = matched.id;
+    pendingPad = null;
+    preview = null;
+    persist();
+    renderAll();
     e.preventDefault();
   };
 

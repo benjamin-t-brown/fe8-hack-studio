@@ -9,6 +9,7 @@
     "iron_axe":     { "id": 31 },
     "steel_axe":    { "id": 33 },
     "hand_axe":     { "id": 40 },
+    "heal":         { "id": 75 },
     "vulnerary":    { "id": 108 }
   }
 }

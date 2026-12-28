@@ -52,6 +52,56 @@
       "portrait": 50,
       "items": ["steel_axe", "hand_axe"],
       "ai": [3, 3, 9, 32]
+    },
+    "orion": {
+      "character": 16,
+      "class": 5,
+      "level": 1,
+      "portrait": 22,
+      "items": ["iron_sword", "iron_lance"]
+    },
+    "guard": {
+      "character": 129,
+      "class": 5,
+      "level": 1,
+      "portrait": 108,
+      "items": ["iron_lance"],
+      "ai": [0, 0, 0, 0]
+    },
+    "brynne": {
+      "character": 1,
+      "class": 2,
+      "level": 1,
+      "portrait": 2,
+      "items": ["iron_sword", "vulnerary"]
+    },
+    "gavin": {
+      "character": 15,
+      "class": 1,
+      "level": 1,
+      "portrait": 20,
+      "items": ["iron_lance", "vulnerary"]
+    },
+    "whelan": {
+      "character": 9,
+      "class": 13,
+      "level": 1,
+      "portrait": 12,
+      "items": ["iron_sword", "vulnerary"]
+    },
+    "sinead": {
+      "character": 22,
+      "class": 20,
+      "level": 20,
+      "portrait": 30,
+      "items": ["iron_sword", "vulnerary"]
+    },
+    "priest": {
+      "character": 5,
+      "class": 69,
+      "level": 1,
+      "portrait": 7,
+      "items": ["heal"]
     }
   }
 }

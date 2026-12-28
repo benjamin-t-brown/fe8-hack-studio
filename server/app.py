@@ -31,6 +31,16 @@ def reply(data, status=200):
     return status, "application/json", json.dumps(data).encode("utf-8")
 
 
+def number(query, key):
+    """An optional non-negative integer query parameter."""
+    value = query.get(key)
+    if value is None:
+        return None
+    if not re.fullmatch(r"\d{1,5}", value):
+        raise projects.ProjectError(f"{key} must be a number")
+    return int(value)
+
+
 def fields(body):
     return projects.require_object(body)
 
@@ -162,6 +172,18 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         s.put_effect(m["slug"], m["effect"], b))),
     ("DELETE", rf"/api/projects/{SLUG}/effects/{EFFECT}", lambda s, m, q, b: reply(
         s.delete_effect(m["slug"], m["effect"]))),
+    ("GET", rf"/api/projects/{SLUG}/tile-anims", lambda s, m, q, b: reply(s.list_tile_anims(m["slug"]))),
+    ("POST", rf"/api/projects/{SLUG}/tile-anims", lambda s, m, q, b: reply(s.new_tile_anim(m["slug"], b), 201)),
+    ("POST", rf"/api/projects/{SLUG}/tile-anims/export", lambda s, m, q, b: reply(
+        s.export_tile_anim(m["slug"], b))),
+    ("GET", rf"/api/projects/{SLUG}/tile-anims/frames", lambda s, m, q, b: reply(s.tile_anim_frames(
+        m["slug"], number(q, "tileset"), q.get("id"), number(q, "objAnimId"), number(q, "bank")))),
+    ("GET", rf"/api/projects/{SLUG}/tile-anims/preview", lambda s, m, q, b: reply(s.tile_anim_preview(
+        m["slug"], number(q, "tileset"), number(q, "chapter")))),
+    ("PUT", rf"/api/projects/{SLUG}/tile-anims/{EFFECT}", lambda s, m, q, b: reply(
+        s.put_tile_anim(m["slug"], m["effect"], b))),
+    ("DELETE", rf"/api/projects/{SLUG}/tile-anims/{EFFECT}", lambda s, m, q, b: reply(
+        s.delete_tile_anim(m["slug"], m["effect"]))),
     ("POST", rf"/api/projects/{SLUG}/assets/open", lambda s, m, q, b: reply(
         s.open_asset_file(m["slug"], b))),
     ("GET", rf"/api/projects/{SLUG}/sprites/map/{NUM}\.png", lambda s, m, q, b: image(

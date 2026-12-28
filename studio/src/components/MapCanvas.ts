@@ -26,6 +26,8 @@ export interface CanvasScene {
   showGrid: boolean;
   showTriggers: boolean;
   showTerrain: boolean;
+  /** Current frame of the animated tiles: a sheet like `sheet` holding only `metatiles`. */
+  animation?: { sheet: HTMLImageElement; metatiles: Set<number> } | null;
   units: Array<Cell & { sprite: string | null; enemy: boolean; selected: boolean; reinforcement?: boolean }>;
   areas: Array<Rect & { selected: boolean }>;
   switches: Array<Cell & { selected: boolean }>;
@@ -162,6 +164,7 @@ export class MapCanvas {
       const x = (at % grid.width) * size;
       const y = Math.floor(at / grid.width) * size;
       drawMetatile(context, scene.sheet, tile, x, y, size);
+      if (scene.animation?.metatiles.has(tile >> 2)) drawMetatile(context, scene.animation.sheet, tile, x, y, size);
       if (scene.showTerrain) {
         context.fillStyle = terrainColour(scene.terrain[tile >> 2] ?? 0);
         context.fillRect(x, y, size, size);
