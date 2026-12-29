@@ -116,15 +116,27 @@ def vanilla_anim_ids(data):
 
 
 def vanilla_frames(data, anim_id):
-    """[(ticks, 4bpp tile bytes)] of a vanilla objAnimId."""
+    """[(ticks, 4bpp tile bytes)] of a vanilla objAnimId.
+
+    Vanilla animations 28 and 125 declare size 0x800 (64 tiles) while spacing
+    their frame pointers 0x400 bytes (32 tiles) apart; only the first 32 tiles
+    belong to each frame (the second half overlaps the next frame, and on the
+    last frame reads past the strip into unrelated ROM data). Trim to the
+    uniform pointer stride when it is a valid multiple of a tile row.
+    """
     _require(anim_id in vanilla_anim_ids(data), f"no vanilla tile animation {anim_id!r}")
-    at, frames = _asset(data, anim_id), []
+    at, raw = _asset(data, anim_id), []
     while _u16(data, at):
-        _require(len(frames) < MAX_FRAMES, f"tile animation {anim_id} is not terminated")
+        _require(len(raw) < MAX_FRAMES, f"tile animation {anim_id} is not terminated")
         duration, size, pointer = struct.unpack_from("<HHI", data, at)
-        frames.append((duration + 1, bytes(data[pointer - GBA:pointer - GBA + size])))
+        raw.append((duration + 1, size, pointer - GBA))
         at += 8
-    return frames
+    strides = {b[2] - a[2] for a, b in zip(raw, raw[1:])}
+    stride = next(iter(strides)) if len(strides) == 1 else 0
+    row_bytes = ROW_TILES * 32
+    if stride > 0 and stride % row_bytes == 0:
+        raw = [(ticks, min(size, stride), off) for ticks, size, off in raw]
+    return [(ticks, bytes(data[off:off + size])) for ticks, size, off in raw]
 
 
 def tileset_gfx(data, entry):

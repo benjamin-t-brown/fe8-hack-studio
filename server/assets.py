@@ -49,16 +49,8 @@ def _decode_png_b64(value):
     return raw
 
 
-def _find_aseprite():
-    """Locate configured sprite editor, or auto-detect Aseprite/LibreSprite."""
-    configured = _read_studio_settings().get("spriteEditor")
-    if isinstance(configured, str) and configured.strip():
-        cand = Path(configured.strip().strip('"'))
-        if cand.is_file():
-            return str(cand)
-        found = shutil.which(configured.strip())
-        if found:
-            return found
+def _detect_aseprite():
+    """Auto-detect Aseprite or LibreSprite on PATH or common install locations."""
     env_exe = os.environ.get("ASEPRITE_EXE")
     if env_exe and Path(env_exe).is_file():
         return env_exe
@@ -86,16 +78,135 @@ def _find_aseprite():
     return None
 
 
-def _open_file_in_aseprite(path):
-    """Launch Aseprite on `path`, falling back to the OS default editor if Aseprite isn't installed."""
-    exe = _find_aseprite()
+def _detect_paintdotnet():
+    """Auto-detect Paint.NET on PATH or common Windows install locations."""
+    env_exe = os.environ.get("PAINTDOTNET_EXE")
+    if env_exe and Path(env_exe).is_file():
+        return env_exe
+    for cmd in ("paintdotnet", "PaintDotNet"):
+        found = shutil.which(cmd)
+        if found:
+            return found
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    candidates = [
+        Path(r"C:\Program Files\paint.net\paintdotnet.exe"),
+        Path(r"C:\Program Files\Paint.NET\PaintDotNet.exe"),
+        local / "Microsoft" / "WindowsApps" / "paintdotnet.exe",
+        local / "Programs" / "paint.net" / "paintdotnet.exe",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _resolve_exe(value):
+    if isinstance(value, str) and value.strip():
+        cand = Path(value.strip().strip('"'))
+        if cand.is_file():
+            return str(cand)
+        found = shutil.which(value.strip())
+        if found:
+            return found
+    return None
+
+
+def _find_aseprite():
+    """Locate configured Aseprite/LibreSprite, or auto-detect it."""
+    saved = _read_studio_settings()
+    for key in ("asepriteExe", "spriteEditor"):
+        val = saved.get(key)
+        if key == "spriteEditor" and isinstance(val, str) and "paintdotnet" in val.lower():
+            continue
+        found = _resolve_exe(val)
+        if found:
+            return found
+    return _detect_aseprite()
+
+
+def _find_paintdotnet():
+    """Locate configured Paint.NET, or auto-detect it."""
+    saved = _read_studio_settings()
+    for key in ("paintDotNetExe", "spriteEditor"):
+        val = saved.get(key)
+        if key == "spriteEditor" and not (isinstance(val, str) and "paintdotnet" in val.lower()):
+            continue
+        found = _resolve_exe(val)
+        if found:
+            return found
+    return _detect_paintdotnet()
+
+
+def _extract_asset_palette_rgb(path):
+    """Return [(r, g, b), ...] from an indexed PNG's PLTE chunk or sibling anim/tile JSON."""
+    path = Path(path)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        pos = 8
+        while pos + 12 <= len(raw):
+            length = int.from_bytes(raw[pos:pos + 4], "big")
+            ctype = raw[pos + 4:pos + 8]
+            data = raw[pos + 8:pos + 8 + length]
+            pos += 12 + length
+            if ctype == b"PLTE" and length >= 3:
+                count = min(length // 3, 96)
+                return [(data[i * 3], data[i * 3 + 1], data[i * 3 + 2]) for i in range(count)]
+            if ctype == b"IEND":
+                break
+    # Fallback if the user already re-saved the PNG as 32-bit RGBA in Paint.NET.
+    for meta_name, key in (("anim.json", "palette"), ("tileanim.json", "colors"), ("tileset.json", "colors")):
+        meta = read_json(path.parent / meta_name, None)
+        if isinstance(meta, dict) and isinstance(meta.get(key), list) and len(meta[key]) >= 16:
+            return [fe8_gfx.bgr555_to_rgb(int(c)) for c in meta[key][:16]]
+    return None
+
+
+def _sync_paintdotnet_palette(path):
+    """Write the asset's palette as `fe8-current.txt` in Paint.NET's Palettes folder."""
+    colors = _extract_asset_palette_rgb(path)
+    if not colors:
+        return None
+    target = _paintdotnet_palettes_dir()
+    lines = [
+        "; paint.net Palette File",
+        f"; FE8 Active Asset ({Path(path).name}) - Index 0 is transparent in FE8",
+        *(f"FF{r:02X}{g:02X}{b:02X}" for r, g, b in colors),
+    ]
+    try:
+        _write_bytes(target / "fe8-current.txt", ("\n".join(lines) + "\n").encode("ascii"))
+    except OSError:
+        return None
+    return "fe8-current"
+
+
+def _open_file_in_aseprite(path, editor=None):
+    """Launch the requested sprite editor (`aseprite`, `paintdotnet`, or default) on `path`."""
+    if editor == "aseprite":
+        exe = _find_aseprite()
+        if not exe:
+            raise ProjectError("Aseprite not found; configure Aseprite in Studio Settings")
+    elif editor == "paintdotnet":
+        exe = _find_paintdotnet()
+        if not exe:
+            raise ProjectError("Paint.NET not found; configure Paint.NET in Studio Settings")
+    else:
+        exe = _find_aseprite() or _find_paintdotnet()
+    palette_name = None
+    if exe and (editor == "paintdotnet" or "paintdotnet" in Path(exe).name.lower()):
+        palette_name = _sync_paintdotnet_palette(path)
     if exe:
         subprocess.Popen([exe, str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return {"opened": True, "editor": Path(exe).name, "path": str(path)}
+        result = {"opened": True, "editor": Path(exe).name, "path": str(path)}
+        if palette_name:
+            result["palette"] = palette_name
+        return result
     if hasattr(os, "startfile"):
         os.startfile(str(path))
         return {"opened": True, "editor": "default", "path": str(path)}
-    raise ProjectError("Aseprite not found; set ASEPRITE_EXE to its path")
+    raise ProjectError("No sprite editor found; configure Aseprite or Paint.NET in Studio Settings")
 
 
 def _aseprite_palettes_dir():
@@ -110,6 +221,23 @@ def _aseprite_palettes_dir():
         return Path.home() / "Library" / "Application Support" / "Aseprite" / "palettes"
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / "aseprite" / "palettes"
+
+
+def _paintdotnet_palettes_dir():
+    """Paint.NET's user palette folder; PAINTDOTNET_PALETTES_DIR overrides it (tests)."""
+    override = os.environ.get("PAINTDOTNET_PALETTES_DIR")
+    if override:
+        return Path(override)
+    docs = Path.home() / "Documents"
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(0, 5, 0, 0, buf) == 0 and buf.value:
+                docs = Path(buf.value)
+        except Exception:
+            pass
+    return docs / "paint.net User Files" / "Palettes"
 
 
 def _map_palettes():
@@ -888,28 +1016,61 @@ class AssetsMixin:
             raise ProjectError(f"could not write palettes to {target}: {error}")
         return {"path": str(target), "files": files}
 
+    def install_paintdotnet_palettes(self):
+        """Write the FE8 unit faction palettes into Paint.NET's Palettes folder (.txt AARRGGBB)."""
+        rom = rom_assets.load()
+        target = _paintdotnet_palettes_dir()
+        files = []
+        try:
+            for faction, offset in fe8_gfx.MAP_PALETTE_OFFSETS.items():
+                lines = [
+                    "; paint.net Palette File",
+                    f"; FE8 Unit ({faction}) - 16 colors (index 0 is transparent in FE8)",
+                ]
+                for index in range(16):
+                    r, g, b = fe8_gfx.bgr555_to_rgb(rom.u16(offset + 2 * index))
+                    lines.append(f"FF{r:02X}{g:02X}{b:02X}")
+                name = f"fe8-unit-{faction}.txt"
+                _write_bytes(target / name, ("\n".join(lines) + "\n").encode("ascii"))
+                files.append(name)
+        except OSError as error:
+            raise ProjectError(f"could not write palettes to {target}: {error}")
+        return {"path": str(target), "files": files}
+
     def get_studio_settings(self):
         with self.lock:
             saved = _read_studio_settings()
+        aseprite = _find_aseprite() or ""
+        paintdotnet = _find_paintdotnet() or ""
         return {
             "spriteEditor": saved.get("spriteEditor") or "",
-            "detectedEditor": _find_aseprite() or "",
+            "asepriteExe": saved.get("asepriteExe") or "",
+            "paintDotNetExe": saved.get("paintDotNetExe") or "",
+            "detectedEditor": aseprite or paintdotnet,
+            "detectedAseprite": aseprite,
+            "detectedPaintDotNet": paintdotnet,
         }
 
     def put_studio_settings(self, data):
         body = require_object(data)
-        editor = body.get("spriteEditor", "")
-        if not isinstance(editor, str):
-            raise ProjectError("spriteEditor must be a string")
-        cleaned = editor.strip().strip('"')
-        if cleaned and not (Path(cleaned).is_file() or shutil.which(cleaned)):
-            raise ProjectError(f"editor executable not found: {cleaned}")
+        updates = {}
+        for key in ("spriteEditor", "asepriteExe", "paintDotNetExe"):
+            if key not in body:
+                continue
+            val = body.get(key, "")
+            if not isinstance(val, str):
+                raise ProjectError(f"{key} must be a string")
+            cleaned = val.strip().strip('"')
+            if cleaned and not (Path(cleaned).is_file() or shutil.which(cleaned)):
+                raise ProjectError(f"editor executable not found: {cleaned}")
+            updates[key] = cleaned
         with self.lock:
             saved = _read_studio_settings()
-            if cleaned:
-                saved["spriteEditor"] = cleaned
-            else:
-                saved.pop("spriteEditor", None)
+            for key, cleaned in updates.items():
+                if cleaned:
+                    saved[key] = cleaned
+                else:
+                    saved.pop(key, None)
             write_json(STUDIO_SETTINGS_PATH, saved)
         return self.get_studio_settings()
 
@@ -1733,16 +1894,22 @@ class AssetsMixin:
             return {"deleted": tileset_id}
 
     def open_asset_file(self, slug, data):
-        """Open an exported project asset PNG in Aseprite (or default image editor)."""
-        rel = require_object(data).get("file")
+        """Open an exported project asset PNG in Aseprite, Paint.NET, or the default image editor."""
+        body = require_object(data)
+        rel = body.get("file")
         if not isinstance(rel, str) or not rel.strip():
             raise ProjectError("file is required")
+        editor = body.get("editor")
+        if editor is not None and editor not in ("aseprite", "paintdotnet"):
+            raise ProjectError("editor must be 'aseprite' or 'paintdotnet'")
         with self.lock:
             directory = self.path(slug).resolve()
             target = (directory / rel).resolve()
             if directory not in target.parents or not target.is_file():
                 raise NotFound(f"asset file {rel!r} not found")
-        return _open_file_in_aseprite(target)
+        if editor is None:
+            return _open_file_in_aseprite(target)
+        return _open_file_in_aseprite(target, editor=editor)
 
     def sprite_png(self, slug, sprite_id, faction="player", frame=0, strip=False):
         if faction not in rom_assets.MAP_SPRITE_PALETTES:

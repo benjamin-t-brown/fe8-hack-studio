@@ -67,50 +67,113 @@ const appBar = el(
         void api
           .getSettings()
           .then((settings) => {
-            const editorInput = el("input", {
+            const asepriteInput = el("input", {
               class: "fe-input",
-              placeholder: settings.detectedEditor || "e.g. C:\\Program Files\\Aseprite\\Aseprite.exe (blank = system default)",
+              placeholder: settings.detectedAseprite || "e.g. C:\\Program Files\\Aseprite\\Aseprite.exe (blank = auto-detect)",
             });
-            editorInput.value = settings.spriteEditor;
+            asepriteInput.value = settings.asepriteExe;
+            const pdnInput = el("input", {
+              class: "fe-input",
+              placeholder: settings.detectedPaintDotNet || "e.g. C:\\Program Files\\paint.net\\paintdotnet.exe (blank = auto-detect)",
+            });
+            pdnInput.value = settings.paintDotNetExe;
             showConfirmModal(
               "Studio Settings",
               [
                 el(
                   "div",
-                  { class: "showcase-col", style: "gap: 8px;" },
+                  { class: "showcase-col", style: "gap: 12px;" },
                   el(
-                    "label",
-                    { class: "fe-field" },
-                    el("span", { class: "fe-label" }, "Sprite / Portrait Editor Executable"),
-                    editorInput,
+                    "div",
+                    { class: "showcase-col", style: "gap: 6px;" },
+                    el(
+                      "label",
+                      { class: "fe-field" },
+                      el(
+                        "span",
+                        { class: "fe-label", style: "display: inline-flex; align-items: center; gap: 6px;" },
+                        el("img", {
+                          src: "/icons/aseprite.png",
+                          alt: "",
+                          width: "16",
+                          height: "16",
+                          style: "display: block; image-rendering: pixelated;",
+                        }),
+                        "Aseprite Executable",
+                      ),
+                      asepriteInput,
+                    ),
+                    el(
+                      "div",
+                      { class: "showcase-row", style: "gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;" },
+                      el(
+                        "span",
+                        { style: "font-size: 12px; opacity: 0.85;" },
+                        settings.detectedAseprite ? `Detected: ${settings.detectedAseprite}` : "Not auto-detected",
+                      ),
+                      feButton("Install FE8 Palettes into Aseprite", {
+                        variant: "gold",
+                        onClick: () =>
+                          void api
+                            .installAsepritePalettes()
+                            .then((res) => showToast(`Installed ${res.files.length} FE8 palettes to ${res.path}`, "success"))
+                            .catch(reportError),
+                      }),
+                    ),
                   ),
                   el(
                     "div",
-                    { style: "font-size: 12px; opacity: 0.85;" },
-                    settings.detectedEditor
-                      ? `Currently active: ${settings.detectedEditor}`
-                      : "Leave blank to open PNGs in your system default editor (e.g. Paint.NET). Saved locally in .studio-settings.json.",
+                    { class: "showcase-col", style: "gap: 6px;" },
+                    el(
+                      "label",
+                      { class: "fe-field" },
+                      el(
+                        "span",
+                        { class: "fe-label", style: "display: inline-flex; align-items: center; gap: 6px;" },
+                        el("img", {
+                          src: "/icons/paintdotnet.png",
+                          alt: "",
+                          width: "16",
+                          height: "16",
+                          style: "display: block;",
+                        }),
+                        "Paint.NET Executable",
+                      ),
+                      pdnInput,
+                    ),
+                    el(
+                      "div",
+                      { class: "showcase-row", style: "gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap;" },
+                      el(
+                        "span",
+                        { style: "font-size: 12px; opacity: 0.85;" },
+                        settings.detectedPaintDotNet ? `Detected: ${settings.detectedPaintDotNet}` : "Not auto-detected",
+                      ),
+                      feButton("Install FE8 Palettes into Paint.NET", {
+                        variant: "gold",
+                        onClick: () =>
+                          void api
+                            .installPaintDotNetPalettes()
+                            .then((res) => showToast(`Installed ${res.files.length} FE8 palettes to ${res.path}`, "success"))
+                            .catch(reportError),
+                      }),
+                    ),
                   ),
-                  feButton("Install FE8 Palettes into Aseprite", {
-                    variant: "gold",
-                    onClick: () =>
-                      void api
-                        .installAsepritePalettes()
-                        .then((res) => showToast(`Installed ${res.files.length} FE8 palettes to ${res.path}`, "success"))
-                        .catch(reportError),
-                  }),
+                  el(
+                    "div",
+                    { style: "font-size: 12px; opacity: 0.75;" },
+                    "Leave either field blank to auto-detect. Saved locally in .studio-settings.json.",
+                  ),
                 ),
               ],
               {
                 onOkay: () =>
                   void api
-                    .putSettings({ spriteEditor: editorInput.value.trim() })
-                    .then((res) =>
-                      showToast(
-                        res.spriteEditor ? `Sprite editor set to ${res.spriteEditor}` : "Using system default PNG editor",
-                        "success",
-                      ),
-                    )
+                    .putSettings({
+                      asepriteExe: asepriteInput.value.trim(),
+                      paintDotNetExe: pdnInput.value.trim(),
+                    })
+                    .then(() => showToast("Saved editor settings", "success"))
                     .catch(reportError),
               },
             );

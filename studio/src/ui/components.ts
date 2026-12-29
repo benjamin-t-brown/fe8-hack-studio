@@ -63,6 +63,33 @@ export function feButton(
   );
 }
 
+export function feEditorIconButton(
+  editor: "aseprite" | "paintdotnet",
+  title: string,
+  onClick: () => void,
+  disabled = false,
+): HTMLButtonElement {
+  return el(
+    "button",
+    {
+      type: "button",
+      class: "fe-btn fe-btn--icon",
+      title,
+      "aria-label": title,
+      disabled,
+      style: "padding: 4px 6px;",
+      onClick,
+    },
+    el("img", {
+      src: editor === "aseprite" ? "/icons/aseprite.png" : "/icons/paintdotnet.png",
+      alt: editor === "aseprite" ? "Aseprite" : "Paint.NET",
+      width: "20",
+      height: "20",
+      style: `display: block;${editor === "aseprite" ? " image-rendering: pixelated;" : ""}`,
+    }),
+  );
+}
+
 export function feWindow(
   title: string,
   children: Child[],

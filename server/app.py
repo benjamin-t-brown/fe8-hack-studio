@@ -50,6 +50,8 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("PUT", r"/api/settings", lambda s, m, q, b: reply(s.put_studio_settings(b))),
     ("POST", r"/api/settings/install-aseprite-palettes", lambda s, m, q, b: reply(
         s.install_aseprite_palettes())),
+    ("POST", r"/api/settings/install-paintdotnet-palettes", lambda s, m, q, b: reply(
+        s.install_paintdotnet_palettes())),
     ("GET", r"/api/projects", lambda s, m, q, b: reply(s.list())),
     ("POST", r"/api/projects", lambda s, m, q, b: reply(
         s.create(fields(b).get("name"), b.get("template", "vanilla")), 201)),

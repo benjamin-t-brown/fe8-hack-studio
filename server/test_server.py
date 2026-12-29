@@ -1006,6 +1006,21 @@ assert.equal(grown.tiles[21], 80);
             self.assertEqual(lines[0], "GIMP Palette")
             self.assertEqual(len(lines), 4 + 16)
 
+    def test_install_paintdotnet_palettes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "Palettes"
+            with mock.patch.dict(os.environ, {"PAINTDOTNET_PALETTES_DIR": str(target)}):
+                result = self.ok("POST", "/api/settings/install-paintdotnet-palettes", {})
+            self.assertEqual(result["path"], str(target))
+            self.assertEqual(sorted(p.name for p in target.iterdir()),
+                             sorted(f"fe8-unit-{n}.txt" for n in ("player", "enemy", "npc", "link", "grey")))
+            lines = (target / "fe8-unit-player.txt").read_text().splitlines()
+            self.assertEqual(lines[0], "; paint.net Palette File")
+            colors = [line for line in lines if not line.startswith(";")]
+            self.assertEqual(len(colors), 16)
+            for hex_color in colors:
+                self.assertRegex(hex_color, r"^FF[0-9A-F]{6}$")
+
     def test_custom_tileset_palette_and_build(self):
         self.ok("POST", "/api/projects", {"name": "Pal Test", "template": "starter"}, status=201)
         pal = self.ok("GET", "/api/projects/pal-test/tileset-palettes/1")

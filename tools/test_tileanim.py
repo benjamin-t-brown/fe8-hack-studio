@@ -65,9 +65,14 @@ def test_round_trip(data):
             for n in range(len(frames)):
                 duration, size, pointer = struct.unpack_from("<HHI", table, 8 * n)
                 vduration, vsize, vpointer = struct.unpack_from("<HHI", data, start + 8 * n)
-                check((duration, size) == (vduration, vsize), f"anim {anim} frame {n}: timing differs")
-                check(rom.blobs[pointer] == data[vpointer - 0x08000000:vpointer - 0x08000000 + vsize],
+                expected_size = len(frames[n][1])
+                check(duration == vduration and size == expected_size and size <= vsize,
+                      f"anim {anim} frame {n}: timing or size differs")
+                check(rom.blobs[pointer] == data[vpointer - 0x08000000:vpointer - 0x08000000 + size],
                       f"anim {anim} frame {n}: tiles differ")
+            if anim in (28, 125):
+                check(all(len(gfx) == 0x400 for _, gfx in frames),
+                      f"anim {anim}: expected overlapping 0x800 frames trimmed to 0x400 stride")
             exported += 1
     check(sorted(fe8_tileanim.vanilla_anim_ids(data)) and exported >= 5, "no animations exported")
     passed(f"{exported} vanilla tileset animations round-trip pixel-exact")

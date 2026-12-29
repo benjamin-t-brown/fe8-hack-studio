@@ -4,7 +4,7 @@
  * 16-color GBA format and packed into MyHack.gba on build).
  */
 import { api, assetUrl, EffectDoc, EffectList, IconAsset, IconList, PortraitAsset, ProjectAssets, SpriteAsset } from "../api";
-import { el, feBadge, feButton, feWindow, showConfirmModal, showModal, showToast } from "../ui/components";
+import { el, feBadge, feButton, feEditorIconButton, feWindow, showConfirmModal, showToast } from "../ui/components";
 import { loadViewState, saveViewState } from "../ui/persist";
 
 const SIZE_LABELS = ["16×16", "16×32", "32×32", "48×48", "64×64"];
@@ -217,192 +217,14 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     );
   };
 
-  const openInEditor = async (file: string) => {
-    const opened = await api.openAssetInAseprite(slug, file);
-    showToast(
-      opened.editor === "default"
-        ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
-        : `Opened ${file} in ${opened.editor} — Ctrl+S then Reload Preview!`,
-      "success",
-    );
+  const openInEditor = async (file: string, editor: "aseprite" | "paintdotnet" = "aseprite") => {
+    const opened = await api.openAssetInAseprite(slug, file, editor);
+    const pal = opened.palette ? ` (palette "${opened.palette}" synced)` : "";
+    showToast(`Opened ${file} in ${opened.editor}${pal} — Ctrl+S then Reload Preview!`, "success");
   };
+  const editorIconButton = feEditorIconButton;
   const attempt = (action: () => Promise<unknown>) => void action().catch((err) => showToast(message(err), "danger"));
-
-  const openSpriteViewer = (spriteId: number, pickedClass?: number) => {
-    const item = assets.sprites.find((s) => s.id === spriteId);
-    if (!item) return;
-    let classId = pickedClass ?? item.classIds[0];
-    const body = el("div", { class: "showcase-col", style: "gap: 12px; max-height: 72vh; overflow: auto;" });
-    const close = showModal(`Map Sprite #${item.id} — ${item.name}`, [body]);
-
-    const draw = () => {
-      const sprite = assets.sprites.find((s) => s.id === spriteId);
-      if (!sprite) return close();
-      const [w, h] = SPRITE_DIMS[sprite.size] ?? [16, 16];
-      const labelled = (label: string, canvas: HTMLElement) =>
-        el(
-          "div",
-          { class: "showcase-col", style: "align-items: center; gap: 4px;" },
-          el("div", { class: "fe-asset-stage-box" }, canvas),
-          el("span", { class: "fe-script-note" }, label),
-        );
-      const row = (...children: Array<HTMLElement | null>) =>
-        el("div", { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: flex-end;" }, ...children);
-      const movingHost = row();
-      if (sprite.hasMoving) {
-        const url = assetUrl.spriteMovingStrip(sprite.id, faction, slug, classId, rev);
-        movingHost.append(
-          ...MOVING_ANIMS.map(([label, steps, flip]) => labelled(label, animatedStrip(url, 32, 32, steps, { flip }))),
-        );
-      } else {
-        movingHost.append(
-          el("div", { class: "fe-script-note" }, "No class uses this sprite, so it has no moving sprite. Import a 480×32 PNG to add one."),
-        );
-      }
-      const classSelect = el(
-        "select",
-        { class: "fe-select" },
-        ...sprite.classIds.map((id) => el("option", { value: String(id) }, `Class #${id}`)),
-      );
-      classSelect.value = String(classId);
-      classSelect.addEventListener("change", () => {
-        classId = Number(classSelect.value);
-        draw();
-      });
-      // Re-read the lists (and bust image caches) without leaving the viewer.
-      const refresh = async () => {
-        await reload();
-        draw();
-      };
-      const importStanding = () =>
-        pickPng((pngBase64) =>
-          attempt(async () => {
-            await api.importSprite(slug, { name: sprite.name, id: sprite.id, size: sprite.size, pngBase64 });
-            showToast("Imported standing sprite", "success");
-            await refresh();
-          }),
-        );
-      const importMoving = () =>
-        pickPng((pngBase64) =>
-          attempt(async () => {
-            await api.importSpriteMoving(slug, sprite.id, pngBase64, classId);
-            showToast("Imported moving sprite", "success");
-            await refresh();
-          }),
-        );
-      const reset = sprite.status === "new" ? "Delete" : "Reset to Vanilla";
-
-      body.replaceChildren(
-        row(feBadge(SIZE_LABELS[sprite.size] ?? "16×16", "saphryn"), statusBadge(sprite.status)),
-        row(
-          ...FACTIONS.map((f) =>
-            feButton(f.toUpperCase(), {
-              variant: f === "player" ? "primary" : f === "enemy" ? "danger" : "success",
-              active: faction === f,
-              onClick: () => {
-                faction = f;
-                render();
-                draw();
-              },
-            }),
-          ),
-          sprite.classIds.length > 1 ? classSelect : null,
-        ),
-        ...(sprite.size >= 3
-          ? [el(
-              "div",
-              { class: "fe-script-note" },
-              "Giant standing sprite: drawn over the unit's whole footprint on the map. While selected or moving, the unit shows its class's 32×32 moving sprite; menus show a shrunk copy.",
-            )]
-          : []),
-        el("strong", {}, "Standing (3 frames)"),
-        row(
-          labelled(
-            "Idle",
-            animatedStrip(
-              `${assetUrl.mapSprite(sprite.id, faction, slug, rev)}&strip=1`,
-              w,
-              h,
-              STANDING_STEPS,
-              { vertical: true, scale: 4 },
-            ),
-          ),
-        ),
-        el("strong", {}, "Moving (15 frames)"),
-        movingHost,
-        row(
-          feButton("Edit Standing in Aseprite", {
-            variant: "primary",
-            onClick: () =>
-              attempt(async () => {
-                const res = await api.exportStandingSprite(slug, sprite.id);
-                await openInEditor(res.file);
-                await refresh();
-              }),
-          }),
-          feButton("Edit Moving in Aseprite", {
-            variant: "primary",
-            disabled: !sprite.hasMoving,
-            onClick: () =>
-              attempt(async () => {
-                const res = await api.exportSpriteMoving(slug, sprite.id, classId);
-                await openInEditor(res.file);
-                await refresh();
-              }),
-          }),
-          feButton("Clone to New Sprite", {
-            variant: "gold",
-            onClick: () =>
-              attempt(async () => {
-                const created = await api.cloneSprite(slug, sprite.id, classId);
-                showToast(`Cloned to map sprite #${created.id} (${created.file})`, "success");
-                await reload(undefined, created.id);
-                close();
-                openSpriteViewer(created.id);
-              }),
-          }),
-          feButton("Reload Preview", { variant: "saphryn", onClick: () => attempt(refresh) }),
-        ),
-        row(
-          feButton("Import Standing PNG…", { onClick: importStanding }),
-          feButton("Import Moving PNG…", { onClick: importMoving }),
-          feButton("Export PNGs", {
-            onClick: () =>
-              attempt(async () => {
-                const files = [(await api.exportStandingSprite(slug, sprite.id)).file];
-                if (sprite.hasMoving) files.push((await api.exportSpriteMoving(slug, sprite.id, classId)).file);
-                showToast(`Exported ${files.join(" and ")}`, "success");
-                await refresh();
-              }),
-          }),
-          sprite.status !== "vanilla" || sprite.movingEdited
-            ? feButton(reset, {
-                variant: "danger",
-                onClick: () =>
-                  showConfirmModal(
-                    `${reset}?`,
-                    [el("p", {}, `Remove the custom files of map sprite #${sprite.id} (${sprite.name})?`)],
-                    {
-                      onOkay: () =>
-                        attempt(async () => {
-                          await api.deleteSprite(slug, sprite.id);
-                          showToast(`Removed custom map sprite #${sprite.id}`, "success");
-                          await refresh();
-                        }),
-                    },
-                  ),
-              })
-            : null,
-        ),
-        el(
-          "div",
-          { class: "fe-script-note" },
-          "Exports are indexed PNGs: standing is a vertical 3-frame strip, moving a 480×32 strip of 15 frames.",
-        ),
-      );
-    };
-    draw();
-  };
+  const selectedClassBySprite = new Map<number, number>();
 
   const openImportSpriteModal = (override?: SpriteAsset) => {
     const nameInput = el("input", { class: "fe-input", maxlength: "48", placeholder: "e.g. Spellblade" });
@@ -495,7 +317,6 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
             .then(async (created) => {
               showToast(`Created giant map sprite #${created.id}`, "success");
               await reload(undefined, created.id);
-              openSpriteViewer(created.id);
             })
             .catch((err) => showToast(message(err), "danger")),
       },
@@ -556,22 +377,42 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
               ),
               el(
                 "div",
-                { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
-                feButton("Edit Large (80×72) in Aseprite", {
+                { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: center;" },
+                el("span", { class: "fe-label" }, "Large (80×72):"),
+                feButton("Aseprite", {
                   variant: "primary",
                   onClick: () =>
                     attempt(async () => {
                       const res = await api.exportPortrait(slug, item.id);
-                      await openInEditor(res.file);
+                      await openInEditor(res.file, "aseprite");
                       await reload();
                     }),
                 }),
-                feButton("Edit Mini (32×32) in Aseprite", {
+                feButton("Paint.NET", {
                   variant: "primary",
                   onClick: () =>
                     attempt(async () => {
                       const res = await api.exportPortrait(slug, item.id);
-                      await openInEditor(res.mini ?? res.file);
+                      await openInEditor(res.file, "paintdotnet");
+                      await reload();
+                    }),
+                }),
+                el("span", { class: "fe-label" }, "Mini (32×32):"),
+                feButton("Aseprite", {
+                  variant: "primary",
+                  onClick: () =>
+                    attempt(async () => {
+                      const res = await api.exportPortrait(slug, item.id);
+                      await openInEditor(res.mini ?? res.file, "aseprite");
+                      await reload();
+                    }),
+                }),
+                feButton("Paint.NET", {
+                  variant: "primary",
+                  onClick: () =>
+                    attempt(async () => {
+                      const res = await api.exportPortrait(slug, item.id);
+                      await openInEditor(res.mini ?? res.file, "paintdotnet");
                       await reload();
                     }),
                 }),
@@ -732,75 +573,198 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
       feButton("+ New Giant Sprite", { variant: "gold", onClick: openNewGiantSpriteModal }),
     );
 
-    const renderInspector = (item: SpriteAsset | null) => {
-      if (!item) return feWindow("Sprite Inspector", [el("div", { class: "fe-script-note" }, "Select a map sprite from the grid.")]);
-      const [cw, ch] = spriteDims(item.size);
-      return feWindow(`Map Sprite #${item.id}`, [
+    const renderInspector = (sprite: SpriteAsset | null) => {
+      if (!sprite) return feWindow("Sprite Inspector", [el("div", { class: "fe-script-note" }, "Select a map sprite from the grid.")]);
+      const [w, h] = spriteDims(sprite.size);
+      const classId = selectedClassBySprite.get(sprite.id) ?? sprite.classIds[0];
+      const labelled = (label: string, canvas: HTMLElement) =>
+        el(
+          "div",
+          { class: "showcase-col", style: "align-items: center; gap: 4px;" },
+          el("div", { class: "fe-asset-stage-box" }, canvas),
+          el("span", { class: "fe-script-note" }, label),
+        );
+      const row = (...children: Array<HTMLElement | null>) =>
+        el("div", { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: center;" }, ...children);
+      const movingHost = el("div", { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: flex-end;" });
+      if (sprite.hasMoving) {
+        const url = assetUrl.spriteMovingStrip(sprite.id, faction, slug, classId, rev);
+        movingHost.append(
+          ...MOVING_ANIMS.map(([label, steps, flip]) => labelled(label, animatedStrip(url, 32, 32, steps, { flip, scale: 2 }))),
+        );
+      } else {
+        movingHost.append(
+          el("div", { class: "fe-script-note" }, "No class uses this sprite, so it has no moving sprite. Import a 480×32 PNG to add one."),
+        );
+      }
+      const classSelect = el(
+        "select",
+        { class: "fe-select" },
+        ...sprite.classIds.map((id) => el("option", { value: String(id) }, `Class #${id}`)),
+      );
+      classSelect.value = String(classId);
+      classSelect.addEventListener("change", () => {
+        selectedClassBySprite.set(sprite.id, Number(classSelect.value));
+        inspectorHost.replaceChildren(renderInspector(sprite));
+      });
+      const importStanding = () =>
+        pickPng((pngBase64) =>
+          attempt(async () => {
+            await api.importSprite(slug, { name: sprite.name, id: sprite.id, size: sprite.size, pngBase64 });
+            showToast("Imported standing sprite", "success");
+            await reload(undefined, sprite.id);
+          }),
+        );
+      const importMoving = () =>
+        pickPng((pngBase64) =>
+          attempt(async () => {
+            await api.importSpriteMoving(slug, sprite.id, pngBase64, classId);
+            showToast("Imported moving sprite", "success");
+            await reload(undefined, sprite.id);
+          }),
+        );
+      const reset = sprite.status === "new" ? "Delete" : "Reset to Vanilla";
+
+      return feWindow(`Map Sprite #${sprite.id}`, [
         el(
           "div",
           { class: "showcase-col", style: "gap: 12px;" },
           el(
             "div",
-            { class: "showcase-row", style: "justify-content: space-between;" },
-            el("strong", {}, item.name),
-            el("span", {}, feBadge(SIZE_LABELS[item.size] ?? "16×16", "saphryn"), " ", statusBadge(item.status)),
+            { class: "showcase-row", style: "justify-content: space-between; align-items: center;" },
+            el("strong", {}, sprite.name),
+            el("span", {}, feBadge(SIZE_LABELS[sprite.size] ?? "16×16", "saphryn"), " ", statusBadge(sprite.status)),
           ),
-          el(
-            "div",
-            { class: "showcase-row", style: "gap: 14px; flex-wrap: wrap;" },
+          row(
             ...FACTIONS.map((f) =>
-              el(
-                "div",
-                { class: "showcase-col", style: "align-items: center; gap: 4px;" },
+              feButton(f.toUpperCase(), {
+                variant: f === "player" ? "primary" : f === "enemy" ? "danger" : "success",
+                active: faction === f,
+                onClick: () => {
+                  faction = f;
+                  render();
+                },
+              }),
+            ),
+            sprite.classIds.length > 1 ? classSelect : null,
+          ),
+          ...(sprite.size >= 3
+            ? [
                 el(
                   "div",
-                  { class: "fe-asset-stage-box" },
-                  el(
-                    "div",
-                    { class: "fe-sprite-stage", style: `width: ${stagePx(item.size)}px; height: ${stagePx(item.size)}px;` },
-                    el("img", {
-                      src: assetUrl.mapSprite(item.id, f, slug, rev),
-                      alt: f,
-                      class: "fe-sprite-thumb",
-                      style: `width: ${Math.round(cw * spriteScale)}px; height: ${Math.round(ch * spriteScale)}px;`,
-                    }),
-                  ),
+                  { class: "fe-script-note" },
+                  "Giant standing sprite: drawn over the unit's whole footprint on the map. While selected or moving, the unit shows its class's 32×32 moving sprite; menus show a shrunk copy.",
                 ),
-                el("span", { class: "fe-script-note" }, f),
-              ),
-            ),
-          ),
+              ]
+            : []),
+          el("strong", {}, "Standing (3 frames)"),
           el(
             "div",
-            { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap;" },
-            feButton("▶ Animations & Editing", { variant: "gold", onClick: () => openSpriteViewer(item.id) }),
-            feButton("Replace with PNG…", { variant: "primary", onClick: () => openImportSpriteModal(item) }),
-            item.status !== "vanilla"
-              ? feButton(item.status === "edited" ? "Reset to Vanilla" : "Delete", {
+            { class: "showcase-row", style: "gap: 8px; flex-wrap: wrap; align-items: flex-end;" },
+            labelled(
+              "Idle",
+              animatedStrip(`${assetUrl.mapSprite(sprite.id, faction, slug, rev)}&strip=1`, w, h, STANDING_STEPS, {
+                vertical: true,
+                scale: w >= 48 ? 2 : 3,
+              }),
+            ),
+          ),
+          el("strong", {}, "Moving (15 frames)"),
+          movingHost,
+          row(
+            el("span", { class: "fe-label" }, "Standing:"),
+            editorIconButton("aseprite", "Edit Standing in Aseprite", () =>
+              attempt(async () => {
+                const res = await api.exportStandingSprite(slug, sprite.id);
+                await openInEditor(res.file, "aseprite");
+                await reload(undefined, sprite.id);
+              }),
+            ),
+            editorIconButton("paintdotnet", "Edit Standing in Paint.NET", () =>
+              attempt(async () => {
+                const res = await api.exportStandingSprite(slug, sprite.id);
+                await openInEditor(res.file, "paintdotnet");
+                await reload(undefined, sprite.id);
+              }),
+            ),
+            el("span", { class: "fe-label", style: "margin-left: 8px;" }, "Moving:"),
+            editorIconButton(
+              "aseprite",
+              "Edit Moving in Aseprite",
+              () =>
+                attempt(async () => {
+                  const res = await api.exportSpriteMoving(slug, sprite.id, classId);
+                  await openInEditor(res.file, "aseprite");
+                  await reload(undefined, sprite.id);
+                }),
+              !sprite.hasMoving,
+            ),
+            editorIconButton(
+              "paintdotnet",
+              "Edit Moving in Paint.NET",
+              () =>
+                attempt(async () => {
+                  const res = await api.exportSpriteMoving(slug, sprite.id, classId);
+                  await openInEditor(res.file, "paintdotnet");
+                  await reload(undefined, sprite.id);
+                }),
+              !sprite.hasMoving,
+            ),
+          ),
+          row(
+            feButton("Clone to New Sprite", {
+              variant: "gold",
+              onClick: () =>
+                attempt(async () => {
+                  const created = await api.cloneSprite(slug, sprite.id, classId);
+                  showToast(`Cloned to map sprite #${created.id} (${created.file})`, "success");
+                  await reload(undefined, created.id);
+                }),
+            }),
+            feButton("Reload Preview", { variant: "saphryn", onClick: () => attempt(() => reload(undefined, sprite.id)) }),
+          ),
+          row(
+            feButton("Import Standing PNG…", { onClick: importStanding }),
+            feButton("Import Moving PNG…", { onClick: importMoving }),
+            feButton("Export PNGs", {
+              onClick: () =>
+                attempt(async () => {
+                  const files = [(await api.exportStandingSprite(slug, sprite.id)).file];
+                  if (sprite.hasMoving) files.push((await api.exportSpriteMoving(slug, sprite.id, classId)).file);
+                  showToast(`Exported ${files.join(" and ")}`, "success");
+                  await reload(undefined, sprite.id);
+                }),
+            }),
+            sprite.status !== "vanilla" || sprite.movingEdited
+              ? feButton(reset, {
                   variant: "danger",
                   onClick: () =>
                     showConfirmModal(
-                      item.status === "edited" ? "Reset Sprite to Vanilla?" : "Delete Custom Sprite?",
-                      [el("p", {}, `Remove custom map sprite #${item.id} (${item.name})?`)],
+                      `${reset}?`,
+                      [el("p", {}, `Remove the custom files of map sprite #${sprite.id} (${sprite.name})?`)],
                       {
                         onOkay: () =>
-                          void api
-                            .deleteSprite(slug, item.id)
-                            .then(() => {
-                              showToast(`Removed custom map sprite #${item.id}`, "success");
-                              return reload();
-                            })
-                            .catch((err) => showToast(message(err), "danger")),
+                          attempt(async () => {
+                            await api.deleteSprite(slug, sprite.id);
+                            showToast(`Removed custom map sprite #${sprite.id}`, "success");
+                            await reload(undefined, sprite.id);
+                          }),
                       },
                     ),
                 })
               : null,
           ),
+          el(
+            "div",
+            { class: "fe-script-note" },
+            "Exports are indexed PNGs: standing is a vertical 3-frame strip, moving a 480×32 strip of 15 frames.",
+          ),
         ),
       ]);
     };
 
-    const inspectorHost = el("div", {}, renderInspector(current));
+    const inspectorHost = el("div", {});
+    inspectorHost.replaceChildren(renderInspector(current));
     const cards = new Map<number, HTMLElement>();
 
     const grid = el(
@@ -823,7 +787,6 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
               persist();
               card.classList.add("is-selected");
               inspectorHost.replaceChildren(renderInspector(s));
-              openSpriteViewer(s.id);
             },
           },
           el(
@@ -846,7 +809,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
 
     const prevGrid = contentHost.querySelector<HTMLElement>('.fe-asset-grid[data-kind="sprites"]');
     if (prevGrid) spriteScrollTop = prevGrid.scrollTop;
-    contentHost.replaceChildren(toolbar, el("div", { class: "fe-assets-layout" }, grid, inspectorHost));
+    contentHost.replaceChildren(toolbar, el("div", { class: "fe-assets-layout fe-assets-layout--sprites" }, grid, inspectorHost));
     grid.scrollTop = spriteScrollTop;
     grid.addEventListener("scroll", () => {
       spriteScrollTop = grid.scrollTop;
@@ -1059,7 +1022,11 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
           feButton("Save Settings", { variant: "gold", onClick: save }),
           feButton("Edit in Aseprite", {
             variant: "primary",
-            onClick: () => run(api.openAssetInAseprite(slug, item.file), "Opened sheet.png — save it, then Reload Preview"),
+            onClick: () => run(api.openAssetInAseprite(slug, item.file, "aseprite"), "Opened sheet.png in Aseprite — save it, then Reload Preview"),
+          }),
+          feButton("Edit in Paint.NET", {
+            variant: "primary",
+            onClick: () => run(api.openAssetInAseprite(slug, item.file, "paintdotnet"), "Opened sheet.png in Paint.NET — save it, then Reload Preview"),
           }),
           feButton("Reload Preview", { variant: "saphryn", onClick: () => render() }),
           item.target
@@ -1148,7 +1115,16 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
               onClick: () =>
                 attempt(async () => {
                   const res = await api.exportIcon(slug, item.id);
-                  await openInEditor(res.file);
+                  await openInEditor(res.file, "aseprite");
+                  refresh();
+                }),
+            }),
+            feButton("Edit in Paint.NET", {
+              variant: "primary",
+              onClick: () =>
+                attempt(async () => {
+                  const res = await api.exportIcon(slug, item.id);
+                  await openInEditor(res.file, "paintdotnet");
                   refresh();
                 }),
             }),

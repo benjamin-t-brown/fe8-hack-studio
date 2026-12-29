@@ -590,17 +590,13 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       }
     });
 
-  const editSheet = (sheet: TilesetSheet) => {
+  const editSheet = (sheet: TilesetSheet, editor: "aseprite" | "paintdotnet") => {
     const { id } = tileset();
     graphicsTask(async () => {
       const { file } = await api.exportTilesetSheet(slug, id, sheet);
-      const opened = await api.openAssetInAseprite(slug, file);
-      showToast(
-        opened.editor === "default"
-          ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
-          : `Opened ${file} in ${opened.editor} — save it, then Reload Tileset`,
-        "success",
-      );
+      const opened = await api.openAssetInAseprite(slug, file, editor);
+      const pal = opened.palette ? ` (palette "${opened.palette}" synced)` : "";
+      showToast(`Opened ${file} in ${opened.editor}${pal} — save it, then Reload Tileset`, "success");
       return id;
     });
   };
@@ -640,8 +636,16 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
     return feWindow("Tileset Graphics", [
       row(
         feButton("+ Clone to New Tileset", { variant: "success", onClick: cloneModal }),
-        feButton("Edit obj1 in Aseprite", { variant: "primary", onClick: () => editSheet("obj1") }),
-        "obj2" in files ? feButton("Edit obj2 in Aseprite", { variant: "primary", onClick: () => editSheet("obj2") }) : null,
+        el("span", { class: "fe-label" }, "obj1:"),
+        feButton("Aseprite", { variant: "primary", onClick: () => editSheet("obj1", "aseprite") }),
+        feButton("Paint.NET", { variant: "primary", onClick: () => editSheet("obj1", "paintdotnet") }),
+        ...("obj2" in files
+          ? [
+              el("span", { class: "fe-label" }, "obj2:"),
+              feButton("Aseprite", { variant: "primary", onClick: () => editSheet("obj2", "aseprite") }),
+              feButton("Paint.NET", { variant: "primary", onClick: () => editSheet("obj2", "paintdotnet") }),
+            ]
+          : []),
         el("span", { class: "fe-label" }, "Preview Bank"),
         select(
           Array.from({ length: 10 }, (_, i): [string, string] => [String(i), String(i)]),
@@ -712,7 +716,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
     const changed = Object.keys(config.terrain).length;
     const grid = el(
       "div",
-      { class: "fe-terrains-grid fe-terrains-grid--tiles" },
+      { class: "fe-terrains-grid fe-terrains-grid--tiles", style: "margin-top: 0;" },
       feWindow(tilesetName(tileset()), [
         row(
           feButton("Change Tileset", { variant: "primary", onClick: chooseTileset }),
@@ -743,7 +747,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       ]),
       feWindow("Auto-Tile Brushes", brushPanel()),
     );
-    return el("div", { class: "showcase-col", style: "gap: 10px;" }, graphicsPanel(current.graphics), grid, animPanel());
+    return el("div", { class: "showcase-col", style: "margin-top: 20px; gap: 20px;" }, graphicsPanel(current.graphics), grid, animPanel());
   };
 
   // ---------- Animated tiles (Tilesets tab) ----------
@@ -780,14 +784,10 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       }
     });
 
-  const openSheet = async (doc: TileAnimDoc) => {
-    const opened = await api.openAssetInAseprite(slug, doc.file);
-    showToast(
-      opened.editor === "default"
-        ? `Opened ${doc.file} in default editor (set ASEPRITE_EXE for Aseprite)`
-        : `Opened ${doc.file} in ${opened.editor} — save it, then Reload Preview`,
-      "success",
-    );
+  const openSheet = async (doc: TileAnimDoc, editor: "aseprite" | "paintdotnet") => {
+    const opened = await api.openAssetInAseprite(slug, doc.file, editor);
+    const pal = opened.palette ? ` (palette "${opened.palette}" synced)` : "";
+    showToast(`Opened ${doc.file} in ${opened.editor}${pal} — save it, then Reload Preview`, "success");
   };
 
   /** The animated tile strip, playing at 60 ticks per second until it leaves the page. */
@@ -940,18 +940,21 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       },
     );
 
-    const edit = feButton("Export / Edit in Aseprite", {
-      variant: "primary",
-      onClick: () =>
-        animTask(async () => {
-          let target = doc;
-          if (!target) {
-            target = await api.exportTileAnim(slug, entry.objAnimId!, active.id);
-            ui.anim = target.id;
-          }
-          await openSheet(target);
-        }),
-    });
+    const editAnimIn = (label: string, editor: "aseprite" | "paintdotnet") =>
+      feButton(label, {
+        variant: "primary",
+        onClick: () =>
+          animTask(async () => {
+            let target = doc;
+            if (!target) {
+              target = await api.exportTileAnim(slug, entry.objAnimId!, active.id);
+              ui.anim = target.id;
+            }
+            await openSheet(target, editor);
+          }),
+      });
+    const edit = editAnimIn("Edit in Aseprite", "aseprite");
+    const editPdn = editAnimIn("Edit in Paint.NET", "paintdotnet");
 
     let use: Child = null;
     if (doc) {
@@ -985,6 +988,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       use,
       row(
         edit,
+        editPdn,
         create,
         reload,
         feButton("Reset", {

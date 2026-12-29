@@ -1635,7 +1635,7 @@ body {
   grid-template-columns: 300px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
-  margin-top: 12px;
+  margin-top: 18px;
 }
 
 .fe-terrains-grid--tiles { grid-template-columns: minmax(0, 1fr) 360px; }
@@ -2036,8 +2036,115 @@ body {
   gap: 14px;
   align-items: start;
 }
+.fe-assets-layout--sprites {
+  grid-template-columns: minmax(0, 1fr) minmax(420px, 520px);
+}
+
+/* ---------- Battle Animation Frame Reel ---------- */
+.fe-reel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--fe-navy-950);
+  border: 2px solid var(--fe-navy-600);
+}
+.fe-reel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fe-reel-strip {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 2px 6px;
+}
+.fe-reel-card {
+  flex: 0 0 88px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  background: var(--fe-navy-900);
+  border: 2px solid var(--fe-navy-600);
+  color: var(--fe-text-light);
+  cursor: pointer;
+  font-family: var(--fe-font-ui);
+}
+.fe-reel-card:hover {
+  border-color: var(--fe-gold-mid);
+}
+.fe-reel-card.is-selected {
+  border-color: var(--fe-gold-bright);
+  background: var(--fe-navy-800);
+  box-shadow: 0 0 0 1px var(--fe-gold-bright);
+}
+.fe-reel-card.is-playing {
+  outline: 2px solid var(--fe-saphryn-bright, #6cd0ff);
+  outline-offset: -4px;
+}
+.fe-reel-card__top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  line-height: 1;
+}
+.fe-reel-card__idx {
+  color: var(--fe-text-dim);
+  font-family: var(--fe-font-hud);
+}
+.fe-reel-card__hit {
+  padding: 1px 4px;
+  background: var(--fe-gold-dark);
+  color: var(--fe-gold-bright);
+  border: 1px solid var(--fe-gold-mid);
+  font-family: var(--fe-font-hud);
+  font-size: 9px;
+}
+.fe-reel-card__thumb {
+  width: 76px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  background: #101830;
+  border: 1px solid var(--fe-navy-700);
+  overflow: hidden;
+}
+.fe-reel-card__thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  image-rendering: pixelated;
+  display: block;
+}
+.fe-reel-card__meta {
+  font-size: 10px;
+  color: var(--fe-text-dim);
+  font-family: var(--fe-font-hud);
+}
+.fe-reel-controls {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 2px solid var(--fe-navy-700);
+}
+.fe-reel-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 @media (max-width: 960px) {
-  .fe-assets-layout { grid-template-columns: minmax(0, 1fr); }
+  .fe-assets-layout,
+  .fe-assets-layout--sprites { grid-template-columns: minmax(0, 1fr); }
 }
 .fe-asset-grid {
   display: grid;

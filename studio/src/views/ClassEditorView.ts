@@ -3,8 +3,9 @@
  * sprite previews, real extracted FE8 battle animation sprites per weapon type,
  * class card portraits, base stats, caps, growths, promotion gains, and weapon ranks.
  */
-import { api, assetUrl, ClassCatalog, ClassFields, ProjectAssets } from "../api";
-import { Child, el, feBadge, feButton, feWindow, IconSelectOption, showConfirmModal, showIconPickerModal, showToast } from "../ui/components";
+import { api, assetUrl, BattleAnimFrames, ClassCatalog, ClassFields, ProjectAssets } from "../api";
+import { createFrameReel, FrameReelHandle } from "../components/FrameReel";
+import { Child, el, feBadge, feButton, feEditorIconButton, feWindow, IconSelectOption, showConfirmModal, showIconPickerModal, showToast } from "../ui/components";
 import { loadViewState, saveViewState } from "../ui/persist";
 
 type Filter = "all" | "edited";
@@ -256,21 +257,17 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       mapSpriteImg.src = assetUrl.mapSprite(cls.spriteId, view.faction, slug, spriteBust || undefined, 0);
     };
     refreshMapSprite();
-    const sideColumn = el(
+    const topAssetBar = el(
       "div",
-      { class: "showcase-col", style: "gap: 8px; align-items: flex-end; margin-left: auto;" },
-      changeSpriteBtn,
+      { style: "display: flex; flex-direction: row; gap: 12px; align-items: center; flex-wrap: wrap;" },
       el(
         "div",
-        { style: "display: flex; flex-direction: row; gap: 12px; align-items: center;" },
-        el(
-          "div",
-          { class: "showcase-col", style: "align-items: center; gap: 4px;" },
-          el("div", { class: "fe-asset-stage-box", style: "min-width: 80px; min-height: 72px; display: grid; place-items: center;" }, mapSpriteImg),
-          el("span", { class: "fe-script-note" }, `Map Sprite #${cls.spriteId}`),
-        ),
-        cardPortrait,
+        { class: "showcase-col", style: "align-items: center; gap: 4px;" },
+        el("div", { class: "fe-asset-stage-box", style: "min-width: 80px; min-height: 72px; display: grid; place-items: center;" }, mapSpriteImg),
+        el("span", { class: "fe-script-note" }, `Map Sprite #${cls.spriteId}`),
       ),
+      cardPortrait,
+      changeSpriteBtn,
     );
 
     // --- Interactive Animation Stage (Map Idle, 4-Way Walk, Map Attack, Battle Stand/Attack/Crit) ---
@@ -286,6 +283,12 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       style: "display: none; padding: 8px 10px; background: var(--fe-navy-950); border: 2px solid var(--fe-navy-600);",
     });
     const token = ++loadToken;
+    let stagePreviewData: BattleAnimFrames | null = null;
+    let scrubStage: ((idx: number) => void) | null = null;
+    let activeReel: FrameReelHandle | null = null;
+    let refreshReel: (() => void) | null = null;
+    let reelSelected = 0;
+    let reelScrollLeft = 0;
 
     const mountStage = () => {
       hitControlsHost.style.display = "none";
@@ -431,6 +434,17 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           );
           stageHost.replaceChildren(img, hitBadge);
           stageCaption.textContent = `${wLabel} • ${activeBattleAnim.animName || `Anim #${activeBattleAnim.animId}`} (${total} frame${total === 1 ? "" : "s"})`;
+          stagePreviewData = data;
+          scrubStage = (idx: number) => {
+            view.playing = false;
+            stopAnim();
+            const clamped = Math.max(0, Math.min(total - 1, idx));
+            img.src = data.images[data.frames[clamped]?.image ?? 0] ?? "";
+            const isHit = isAttackMode && clamped === cfg.frame && cfg.pauseTicks > 0;
+            hitBadge.style.display = isHit ? "inline-block" : "none";
+            activeReel?.setPlayhead(clamped);
+          };
+          refreshReel?.();
 
           if (isAttackMode && total > 1) {
             const hitFrameInput = el("input", {
@@ -488,7 +502,8 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
           let elapsedTicks = 0;
           const tick = (now: number) => {
             if (!root.isConnected || token !== loadToken) return stopAnim();
-            elapsedTicks += ((now - lastTime) * 60) / 1000;
+            const dtMs = Math.max(0, Math.min(100, now - lastTime));
+            elapsedTicks += (dtMs * 60) / 1000;
             lastTime = now;
             const isHit = isAttackMode && frameIdx === cfg.frame && cfg.pauseTicks > 0;
             const endPause = isAttackMode && frameIdx === total - 1 ? 20 : 0;
@@ -498,6 +513,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
               elapsedTicks -= dur;
               frameIdx = (frameIdx + 1) % total;
               img.src = data.images[data.frames[frameIdx].image];
+              activeReel?.setPlayhead(frameIdx);
             }
             animRaf = window.requestAnimationFrame(tick);
           };
@@ -513,40 +529,39 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
     const timingHost = el("div", {});
     const banimButtons = el("div", { style: "display: contents;" });
     const banimNotes = el("div", { class: "showcase-col", style: "gap: 4px;" });
-    const openSheet = async (file: string, note = "") => {
-      const opened = await api.openAssetInAseprite(slug, file);
-      showToast(
-        (opened.editor === "default"
-          ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
-          : `Opened ${file} in ${opened.editor} — Ctrl+S then Reload Preview!`) + note,
-        "success",
-      );
+    const openSheet = async (file: string, editor: "aseprite" | "paintdotnet", note = "") => {
+      const opened = await api.openAssetInAseprite(slug, file, editor);
+      const pal = opened.palette ? ` (palette "${opened.palette}" synced)` : "";
+      showToast(`Opened ${file} in ${opened.editor}${pal} — Ctrl+S then Reload Preview!` + note, "success");
     };
     const renderBanimTools = async () => {
       if (!activeBattleAnim) return;
       const animId = activeBattleAnim.animId;
       const { anims } = await api.listBattleAnims(slug);
       const custom = anims.find((a) => a.id === animId);
-      const editSheet = (label: string, mode: string) =>
-        feButton(label, {
-          onClick: () =>
-            void api
-              .exportBattleAnim(slug, animId, mode)
-              .then(async (res) => {
-                const back = res.sheets[`${mode}_back`];
-                const note = !Object.keys(res.sheets).length
-                  ? " (older export: all modes share sheet.png)"
-                  : back
-                    ? ` Effects drawn behind the fighter are in ${back}.`
-                    : "";
-                await openSheet(res.file, note);
-                renderDetail();
-              })
-              .catch(fail),
-        });
+      const editSheet = (title: string, mode: string, editor: "aseprite" | "paintdotnet") =>
+        feEditorIconButton(editor, title, () =>
+          void api
+            .exportBattleAnim(slug, animId, mode)
+            .then(async (res) => {
+              const back = res.sheets[`${mode}_back`];
+              const note = !Object.keys(res.sheets).length
+                ? " (older export: all modes share sheet.png)"
+                : back
+                  ? ` Effects drawn behind the fighter are in ${back}.`
+                  : "";
+              await openSheet(res.file, editor, note);
+              renderDetail();
+            })
+            .catch(fail),
+        );
       banimButtons.replaceChildren(
-        editSheet("Export / Edit Attack", "melee_attack"),
-        editSheet("Export / Edit Crit", "melee_crit"),
+        el("span", { class: "fe-script-note" }, "Attack:"),
+        editSheet("Export / Edit Attack in Aseprite", "melee_attack", "aseprite"),
+        editSheet("Export / Edit Attack in Paint.NET", "melee_attack", "paintdotnet"),
+        el("span", { class: "fe-script-note" }, "Crit:"),
+        editSheet("Export / Edit Crit in Aseprite", "melee_crit", "aseprite"),
+        editSheet("Export / Edit Crit in Paint.NET", "melee_crit", "paintdotnet"),
         feButton("New Battle Anim", {
           onClick: () =>
             void api
@@ -569,64 +584,77 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
       if (!custom || !view.animMode.startsWith("battle-")) return;
       const modeName =
         view.animMode === "battle-crit" ? "melee_crit" : view.animMode === "battle-attack" ? "melee_attack" : "stand";
-      const timing = custom.modes[modeName];
+      let timing = custom.modes[modeName];
       if (!timing || !timing.frames.length) return;
-      const framesInput = el("textarea", { class: "fe-textarea", rows: "2", style: "width: 320px;" });
-      framesInput.value = timing.frames.map((f) => `${f.frame}:${f.duration}`).join(", ");
-      const strikeInput = el("input", { class: "fe-input", type: "number", min: "0", style: "width: 68px;" });
-      strikeInput.value = timing.strikeFrame === null ? "" : String(timing.strikeFrame);
-      const save = (body: { frames?: Array<{ frame: number; duration: number }>; strikeFrame?: number }) =>
-        void api
-          .putBattleAnim(slug, animId, { mode: modeName, ...body })
-          .then(() => {
-            delete view.hitOverrides[`${animId}:0`];
-            delete view.hitOverrides[`${animId}:2`];
-            renderDetail();
-          })
-          .catch(fail);
-      framesInput.addEventListener("change", () =>
-        save({
-          frames: framesInput.value
-            .split(",")
-            .map((part) => part.trim())
-            .filter(Boolean)
-            .map((part) => {
-              const [frame, duration] = part.split(":").map(Number);
-              return { frame, duration };
-            }),
-        }),
+      const maxCell = Math.max(
+        0,
+        ...Object.values(custom.modes).flatMap((m) => m.frames.map((f) => f.frame)),
       );
-      strikeInput.addEventListener("change", () => {
-        if (strikeInput.value !== "") save({ strikeFrame: Number(strikeInput.value) });
-      });
-      timingHost.replaceChildren(
-        el(
-          "div",
-          { style: "display: flex; flex-direction: row; flex-wrap: wrap; gap: 14px; align-items: flex-end;" },
-          field("Strike frame (saved to anim.json)", strikeInput),
-          field(`${modeName} frames (cell:ticks)`, framesInput),
-        ),
-      );
+      const drawReel = () => {
+        if (!timing || !timing.frames.length) return;
+        const handle = createFrameReel({
+          modeName,
+          frames: timing.frames,
+          strikeFrame: timing.strikeFrame,
+          maxCell,
+          preview: stagePreviewData,
+          selectedIndex: reelSelected,
+          scrollLeft: reelScrollLeft,
+          onSelect: (idx) => {
+            reelSelected = idx;
+            drawReel();
+            scrubStage?.(idx);
+          },
+          onScroll: (left) => {
+            reelScrollLeft = left;
+          },
+          onSave: (body, nextSelected) => {
+            reelSelected = nextSelected;
+            void api
+              .putBattleAnim(slug, animId, { mode: modeName, ...body })
+              .then((updated) => {
+                delete view.hitOverrides[`${animId}:0`];
+                delete view.hitOverrides[`${animId}:2`];
+                timing = updated.modes[modeName];
+                stagePreviewData = null;
+                drawReel();
+                mountStage();
+              })
+              .catch(fail);
+          },
+        });
+        activeReel = handle;
+        timingHost.replaceChildren(handle.element);
+      };
+      refreshReel = drawReel;
+      drawReel();
     };
     void renderBanimTools().catch(fail);
 
-    const editSprite = (exported: Promise<{ file: string }>, size = "") =>
+    const editSprite = (exported: Promise<{ file: string }>, editor: "aseprite" | "paintdotnet", size = "") =>
       void exported
         .then(async (res) => {
           spriteBust = Date.now();
-          await openSheet(res.file, size);
+          await openSheet(res.file, editor, size);
           refreshMapSprite();
           mountStage();
         })
         .catch(fail);
     const asepriteBar = row(
-      el("span", { class: "fe-script-note" }, "Aseprite:"),
-      feButton("Edit Standing in Aseprite", {
-        onClick: () => editSprite(api.exportStandingSprite(slug, cls.spriteId)),
-      }),
-      feButton("Edit Moving in Aseprite", {
-        onClick: () => editSprite(api.exportMovingSprite(slug, cls.id), " (480×32 strip)"),
-      }),
+      el("span", { class: "fe-script-note" }, "Standing:"),
+      feEditorIconButton("aseprite", "Edit Standing in Aseprite", () =>
+        editSprite(api.exportStandingSprite(slug, cls.spriteId), "aseprite"),
+      ),
+      feEditorIconButton("paintdotnet", "Edit Standing in Paint.NET", () =>
+        editSprite(api.exportStandingSprite(slug, cls.spriteId), "paintdotnet"),
+      ),
+      el("span", { class: "fe-script-note" }, "Moving:"),
+      feEditorIconButton("aseprite", "Edit Moving in Aseprite", () =>
+        editSprite(api.exportMovingSprite(slug, cls.id), "aseprite", " (480×32 strip)"),
+      ),
+      feEditorIconButton("paintdotnet", "Edit Moving in Paint.NET", () =>
+        editSprite(api.exportMovingSprite(slug, cls.id), "paintdotnet", " (480×32 strip)"),
+      ),
       banimButtons,
       feButton("Reload Preview", {
         variant: "saphryn",
@@ -655,21 +683,23 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
         )
       : null;
 
-    const modeButtons = row(
-      ...ANIM_MODES.map(([mode, label]) =>
-        feButton(label, {
+    const modeButtons = el(
+      "div",
+      { class: "showcase-col", style: "gap: 4px; width: 156px; flex-shrink: 0;" },
+      ...ANIM_MODES.map(([mode, label]) => {
+        const btn = feButton(label, {
           variant: mode.startsWith("battle-") ? "gold" : "default",
           active: view.animMode === mode,
           onClick: () => {
             view.animMode = mode;
             renderDetail();
           },
-        }),
-      ),
+        });
+        btn.style.width = "100%";
+        return btn;
+      }),
     );
-    for (const bar of [modeButtons, weaponTabs]) {
-      if (bar) bar.style.cssText += "flex-wrap: wrap; justify-content: center;";
-    }
+    if (weaponTabs) weaponTabs.style.cssText += "flex-wrap: wrap; justify-content: center;";
 
     mountStage();
 
@@ -848,19 +878,19 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
               ),
               resetBtn,
             ),
+            topAssetBar,
             el(
               "div",
-              { style: "display: flex; flex-direction: row; flex-wrap: wrap; gap: 16px; align-items: flex-start;" },
+              { style: "display: flex; flex-direction: row; flex-wrap: wrap; gap: 14px; align-items: flex-start;" },
+              modeButtons,
               el(
                 "div",
-                { class: "showcase-col", style: "align-items: center; gap: 6px; flex: 1 1 340px; min-width: 0;" },
+                { class: "showcase-col", style: "align-items: center; gap: 8px; flex: 1 1 340px; min-width: 0;" },
                 stageHost,
-                modeButtons,
-                weaponTabs,
                 stageCaption,
+                weaponTabs,
                 hitControlsHost,
               ),
-              sideColumn,
             ),
             timingHost,
             banimNotes,

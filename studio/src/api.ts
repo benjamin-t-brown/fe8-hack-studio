@@ -560,9 +560,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const project = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
 
 export const api = {
-  getSettings: () => request<{ spriteEditor: string; detectedEditor: string }>("GET", "/settings"),
-  putSettings: (body: { spriteEditor: string }) =>
-    request<{ spriteEditor: string; detectedEditor: string }>("PUT", "/settings", body),
+  getSettings: () =>
+    request<{
+      spriteEditor: string;
+      asepriteExe: string;
+      paintDotNetExe: string;
+      detectedEditor: string;
+      detectedAseprite: string;
+      detectedPaintDotNet: string;
+    }>("GET", "/settings"),
+  putSettings: (body: { spriteEditor?: string; asepriteExe?: string; paintDotNetExe?: string }) =>
+    request<{
+      spriteEditor: string;
+      asepriteExe: string;
+      paintDotNetExe: string;
+      detectedEditor: string;
+      detectedAseprite: string;
+      detectedPaintDotNet: string;
+    }>("PUT", "/settings", body),
   listProjects: () => request<Project[]>("GET", "/projects"),
   createProject: (name: string, template: Project["template"]) =>
     request<Project>("POST", "/projects", { name, template }),
@@ -619,6 +634,8 @@ export const api = {
     }),
   installAsepritePalettes: () =>
     request<{ path: string; files: string[] }>("POST", "/settings/install-aseprite-palettes", {}),
+  installPaintDotNetPalettes: () =>
+    request<{ path: string; files: string[] }>("POST", "/settings/install-paintdotnet-palettes", {}),
   importSprite: (
     slug: string,
     // Without pngBase64 a giant size (3 = 48×48, 4 = 64×64) starts from a placeholder sheet.
@@ -629,8 +646,12 @@ export const api = {
     request<{ id: number; file: string; path: string }>("POST", `${project(slug)}/sprites/${id}/export`, {}),
   exportMovingSprite: (slug: string, classId: number) =>
     request<{ classId: number; file: string; path: string }>("POST", `${project(slug)}/moving-sprites/${classId}/export`, {}),
-  openAssetInAseprite: (slug: string, file: string) =>
-    request<{ opened: boolean; editor: string; path: string }>("POST", `${project(slug)}/assets/open`, { file }),
+  openAssetInAseprite: (slug: string, file: string, editor?: "aseprite" | "paintdotnet") =>
+    request<{ opened: boolean; editor: string; path: string; palette?: string }>(
+      "POST",
+      `${project(slug)}/assets/open`,
+      editor ? { file, editor } : { file },
+    ),
   getCatalog: (slug: string) => request<Catalog>("GET", `${project(slug)}/catalog`),
   getFolders: (slug: string) => request<Record<string, FolderNode[]>>("GET", `${project(slug)}/folders`),
   putFolders: (slug: string, folders: Record<string, FolderNode[]>) =>
