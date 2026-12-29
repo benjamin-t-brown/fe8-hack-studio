@@ -670,6 +670,9 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
         onOpen: (project) => {
           workspaceReady = openProject(project.slug, false);
         },
+        onUpdated: (project) => {
+          if (project.slug === activeSlug) projectBadge.textContent = project.name.toUpperCase();
+        },
         onDeleted: (slug) => {
           dropMapSession(slug);
           dropCampaignSession(slug);
@@ -698,7 +701,7 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
   {
     id: "campaign",
     label: "Campaign / Chapters",
-    render: () => renderCampaign({ slug: activeSlug, ready: workspaceReady, editMap }),
+    render: () => renderCampaign({ slug: activeSlug, ready: workspaceReady, editMap, editScript }),
   },
   { id: "terrains", label: "Terrains & Tilesets", render: () => renderTerrains(activeSlug, workspaceReady) },
   { id: "cutscene", label: "Script Editor", render: () => renderCutsceneEditor(activeSlug, workspaceReady) },

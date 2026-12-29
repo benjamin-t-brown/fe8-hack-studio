@@ -1,12 +1,12 @@
 {
-  "activeApp": "cutscene",
-  "chapter": "ch03",
-  "map": "map_my7s3imx",
+  "activeApp": "map",
+  "chapter": "ch_sd0zwtuy",
+  "map": "map_my82vtsk",
   "floor": 0,
   "zoom": 2,
   "pan": {
-    "x": 0,
-    "y": 4
+    "x": 672,
+    "y": 322.6666564941406
   },
   "tool": "brush"
 }

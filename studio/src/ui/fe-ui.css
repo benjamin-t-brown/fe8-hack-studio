@@ -1325,14 +1325,93 @@ body {
   font-size: 13px;
 }
 
+#app:has(.fe-mapeditor) {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+#app:has(.fe-mapeditor) > div,
+#app:has(.fe-mapeditor) > div > div {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fe-mapeditor-bar {
+  flex: 0 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .mockup-3pane.fe-mapeditor {
   max-width: 1500px;
+  width: 100%;
+  box-sizing: border-box;
   grid-template-columns: 270px minmax(0, 1fr) 310px;
-  padding-top: 12px;
+  padding: 20px 16px 12px;
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.mockup-3pane.fe-mapeditor > .fe-window {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mockup-3pane.fe-mapeditor > .fe-window > :last-child {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mockup-3pane.fe-mapeditor > .fe-window:last-child > .fe-tabs {
+  flex-wrap: nowrap;
+  gap: 2px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.mockup-3pane.fe-mapeditor > .fe-window:last-child > .fe-tabs > .fe-tab {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 2px;
+  font-size: 9px;
+  letter-spacing: 0;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mockup-3pane.fe-mapeditor > .fe-window:last-child > .fe-tabs > .fe-tab.is-active::before {
+  content: none;
+}
+
+.fe-mapeditor-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fe-mapeditor-main > .fe-mapscroll {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
 }
 
 @media (max-width: 960px) {
+  #app:has(.fe-mapeditor) {
+    height: auto;
+    overflow: visible;
+  }
   .mockup-3pane.fe-mapeditor { grid-template-columns: 1fr; }
+  .fe-mapeditor-main > .fe-mapscroll { max-height: 70vh; }
 }
 
 .fe-mapscroll {
@@ -1719,6 +1798,17 @@ body {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+}
+.fe-cutscene .fe-tree-row {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.fe-cutscene .fe-tree-row__actions:empty {
+  display: none;
+}
+.fe-cutscene .fe-tree-row__actions:not(:empty) {
+  flex-basis: 100%;
+  padding-left: 20px;
 }
 @media (max-width: 1120px) {
   #app:has(.fe-cutscene) {

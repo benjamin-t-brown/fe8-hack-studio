@@ -1,0 +1,134 @@
+{
+  "format": 1,
+  "animId": 2,
+  "sourceAnimId": 2,
+  "name": "lorm_sp1",
+  "sheets": {"melee_attack": "melee_attack.png", "melee_attack_back": "melee_attack_back.png", "melee_crit": "melee_crit.png", "melee_crit_back": "melee_crit_back.png", "ranged_attack": "ranged_attack.png", "ranged_crit": "ranged_crit.png", "dodge": "dodge.png", "ranged_dodge": "ranged_dodge.png", "stand": "stand.png", "stand_alt": "stand_alt.png", "ranged_stand": "ranged_stand.png", "miss": "miss.png"},
+  "palette": "palette.pal",
+  "frameWidth": 248,
+  "frameHeight": 160,
+  "originX": 140,
+  "originY": 88,
+  "columns": 8,
+  "exportedColours": [21333, 32767, 27647, 19231, 10776, 6446, 32691, 31369, 21858, 1274, 3216, 30616, 28403, 24144, 15721, 5285],
+  "exportedLayers": {"melee_attack": {"front": 3005658391, "back": 3005658391, "cells": [0, 1, 2, 3, 2, 1, 0]}, "melee_crit": {"front": 3005658391, "back": 3005658391, "cells": [0, 1, 2, 3, 2, 1, 0]}},
+  "modes": {
+    "melee_attack": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "melee_attack_back": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "melee_crit": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "melee_crit_back": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "ranged_attack": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "ranged_crit": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "dodge": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "ranged_dodge": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ],
+    "stand": [
+      {"frame": 0, "duration": 1, "strike": true}
+    ],
+    "stand_alt": [
+      {"frame": 0, "duration": 1, "strike": true}
+    ],
+    "ranged_stand": [
+      {"frame": 0, "duration": 1, "strike": true}
+    ],
+    "miss": [
+      {"cmd": "0x02", "note": "dodge to back"},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0E", "note": "start dodge"},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 3, "duration": 2, "tag": 3, "strike": true},
+      {"frame": 2, "duration": 2, "tag": 2},
+      {"frame": 1, "duration": 2, "tag": 1},
+      {"frame": 0, "duration": 1},
+      {"cmd": "0x0D", "note": "end of dodge"}
+    ]
+  }
+}

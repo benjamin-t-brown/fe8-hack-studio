@@ -23,6 +23,12 @@
       "name": "Prologue",
       "kind": "asset",
       "parentId": null
+    },
+    {
+      "id": "map_my82vtsk",
+      "name": "New Map",
+      "kind": "asset",
+      "parentId": null
     }
   ],
   "scripts": [

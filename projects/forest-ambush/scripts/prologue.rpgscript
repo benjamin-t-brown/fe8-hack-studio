@@ -1,7 +1,7 @@
 // Helper script: run it with +:prologue()
 @prologue1
   // Load a map with Orion running to the north
-  Orion: "This isn't looking good, old boy.  They're gaining on us."
+  Orion: "This isn't looking good, old boy. They're gaining on us."
   // Orion runs to the north and two guards spawn
   Guard: "He went this way!"
   +clearPortraits()
@@ -13,7 +13,7 @@
   Orion: "It'll have to do."
   Orion: "Sorry about this, lad, but I'll have to leave you here."
   // Orion dismounts and sends his horse ahead of him
-  Guard: "There he goes!  After him!"
+  Guard: "There he goes! After him!"
   // They gallop past Orion who is hiding in an alley
   // Orion runs around the corner and hides himself in the cart, unseen
 
@@ -21,7 +21,7 @@
   // Camera pans to the family
   Whelan: "Got all the cargo in the cart?"
   Brynne: "Yes, Father."
-  Whelan: "Then let's get going!  To your positions!"
+  Whelan: "Then let's get going! To your positions!"
   // He runs around the cart twice with a lot of energy
   Whelan: "Where is my bodyguard!"
   Gavin: "She's over there, talking to that priest."
@@ -35,15 +35,17 @@
   // Priest looks down
   Priest: "Such a lovely family you have here."
   Sinead: "They aren't mine."
-  Sinead: "I'm doing their dad a favor."
+  Sinead: "I owe their dad a favor."
   Priest: "But of course. I'd hate to presume anything."
-  Priest: "Do stay safe on the roads in the north."
-  Priest: "Word is that there are Chixans in the woods."
-  Sinead: ""
+  Sinead: "..."
+  Priest: "Do try to stay safe on the roads in the north."
+  Priest: "Word is that there are Chixans about."
+  Sinead: "Thanks for the heads up."
+  Priest: "May the goddess Ysba be with you."
   // Sinead walks back to the cart
   // Camera pans to see the whole family and the cart
-  Whelan: "Ahh! My bodyguard! Where have you been!  We must be going."
+  Whelan: "Ahh! My bodyguard! Where have you been? We must be going."
   // Whelan runs to the other side of the cart
   Brynne: "What were you saying to that priest?"
-  Sinead: "Don't worry about it.  Let's get out of here."
+  Sinead: "Don't worry about it. Let's get out of here."
   // The famly gets in formation and slowly moves out

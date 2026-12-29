@@ -22,7 +22,7 @@ SOURCE = HERE / "fe8_features_src" / "features.c"
 OUTPUT = HERE / "fe8_features_blob.py"
 ENTRIES = ("gFeatureMask", "DangerIdle", "GainSupportExp", "MapSprites", "MainLoop",
            "GrowthPage0", "GrowthPage1",
-           "GrowthPage2", "GrowthIdle")
+           "GrowthPage2", "GrowthIdle", "MapInfoBoxStats")
 BASES = (0x08B00000, 0x08C10400)
 
 

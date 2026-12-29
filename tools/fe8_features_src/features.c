@@ -32,12 +32,14 @@ extern struct ProcCmd sProcScr_MoveLimitView[], ProcScr_GameOverScreen[];
 extern struct ProcCmd gProcScr_YesNoChoice[], gProcScr_TalkChoice[];
 extern int sSupportMaxExpLookup[];
 extern struct Font gDefaultFont;
+extern struct Font *gActiveFont;
 
 #define FEATURE_DANGER_ZONE 1
 #define FEATURE_SUPPORT_HEARTS 2
 #define FEATURE_PHASE_SKIP 4
 #define FEATURE_HP_BARS 8
 #define FEATURE_GROWTHS 16
+#define FEATURE_MAP_BATTLE_STATS 32
 
 // Patched by build_rom.py with the enabled features.
 __attribute__((section(".rodata.mask"), used)) const volatile u32 gFeatureMask = 0;
@@ -173,19 +175,13 @@ void GainSupportExp(struct Unit *unit, int num)
 
 // ---- map overlay sprites (supportHearts, mapHpBars) -------------------------
 
-// A bar tile: rows 0 and 3 are outline, rows 1 and 2 hold `fill` of 6 pixels
-// (green over a dim background).
-static u32 BarRow(int right, int fill, int row)
+// A bar tile: 2 pixels tall, no black outline — `fill` of 6 pixels (green over dim background).
+static u32 BarRow(int right, int fill)
 {
     u32 out = 0;
-    const int border = right ? 6 : 1;
     const int first = right ? 0 : 2;
-    for (int x = 0; x < 8; x++) {
-        u32 color = 0;
-        if (x == border)
-            color = 15;
-        else if (x >= first && x < first + 6)
-            color = (row == 0 || row == 3) ? 15 : (x - first < fill) ? 11 : 13;
+    for (int x = first; x < first + 6; x++) {
+        u32 color = (x - first < fill) ? 11 : 13;
         out |= color << (x * 4);
     }
     return out;
@@ -232,7 +228,7 @@ static void LoadTiles(void)
     for (int side = 0; side < 2; side++)
         for (int fill = 0; fill < 7; fill++)
             for (int row = 0; row < 8; row++)
-                Upload(word++, row < 4 ? BarRow(side, fill, row) : 0);
+                Upload(word++, row < 2 ? BarRow(side, fill) : 0);
     for (int row = 0; row < 8; row++)
         Upload(word++, HeartRow(row));
     for (int row = 0; row < 8; row++)
@@ -276,8 +272,8 @@ static void PutHpBars(void)
         while (width < 11 && (width + 1) * max <= cur * 12)
             width++;
         const int left = width > 6 ? 6 : width;
-        PutTile(x, y + 12, TILE_BAR_LEFT + left, BAR_PALETTE);
-        PutTile(x + 8, y + 12, TILE_BAR_RIGHT + width - left, BAR_PALETTE);
+        PutTile(x, y + 14, TILE_BAR_LEFT + left, BAR_PALETTE);
+        PutTile(x + 8, y + 14, TILE_BAR_RIGHT + width - left, BAR_PALETTE);
     }
 }
 
@@ -569,4 +565,158 @@ void GrowthIdle(struct Proc *proc)
         BG_EnableSyncByMask(1);
     }
     StatScreen_OnIdle(proc);
+}
+
+// ---- mapBattleStats ---------------------------------------------------------
+
+// Each combatant gets a STATS_WIDTH x 2 tile panel on BG0 next to its HP box:
+// "DMG nn  HIT nn" over "CRT nn  SPD nn". The tiles come out of the text font
+// (released by MapAnim_Cleanup like the unit names), and the box's own end
+// callback clears BG0/BG1, so nothing is left behind.
+#define STATS_WIDTH 10
+#define HP_BOX_HEIGHT 5
+#define GLYPH_DASH 10
+#define NO_VALUE -1
+// Colors of the faction palette the HP box loaded. Color 1 is avoided: the box's
+// scanline gradient rewrites it.
+#define STATS_BACK 14
+#define STATS_EDGE 4
+#define STATS_LABEL 9
+#define STATS_VALUE 2
+
+enum { G_D = 11, G_M, G_G, G_H, G_I, G_T, G_C, G_R, G_S, G_P };
+
+// 5x7 glyphs, bit 4 is the leftmost pixel.
+static const u8 sStatsGlyphs[][7] = {
+    { 14, 17, 19, 21, 25, 17, 14 }, { 4, 12, 4, 4, 4, 4, 14 },      // 0 1
+    { 14, 17, 1, 2, 4, 8, 31 },     { 30, 1, 1, 14, 1, 1, 30 },     // 2 3
+    { 2, 6, 10, 18, 31, 2, 2 },     { 31, 16, 30, 1, 1, 17, 14 },   // 4 5
+    { 6, 8, 16, 30, 17, 17, 14 },   { 31, 1, 2, 4, 8, 8, 8 },       // 6 7
+    { 14, 17, 17, 14, 17, 17, 14 }, { 14, 17, 17, 15, 1, 2, 12 },   // 8 9
+    { 0, 0, 0, 14, 0, 0, 0 },                                       // -
+    { 30, 17, 17, 17, 17, 17, 30 }, { 17, 27, 21, 21, 17, 17, 17 }, // D M
+    { 14, 17, 16, 23, 17, 17, 15 }, { 17, 17, 17, 31, 17, 17, 17 }, // G H
+    { 14, 4, 4, 4, 4, 4, 14 },      { 31, 4, 4, 4, 4, 4, 4 },       // I T
+    { 14, 17, 16, 16, 16, 17, 14 }, { 30, 17, 17, 30, 20, 18, 17 }, // C R
+    { 15, 16, 16, 14, 1, 1, 30 },   { 30, 17, 17, 30, 16, 16, 16 }, // S P
+};
+
+static void StatsPixel(vu32 *tiles, int x, int y, u32 color)
+{
+    vu32 *word = tiles + ((y >> 3) * STATS_WIDTH + (x >> 3)) * 8 + (y & 7);
+    const int shift = (x & 7) * 4;
+    *word = (*word & ~(0xFu << shift)) | (color << shift);
+}
+
+static void StatsGlyph(vu32 *tiles, int x, int line, int glyph, u32 color)
+{
+    for (int row = 0; row < 7; row++)
+        for (int column = 0; column < 5; column++)
+            if (sStatsGlyphs[glyph][row] & (16 >> column))
+                StatsPixel(tiles, x + column, line * 8 + row, color);
+}
+
+// A three letter label and a right-aligned value of up to three digits ("--").
+static void StatsField(vu32 *tiles, int x, int line, u32 label, int value)
+{
+    for (int i = 0; i < 3; i++)
+        StatsGlyph(tiles, x + i * 6, line, (label >> (8 * i)) & 0xFF, STATS_LABEL);
+
+    if (value < 0) {
+        StatsGlyph(tiles, x + 24, line, GLYPH_DASH, STATS_VALUE);
+        StatsGlyph(tiles, x + 30, line, GLYPH_DASH, STATS_VALUE);
+        return;
+    }
+    if (value > 999)
+        value = 999;
+    int at = x + 30;
+    do {
+        int tens = 0;
+        while (value >= 10) {
+            value -= 10;
+            tens++;
+        }
+        StatsGlyph(tiles, at, line, value, STATS_VALUE);
+        value = tens;
+        at -= 6;
+    } while (value);
+}
+
+#define LABEL(a, b, c) ((a) | (b) << 8 | (c) << 16)
+
+// Whether a STATS rows tall strip at tile row `y` would cover a combatant.
+static int CoversUnit(int y)
+{
+    for (int i = 0; i < 2; i++) {
+        const int top = (gManimSt.actor[i].unit->yPos * 16 - gBmSt.camera.y) >> 3;
+        if (y < top + 2 && top < y + 2)
+            return 1;
+    }
+    return 0;
+}
+
+// Directly above or below the HP boxes: on screen, and off the units if possible.
+static int StatsRow(int boxY)
+{
+    const int above = boxY - 2;
+    const int below = boxY + HP_BOX_HEIGHT;
+    const int belowFits = below + 2 <= 20;
+    if (above >= 0 && !CoversUnit(above))
+        return above;
+    if (belowFits && (above < 0 || !CoversUnit(below)))
+        return below;
+    return above;
+}
+
+static void PutStatsPanel(int side, int y)
+{
+    struct BattleUnit *bu = gManimSt.actor[side].bu;
+    struct BattleUnit *foe = gManimSt.actor[1 - side].bu;
+
+    // A defender without a counter attack keeps only its speed.
+    const int helpless = bu == &gBattleTarget &&
+        (!bu->canCounter || (!bu->weapon && !bu->weaponBroke) || bu->battleEffectiveHitRate == 0xFF);
+    int damage = bu->battleAttack - foe->battleDefense;
+    if (damage < 0)
+        damage = 0;
+
+    struct Text text;
+    InitText(&text, STATS_WIDTH * 2); // 2 rows of 20 tiles: 40 tiles of our own
+    const int first = (gActiveFont->tileref & 0x3FF) + text.chr_position * 2;
+    vu32 *tiles = (vu32 *)((u8 *)gActiveFont->vramDest + text.chr_position * 2 * 32);
+
+    for (int i = 0; i < STATS_WIDTH * 2 * 8; i++)
+        tiles[i] = STATS_BACK * 0x11111111u;
+    for (int row = 0; row < 16; row++) {
+        StatsPixel(tiles, 0, row, STATS_EDGE);
+        StatsPixel(tiles, STATS_WIDTH * 8 - 1, row, STATS_EDGE);
+    }
+
+    StatsField(tiles, 2, 0, LABEL(G_D, G_M, G_G), helpless ? NO_VALUE : damage);
+    StatsField(tiles, 43, 0, LABEL(G_H, G_I, G_T), helpless ? NO_VALUE : bu->battleEffectiveHitRate);
+    StatsField(tiles, 2, 1, LABEL(G_C, G_R, G_T), helpless ? NO_VALUE : bu->battleEffectiveCritRate);
+    StatsField(tiles, 43, 1, LABEL(G_S, G_P, G_D), bu->battleSpeed);
+
+    // The HP box of actor i uses BG palette 1 + i.
+    u16 *map = gBG0TilemapBuffer + y * 32 + gManimSt.actor[side].hp_info_x + 1;
+    for (int row = 0; row < 2; row++)
+        for (int column = 0; column < STATS_WIDTH; column++)
+            map[row * 32 + column] = (first + row * STATS_WIDTH + column) | ((1 + side) << 12);
+}
+
+// Replaces ProcMapInfoBox_OnDraw in ProcScr_MapBattleInfoBox, the window that
+// MapAnim_InitInfoBox starts.
+void MapInfoBoxStats(struct MAInfoFrameProc *proc)
+{
+    ProcMapInfoBox_OnDraw(proc);
+
+    // Staves, stealing, dancing and single-unit damage have nothing to show.
+    if (gManimSt.actorCount != 2 || gManimSt.mapAnimKind != MANIM_KIND_DAMAGE ||
+        !(GetItemAttributes(gManimSt.actor[0].bu->weaponBefore) & IA_WEAPON))
+        return;
+
+    const int y = StatsRow(gManimSt.actor[0].hp_info_y);
+    PutStatsPanel(0, y);
+    PutStatsPanel(1, y);
+    BG_EnableSyncByMask(1);
 }

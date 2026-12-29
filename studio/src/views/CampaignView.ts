@@ -22,6 +22,11 @@ const FEATURE_META: Array<{ key: string; label: string; desc: string }> = [
     desc: "New Game starts with Text Speed Max, Game Speed Fast, and Combat Animations Off.",
   },
   {
+    key: "defaultDetailedForecast",
+    label: "Default Detailed Combat Forecast",
+    desc: "New Game starts with Combat Info set to Detail (shows Dmg, Hit, Crit, and ×2 immediately).",
+  },
+  {
     key: "stationaryMapBattleBanner",
     label: "Stationary Map-Battle Banner",
     desc: "Keeps the no-animation map-battle HUD fixed at the bottom instead of jumping.",
@@ -60,6 +65,11 @@ const FEATURE_META: Array<{ key: string; label: string; desc: string }> = [
     key: "growthDisplay",
     label: "Growth Rate Display (Select)",
     desc: "Press Select on the first stat screen page to swap stat values for growth rates (%).",
+  },
+  {
+    key: "mapBattleStats",
+    label: "Map-Battle Combat Stats",
+    desc: "With combat animations off, shows each fighter's Dmg, Hit, Crit and attack speed beside the HP boxes (-- when the defender cannot counter).",
   },
 ];
 
@@ -131,6 +141,8 @@ export interface CampaignViewContext {
   ready: Promise<unknown>;
   /** Switch to the Map Editor with this map open. */
   editMap: (mapId: string) => void;
+  /** Switch to the Script Editor with this script open. */
+  editScript?: (scriptName: string) => void;
 }
 
 interface Data {
@@ -138,6 +150,7 @@ interface Data {
   draft: Draft;
   catalog: Catalog;
   folders: FolderNode[];
+  scriptFiles: string[];
   scriptFunctions: NonNullable<ScriptList["functions"]>;
 }
 
@@ -163,7 +176,18 @@ export function renderCampaign(ctx: CampaignViewContext): HTMLElement {
       drafts.set(slug, draft);
     }
     if (!root.isConnected) return; // the user switched tabs while this was loading
-    mount(root, { slug, draft, catalog, folders: folders.maps, scriptFunctions: scripts.functions ?? [] }, ctx);
+    mount(
+      root,
+      {
+        slug,
+        draft,
+        catalog,
+        folders: folders.maps,
+        scriptFiles: scripts.scripts.map((s) => s.name),
+        scriptFunctions: scripts.functions ?? [],
+      },
+      ctx,
+    );
   })().catch((error) => {
     root.replaceChildren(
       feWindow("Campaign / Chapters", [note(`Could not load the campaign: ${error instanceof Error ? error.message : error}`)]),
@@ -235,10 +259,12 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
   };
 
   const addChapter = () => {
-    let number = 1;
     const used = new Set(draft.chapters.map((c) => c.id));
-    while (used.has(`ch${String(number).padStart(2, "0")}`)) number++;
-    const id = `ch${String(number).padStart(2, "0")}`;
+    let id = "";
+    do {
+      id = `ch_${Math.random().toString(36).slice(2, 10)}`;
+    } while (used.has(id));
+    const number = draft.chapters.length + 1;
     draft.chapters.push({
       id,
       kind: "playable",
@@ -258,6 +284,43 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
     });
     draft.selected = id;
     renderAll();
+  };
+
+  const renameChapter = (chapter: CampaignChapter) => {
+    const input = el("input", { class: "fe-input", value: chapter.id, maxlength: "64" });
+    showConfirmModal(
+      "Rename Chapter ID",
+      [
+        el("p", { style: "margin: 0 0 8px;" }, "Letters, numbers, dashes, or underscores (e.g. prologue, 1, 2, ch01). Units, waves, and triggers move with it when you save."),
+        field("Chapter ID", input),
+      ],
+      {
+        onOkay: () => {
+          const nextId = input.value.trim().toLowerCase();
+          if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(nextId)) {
+            showToast("ID must start with a letter or number (a-z, 0-9, -, _)", "danger");
+            return;
+          }
+          if (nextId === chapter.id) return;
+          if (draft.chapters.some((c) => c.id === nextId)) {
+            showToast(`Chapter ID "${nextId}" is already used`, "danger");
+            return;
+          }
+          const oldId = chapter.id;
+          if (!chapter.previousId) chapter.previousId = oldId;
+          chapter.id = nextId;
+          if (draft.selected === oldId) draft.selected = nextId;
+          for (const other of draft.chapters) {
+            if (other.next === oldId) other.next = nextId;
+            for (const b of other.branches) {
+              if (b.next === oldId) b.next = nextId;
+            }
+          }
+          renderAll();
+        },
+      },
+    );
+    input.select();
   };
 
   const deleteChapter = (chapter: CampaignChapter) => {
@@ -460,6 +523,14 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
       );
     });
 
+    const scriptFileOpts: Array<[string, string]> = [
+      ["", "(None — match chapter ID or JSON steps)"],
+      ...data.scriptFiles.map((name): [string, string] => [name, name]),
+    ];
+    if (chapter.rpgscript && !scriptFileOpts.some(([v]) => v === chapter.rpgscript)) {
+      scriptFileOpts.push([chapter.rpgscript, `${chapter.rpgscript} (missing)`]);
+    }
+
     const scriptOpts: Array<[string, string]> = [
       ["", "(Default — chapter JSON / #load@)"],
       ...data.scriptFunctions.map((fn): [string, string] => [
@@ -495,7 +566,10 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
       el(
         "div",
         { class: "showcase-row", style: "justify-content: space-between;" },
-        el("strong", { class: "fe-itemtitle" }, chapter.id.toUpperCase()),
+        row(
+          el("strong", { class: "fe-itemtitle" }, chapter.id.toUpperCase()),
+          feButton("Rename ID", { onClick: () => renameChapter(chapter) }),
+        ),
         feButton("Delete Chapter", { variant: "danger", onClick: () => deleteChapter(chapter) }),
       ),
       el(
@@ -529,6 +603,22 @@ function mount(root: HTMLElement, data: Data, ctx: CampaignViewContext): void {
         check("Save Screen before next chapter", "saveScreen"),
       ),
       playable ? mapWindow : note("Runs the opening script, then NEXT_CHAPTER. No map required."),
+      note("Linked Script File attaches a .rpgscript to this chapter (its #load@ runs at start, and its #turn@/#area@/#action@/@victory attach here). On Chapter Start optionally overrides #load@ with a specific function from any script."),
+      field(
+        "Linked Script File",
+        row(
+          select(scriptFileOpts, chapter.rpgscript ?? "", (value) => {
+            chapter.rpgscript = value || null;
+            renderAll();
+          }),
+          ctx.editScript && chapter.rpgscript
+            ? feButton("Edit Script →", {
+                variant: "primary",
+                onClick: () => ctx.editScript!(chapter.rpgscript!),
+              })
+            : null,
+        ),
+      ),
       field(
         "On Chapter Start (RPGScript Function)",
         select(scriptOpts, chapter.openingScript ?? "", (value) => {

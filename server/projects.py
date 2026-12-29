@@ -120,6 +120,38 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
                 "chapters": len(list((directory / "chapters").glob("*.json"))),
                 "maps": len(list((directory / "maps").glob("*.json")))}
 
+    def update_metadata(self, slug, patch):
+        if not isinstance(patch, dict):
+            raise ProjectError("metadata must be a JSON object")
+        with self.lock:
+            directory = self.path(slug)
+            meta = read_json(directory / "project.json")
+            if "name" in patch:
+                meta["name"] = self._name(patch["name"])
+                campaign_path = directory / "campaign.json"
+                if campaign_path.is_file():
+                    campaign = read_json(campaign_path)
+                    campaign["name"] = meta["name"]
+                    write_json(campaign_path, campaign)
+            for field, limit in (("author", 80), ("version", 32), ("description", 500)):
+                if field in patch:
+                    val = patch[field]
+                    if val is None:
+                        meta.pop(field, None)
+                    elif isinstance(val, str):
+                        cleaned = val.strip()
+                        if len(cleaned) > limit:
+                            raise ProjectError(f"{field} must be at most {limit} characters")
+                        if cleaned:
+                            meta[field] = cleaned
+                        else:
+                            meta.pop(field, None)
+                    else:
+                        raise ProjectError(f"{field} must be a string")
+            meta["updated"] = now()
+            write_json(directory / "project.json", meta)
+            return self.summary(slug)
+
     def list(self):
         with self.lock:
             if not self.root.is_dir():

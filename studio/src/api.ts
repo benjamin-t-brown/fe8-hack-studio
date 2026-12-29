@@ -5,6 +5,9 @@ import type { Brush } from "./autotile";
 export interface Project {
   slug: string;
   name: string;
+  author?: string;
+  version?: string;
+  description?: string;
   template: "vanilla" | "starter";
   created: string;
   updated: string;
@@ -79,6 +82,7 @@ export interface ItemsFile {
 
 export interface CampaignChapter {
   id: string;
+  previousId?: string;
   kind: "playable" | "cutscene";
   title: string;
   objective: string;
@@ -93,6 +97,7 @@ export interface CampaignChapter {
   next: string | null;
   branches: Array<{ flag: string; next: string }>;
   openingScript?: string | null;
+  rpgscript?: string | null;
   opening: Array<Record<string, unknown>>;
 }
 
@@ -181,7 +186,7 @@ export interface TilesetPalette {
 export interface ScriptList {
   /** `chapter` is the chapter a script file belongs to; null for helper files. */
   scripts: Array<{ name: string; chapter: string | null }>;
-  chapters: Array<{ id: string; script: string }>;
+  chapters: Array<{ id: string; script: string; title?: string }>;
   functions?: Array<{ name: string; file: string; trigger: string | null }>;
 }
 
@@ -539,6 +544,8 @@ export const api = {
   duplicateProject: (slug: string) => request<Project>("POST", `${project(slug)}/duplicate`, {}),
   deleteProject: (slug: string) => request<{ deleted: string }>("DELETE", project(slug)),
   getProject: (slug: string) => request<Project>("GET", project(slug)),
+  updateProject: (slug: string, patch: { name?: string; author?: string; version?: string; description?: string }) =>
+    request<Project>("PUT", project(slug), patch),
   getState: (slug: string) => request<WorkspaceState>("GET", `${project(slug)}/state`),
   putState: (slug: string, state: WorkspaceState) => request<WorkspaceState>("PUT", `${project(slug)}/state`, state),
   listScripts: (slug: string) => request<ScriptList>("GET", `${project(slug)}/scripts`),

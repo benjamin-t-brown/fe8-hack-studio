@@ -33,7 +33,7 @@ SCRIPT_MESSAGES = range(0x910, 0xB00)
 EV_END, EV_EVSET, EV_EVCHECK, EV_SVAL, EV_LABEL, EV_GOTO = 0x01, 0x02, 0x03, 0x05, 0x08, 0x09
 EV_BRANCH, EV_STALL, EV_MUSIC, EV_FADE = 0x0C, 0x0E, 0x12, 0x17
 EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x1A, 0x1B, 0x1D
-EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_MOVEUNIT, EV_ENUN = 0x26, 0x2A, 0x2C, 0x2F, 0x30
+EV_LOMA, EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_MOVEUNIT, EV_ENUN = 0x25, 0x26, 0x2A, 0x2C, 0x2F, 0x30
 EV_SVAL, EV_CALL = 0x05, 0x0A
 EVENT_SET_BG, EVENT_CLEAR_BG = 0x089EE2E8, 0x089EE2C4
 
@@ -89,6 +89,8 @@ COMMANDS = {
                    "at a time; cancelling or skipping picks the last."),
     "nextChapter": (("chapter", "noSave?"),
                     "End the chapter and go to a campaign chapter (or `title`)."),
+    "loadMap": (("chapterOrX?", "xOrY?", "y?"),
+                "Swap the displayed map mid-cutscene (FE8 `LOMA`). Use `+loadMap()`, `+loadMap(x, y)` to reload this chapter's map, or `+loadMap(chapter, x?, y?)` for another chapter or ROM slot."),
 }
 CONDITIONALS = {
     "once": "`+?once(flag):{...}` runs the block only while the flag is unset, then sets it.",
@@ -365,6 +367,7 @@ class Context:
     portraits: set = None                          # valid portrait ids, None = unchecked
     map_size: tuple = None
     chapters: dict = field(default_factory=dict)   # id -> ROM slot or None
+    current_chapter: str = None                    # active chapter id when compiling/linting a chapter script
     encodable: object = None                       # bytes -> bool, the game's text tree
     unencodable_detail: object = None              # bytes -> str | None, offending snippet
 
@@ -909,8 +912,40 @@ class Compiler:
             self.emit(f"ENUT {number}", command(EV_EVSET, 9, number))
         elif name == "nextChapter":
             self.next_chapter(node, args)
+        elif name == "loadMap":
+            self.load_map(node, args)
         else:
             self.choice(node, args, calls)
+
+    def load_map(self, node, args):
+        if len(args) in (0, 2):
+            target = self.context.current_chapter
+            if target and target in self.context.chapters:
+                slot = self.context.chapters[target]
+                if slot is None:
+                    self.report(node, f"chapter {target!r} has no ROM slot, so it cannot be loaded yet")
+                    return
+            else:
+                slot = 0
+                target = target or "current"
+            x = self.number(node, args[0], 0, 63, "camera x") if len(args) == 2 else 0
+            y = self.number(node, args[1], 0, 63, "camera y") if len(args) == 2 else 0
+        else:
+            target = unquote(args[0])
+            if target in self.context.chapters:
+                slot = self.context.chapters[target]
+                if slot is None:
+                    self.report(node, f"chapter {target!r} has no ROM slot, so it cannot be loaded yet")
+                    return
+            elif re.fullmatch(r"0x[0-9a-fA-F]+|\d+", target):
+                slot = self.number(node, target, 0, 0x4E, "chapter slot")
+            else:
+                self.report(node, f"unknown chapter {target!r}")
+                return
+            x = self.number(node, args[1], 0, 63, "camera x") if len(args) >= 3 else 0
+            y = self.number(node, args[2], 0, 63, "camera y") if len(args) >= 3 else 0
+        self.emit(f"SVAL 0xB ({x}, {y})", command(EV_SVAL, 0, 0xB, [x | (y << 16)]))
+        self.emit(f"LOMA {slot}  ; {target}", command(EV_LOMA, 0, slot))
 
     def next_chapter(self, node, args):
         target = unquote(args[0])
@@ -1138,6 +1173,7 @@ def project_context(project, speakers, chapter_id=None):
         portraits = set(portraits) | {int(k) for k in custom_portraits if str(k).isdigit()}
     campaign = _load(project / "campaign.json", {})
     context = Context(units=units, portraits=portraits, waves={"player"},
+                      current_chapter=chapter_id,
                       encodable=encodable, unencodable_detail=unencodable_detail)
     flags = campaign.get("flags", {})
     if isinstance(flags, dict):

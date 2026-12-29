@@ -13,8 +13,9 @@ CHAPTER_KINDS = ("playable", "cutscene")
 VICTORY_TYPES = ("defeat_all", "defeat_boss", "seize", "survive", "escape")
 TEXT_FIELDS = ("title", "objective", "goal")
 ENTITY_KEYS = ("units", "waves", "triggers", "flags")
-ROM_FEATURES = ("defaultFastConfig", "stationaryMapBattleBanner", "uiPolish", "crashGuards",
-                "dangerZone", "supportHearts", "enemyPhaseSkip", "mapHpBars", "growthDisplay")
+ROM_FEATURES = ("defaultFastConfig", "defaultDetailedForecast", "stationaryMapBattleBanner", "uiPolish", "crashGuards",
+                "dangerZone", "supportHearts", "enemyPhaseSkip", "mapHpBars", "growthDisplay",
+                "mapBattleStats")
 
 FIRST_NEW_ITEM, LAST_NEW_ITEM = rom_assets.FIRST_FREE_ITEM, 0xFE
 ITEM_RANGES = {"weaponType": 255, "might": 255, "hit": 255, "crit": 255, "weight": 255,
@@ -106,6 +107,7 @@ class CampaignMixin:
             "victory": doc.get("victory", {}).get("type", "defeat_all"),
             "next": doc.get("next"), "branches": doc.get("branches", []),
             "openingScript": doc.get("openingScript") or None,
+            "rpgscript": doc.get("rpgscript") or None,
             "opening": doc.get("scripts", {}).get("opening", [])})
         return view
 
@@ -167,12 +169,17 @@ class CampaignMixin:
             campaign = read_json(directory / "campaign.json")
             text = read_json(directory / "text.json", {"format": 1, "strings": {}, "dialogue": {}})
             old = {}
-            for key in {*campaign.get("chapters", []), *ids}:
+            prev_ids = [v["previousId"] for v in views if isinstance(v.get("previousId"), str) and v["previousId"]]
+            for key in {*campaign.get("chapters", []), *ids, *prev_ids}:
                 path = directory / "chapters" / f"{check_id(key)}.json"
                 if path.is_file():
                     old[key] = read_json(path)
-            docs = {v["id"]: self._merge_chapter(v, old.get(v["id"]), text.get("strings", {}))
-                    for v in views}
+            docs = {
+                v["id"]: self._merge_chapter(
+                    v, old.get(v["id"]) or old.get(v.get("previousId")), text.get("strings", {})
+                )
+                for v in views
+            }
             self._move_entities(slug, directory, old, docs)
             self._assign_rom_slots(slug, directory, docs, text.setdefault("strings", {}))
             for key, doc in docs.items():
@@ -209,6 +216,11 @@ class CampaignMixin:
             doc["openingScript"] = opening_script
         else:
             doc.pop("openingScript", None)
+        rpgscript = (view.get("rpgscript") or "").strip() or None
+        if rpgscript:
+            doc["rpgscript"] = rpgscript
+        else:
+            doc.pop("rpgscript", None)
         opening = view.get("opening", [])
         if opening or "opening" in doc.get("scripts", {}):
             doc["scripts"] = {**doc.get("scripts", {}), "opening": opening}

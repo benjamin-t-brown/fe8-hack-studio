@@ -507,7 +507,7 @@ assert.equal(grown.tiles[21], 80);
         self.ok("POST", "/api/projects", {"name": "s", "template": "starter"}, 201)
         base = "/api/projects/s/scripts"
         self.assertEqual(self.ok("GET", base)["scripts"], [])
-        self.assertEqual(self.ok("GET", base)["chapters"], [{"id": "ch01", "script": "ch01"}])
+        self.assertEqual(self.ok("GET", base)["chapters"], [{"id": "ch01", "script": "ch01", "title": "ch01"}])
 
         source = '#load@opening\n@this\n  Seth&smile: "Hello."\n  +loadUnits(ambush)\n'
         self.assertEqual(self.ok("PUT", f"{base}/ch01", {"source": source})["source"], source)
@@ -564,8 +564,8 @@ assert.equal(grown.tiles[21], 80);
                          build_rom.fe8_features.blob.SOURCE_SHA1, "run tools/gen_fe8_features.py")
 
         plain = build({})[0]
-        tier2 = ("dangerZone", "supportHearts", "enemyPhaseSkip", "mapHpBars", "growthDisplay")
-        hooks = (0x152F4, 0x28290, 0x59AB54, 0x59D934, 0x205B24, 0xA00A54)
+        tier2 = ("dangerZone", "supportHearts", "enemyPhaseSkip", "mapHpBars", "growthDisplay", "mapBattleStats")
+        hooks = (0x152F4, 0x28290, 0x59AB54, 0x59D934, 0x205B24, 0xA00A54, 0x9A36A4)
         for offset in hooks:
             self.assertEqual(plain[offset:offset + 4], vanilla[offset:offset + 4], hex(offset))
         rom, patch = build(dict.fromkeys(campaign_module.ROM_FEATURES, True))
@@ -575,6 +575,11 @@ assert.equal(grown.tiles[21], 80);
         for key in tier2:
             single = build({key: True})[0]
             self.assertNotEqual(single, plain, key)
+        # The stats HUD also works beside the stationary banner alone; off leaves no trace.
+        both, patch = build({"mapBattleStats": True, "stationaryMapBattleBanner": True})
+        self.assertEqual(test_rom.apply_bps(vanilla, patch), both)
+        self.assertNotEqual(both[0x9A36A4:0x9A36A8], vanilla[0x9A36A4:0x9A36A8])
+        self.assertEqual(build({"mapBattleStats": False})[0], plain)
         self.assertEqual(build({})[0], plain)
 
     def test_build_endpoint_and_rom(self):

@@ -26,9 +26,10 @@ export interface CanvasScene {
   showGrid: boolean;
   showTriggers: boolean;
   showTerrain: boolean;
+  showUnitNames?: boolean;
   /** Current frame of the animated tiles: a sheet like `sheet` holding only `metatiles`. */
   animation?: { sheet: HTMLImageElement; metatiles: Set<number> } | null;
-  units: Array<Cell & { sprite: string | null; enemy: boolean; selected: boolean; reinforcement?: boolean }>;
+  units: Array<Cell & { name?: string; sprite: string | null; enemy: boolean; faction?: "player" | "enemy" | "npc"; selected: boolean; reinforcement?: boolean }>;
   areas: Array<Rect & { selected: boolean }>;
   switches: Array<Cell & { selected: boolean }>;
   teleporters: Array<Cell & { pair: number }>;
@@ -222,7 +223,12 @@ export class MapCanvas {
       if (unit.reinforcement) {
         context.save();
         context.setLineDash([Math.max(2, zoom * 2), Math.max(2, zoom * 2)]);
-        context.strokeStyle = unit.enemy ? "rgba(255, 136, 96, 0.85)" : "rgba(112, 232, 255, 0.85)";
+        context.strokeStyle =
+          unit.faction === "npc"
+            ? "rgba(88, 224, 120, 0.85)"
+            : unit.enemy
+              ? "rgba(255, 136, 96, 0.85)"
+              : "rgba(112, 232, 255, 0.85)";
         context.lineWidth = Math.max(1.5, zoom * 0.75);
         context.strokeRect(unit.x * size + 1, unit.y * size + 1, size - 2, size - 2);
         context.restore();
@@ -237,8 +243,37 @@ export class MapCanvas {
         context.restore();
       } else {
         // Sprite still loading, or a template whose class is unknown.
-        box(cellBox(unit), unit.enemy ? "#ff6860" : "#60a4ff");
+        box(cellBox(unit), unit.faction === "npc" ? "#4cd964" : unit.enemy ? "#ff6860" : "#60a4ff");
       }
+    }
+
+    if (scene.showUnitNames) {
+      context.save();
+      const fontSize = Math.max(10, Math.min(13, 8 + zoom * 2));
+      context.font = `bold ${fontSize}px monospace`;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      const padX = 4;
+      const pillH = fontSize + 4;
+      for (const unit of scene.units) {
+        if (!unit.name) continue;
+        const image = unit.sprite ? loadImage(unit.sprite) : null;
+        const spriteH = image && ready(image) ? image.naturalHeight * zoom : size;
+        const textW = context.measureText(unit.name).width;
+        const pillW = Math.ceil(textW + padX * 2);
+        const cx = Math.max(pillW / 2 + 2, Math.min(canvas.width - pillW / 2 - 2, unit.x * size + size / 2));
+        const bottomY = Math.max(pillH + 2, (unit.y + 1) * size - spriteH - 2);
+        const topY = bottomY - pillH;
+        const border = unit.faction === "npc" ? "#4cd964" : unit.enemy ? "#ff6860" : "#60a4ff";
+        context.fillStyle = "rgba(15, 23, 46, 0.9)";
+        context.fillRect(cx - pillW / 2, topY, pillW, pillH);
+        context.strokeStyle = border;
+        context.lineWidth = 1;
+        context.strokeRect(cx - pillW / 2 + 0.5, topY + 0.5, pillW - 1, pillH - 1);
+        context.fillStyle = "#fff8dc";
+        context.fillText(unit.name, cx, topY + pillH / 2 + 0.5);
+      }
+      context.restore();
     }
 
     if (scene.selected) box(cellBox(scene.selected), "#ffffff");

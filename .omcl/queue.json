@@ -3131,6 +3131,153 @@
         }
       ],
       "total_duration_sec": 1136.05
+    },
+    {
+      "id": "HACK-16",
+      "phase": "Phase 1: Buildfile Pipeline & Shared-C Mechanics",
+      "title": "Map-Battle Hit/Crit/Dmg/Spd Stats HUD (mapBattleStats compile-time ROM feature)",
+      "description": "Add a new opt-in Tier 2 compile-time GBA ROM feature `mapBattleStats` (default false) that displays compact combat stats (Dmg, Hit, Crit, Spd/AS) during map-battles (when battle animations are off), similar to super-sacred-stones:\n\n1. **GBA Thumb Hook (`tools/fe8_features_src/features.c`, `tools/fe8_features_blob.py`, `tools/fe8_features.py`):**\n   - Add `FEATURE_MAP_BATTLE_STATS` (bit 32) to `features.c` and `FEATURES` in `fe8_features.py`.\n   - Hook `MapAnim_InitInfoBox` (and ensure clean teardown when the map-battle info box closes, without leaving stale tiles on BG0/BG1) so that during a 2-unit combat (`gManimSt.actorCount >= 2` and not a staff/steal/poison-only event), a crisp compact stats bar is rendered alongside the left and right map-battle HP boxes showing each combatant's **Dmg** (`max(0, battleAttack - opponent.battleDefense)`, or `--` if unable to counter), **Hit** (`battleEffectiveHitRate`), **Crit** (`battleEffectiveCritRate`), and **Spd** (`battleSpeed`).\n   - Works cleanly both with and without `stationaryMapBattleBanner` enabled (position the stats strip directly above or below the HP info boxes so it never overlaps them or clips off-screen).\n   - Use `tools/gen_fe8_features.py --symbols <fireemblem8.sym>` to regenerate `tools/fe8_features_blob.py`.\n   - Note: `fireemblem8.sym` is available at `C:/Users/bbrown/.gemini/antigravity-cli/brain/b89458a5-8776-46c1-ab9a-1e4480e315ce/scratch/fireemblem8.sym` (or downloadable from FE-CLib-Mokha master).\n2. **Campaign & Studio UI (`tools/build_rom.py`, `server/campaign.py`, `studio/src/views/CampaignView.ts`):**\n   - Register `mapBattleStats` in `FEATURE_PATCHES` (`build_rom.py`), `ROM_FEATURES` (`server/campaign.py`), and `FEATURE_META` (`CampaignView.ts`, default `false`).\n3. **Automated & Live libmgba Verification (`tools/test_features.py` or `server/test_server.py`):**\n   - Verify building a ROM with `mapBattleStats: true` (both alone and combined with `stationaryMapBattleBanner` and all other features) passes BPS round-trip and leaves zero corruption when `mapBattleStats: false`.\n   - Run a live libmgba map-battle (animations off) and verify the stats strip renders cleanly on BG0/BG1 during combat (checking VRAM/tilemap + screenshots) and clears cleanly after the battle returns to the map.",
+      "depends_on": [
+        "HACK-08"
+      ],
+      "target_files": [
+        "tools/fe8_features_src/features.c",
+        "tools/fe8_features_blob.py",
+        "tools/fe8_features.py",
+        "tools/build_rom.py",
+        "server/campaign.py",
+        "server/test_server.py",
+        "studio/src/views/CampaignView.ts"
+      ],
+      "acceptance_criteria": [
+        "`mapBattleStats` is an opt-in compile-time feature (default false) in build_rom.py, server/campaign.py, and CampaignView.ts.",
+        "`tools/fe8_features_blob.py` is cleanly regenerated from `tools/fe8_features_src/features.c` with zero compiler warnings.",
+        "Live libmgba map-battle (animations off) confirms Dmg, Hit, Crit, and Spd render cleanly for both combatants (with `--` when defender cannot counter), work with `stationaryMapBattleBanner` on and off, and clear cleanly when returning to the map.",
+        "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python server/test_server.py",
+        "python tools/build_rom.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 US Thumb MapAnim_InitInfoBox BG0 stats HUD hook with live libmgba visual verification."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 1,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-29T01:29:27Z",
+          "finished_at": "2026-12-29T02:32:04Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-16/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 3372.46,
+            "status": "DONE",
+            "summary": "Added the opt-in ROM feature `mapBattleStats` (default off, mask bit 32). With battle animations off, each combatant gets a two-line panel (DMG, HIT / CRT, SPD) on BG0 beside the HP boxes. A defender that cannot counter shows `--` for Dmg, Hit and Crit and keeps its Spd.\n\nHook point differs from the spec wording: `MapAnim_InitInfoBox` only starts the box proc, and the boxes are drawn a frame later. So I repointed that proc's `ProcMapInfoBox_OnDraw` call (ROM 0x9A36A4) to `MapInfoBoxStats`, which runs the vanilla draw and then the panels.\n\nBehaviour:\n- Panels appear only for two-unit damage combat with a weapon.\n- They sit above the HP boxes, or below when above is off screen or would cover a unit and below is not.\n- The box's existing end callback clears BG0/BG1, so no extra teardown was needed.\n- In the live run with the stationary banner, the banner is near the bottom, so the panels sit above it and partly cover the combatants' map sprites.\n\nLive libmgba verification (temporary driver scripts, since deleted), animations off:\n- Ran with the stationary banner off and on, with a countering and a non-countering defender. Values matched the game's battle structs, and no panel cells remained after combat.\n- With all features enabled, the first battle rendered and cleared cleanly. A later \"strip\" detection in that run was the normal map HUD using the same palettes, confirmed by screenshot.\n- The below-the-box placement and the staff, steal and poison exclusions were not exercised live.\n\n`features.c` compiles with `-Wall -Wextra` with no warnings, and the blob was regenerated. All three required commands pass.\n\nOne change outside this task: `test_scripts` in `server/test_server.py` failed because an earlier uncommitted change to `server/scripts.py` adds a chapter `title`. I updated that one expected value. The working tree also holds other earlier uncommitted changes, including in `features.c` and `campaign.py`, which an auto-commit would pick up together with this task.\n\nMy first combined run of the three checks hit the background time limit and was stopped with no output. Run separately, they all passed.",
+            "files_changed": [
+              "tools/fe8_features_src/features.c",
+              "tools/fe8_features_blob.py",
+              "tools/fe8_features.py",
+              "tools/gen_fe8_features.py",
+              "server/campaign.py",
+              "server/test_server.py",
+              "studio/src/views/CampaignView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "35/35 OK after updating the stale test_scripts expectation (first full run: 34/35). The feature test now covers mapBattleStats with all features, with the stationary banner only, BPS round-trip, and byte-identical output when off."
+              },
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba and patch."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "Vite build succeeded."
+              },
+              {
+                "command": "python tools/gen_fe8_features.py --symbols fireemblem8.sym; arm-vita-eabi-gcc -Wall -Wextra on features.c",
+                "passed": true,
+                "notes": "Blob regenerated; no warnings from features.c."
+              },
+              {
+                "command": "Temporary libmgba driver: map battles with animations off",
+                "passed": true,
+                "notes": "Screenshots and BG0 tilemap checked: banner on and off, counter and no-counter, all features on; panels cleared after combat."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "claude",
+            "model": "claude-opus-5-6",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 383.93,
+            "verdict": "APPROVE",
+            "summary": "I read the diff, ran all three required commands (all pass), and regenerated the blob outside the repo: it is byte-identical to the checked-in file. features.c compiles with -Wall -Wextra and no warnings. I also drove my own libmgba map battles with animations off, covering the stationary banner off and on, all features on, countering and non-countering defenders, panel above and below the box, a healing staff, and the feature off. The stats render crisply, match the battle structs (and the in-game forecast in the case I compared), show -- for Dmg/Hit/Crit when the defender cannot counter, and clear after combat. Hooking the info box proc's draw call instead of MapAnim_InitInfoBox itself is sound, because that proc is what MapAnim_InitInfoBox starts and its end callback clears BG0/BG1. Three minor, non-blocking issues remain. I did not run steal, poison, wall/snag or enemy-phase battles live; I checked steal, poison and wall/snag by reading the source only. The working tree also holds unrelated earlier changes in shared files, which an auto-commit would include.",
+            "acceptance_checks": [
+              {
+                "criterion": "mapBattleStats is an opt-in compile-time feature (default false) in build_rom.py, server/campaign.py, and CampaignView.ts.",
+                "passed": true,
+                "evidence": "FEATURES in tools/fe8_features.py has mapBattleStats with bit 32, and build_rom.py's FEATURE_PATCHES expands every key in that table. It is listed in ROM_FEATURES (server/campaign.py) and FEATURE_META (CampaignView.ts:70), where an unset feature shows as an unchecked box. test_rom_features asserts that all features default to False, that ROM_FEATURES equals FEATURE_PATCHES, and that a build with mapBattleStats false is byte-identical to a plain build."
+              },
+              {
+                "criterion": "tools/fe8_features_blob.py is cleanly regenerated from tools/fe8_features_src/features.c with zero compiler warnings.",
+                "passed": true,
+                "evidence": "I ran the generator with the supplied fireemblem8.sym and output redirected to a temp file: 4336 bytes, 6 relocations, and cmp reported it identical to the checked-in blob. A separate arm-vita-eabi-gcc compile of features.c with -Wall -Wextra exited 0 with 0 warnings. The generator itself passes -w, so the separate compile is the real warning check."
+              },
+              {
+                "criterion": "Live libmgba map-battle (animations off) confirms Dmg, Hit, Crit, and Spd render cleanly for both combatants (with -- when defender cannot counter), work with stationaryMapBattleBanner on and off, and clear cleanly when returning to the map.",
+                "passed": true,
+                "evidence": "In my own runs, Eirika vs an axe user showed 10/100/14/9 against 9/41/0/4, matching the battle structs, and the Dmg/Hit/Crit values matched the forecast window. Seth with a javelin at range 2 showed 17/74/6/12 against --/--/--/4. Both cases passed with the stationary banner off and on, and the countering case also passed with all features on. Panels appeared directly above or below the HP boxes, on screen and not overlapping them. In every battle run the panel tiles left the BG0 tilemap buffer, and end screenshots showed only the normal map HUD. The EXP bar drew correctly in the screenshots I checked. A healing staff showed no panel, and with the feature off the vanilla box appeared."
+              },
+              {
+                "criterion": "python server/test_server.py, python tools/build_rom.py, and npm.cmd --prefix studio run build all pass.",
+                "passed": true,
+                "evidence": "test_server.py: Ran 35 tests in 123.8s, OK, exit 0, including BPS round-trips with all features and with mapBattleStats plus stationaryMapBattleBanner. build_rom.py built build/MyHack.gba with a 6788-byte patch. The studio build (tsc --noEmit and vite build) completed with 51 modules transformed."
+              }
+            ],
+            "issues": [
+              {
+                "severity": "minor",
+                "file": "tools/fe8_features_src/features.c",
+                "description": "Attacking a cracked wall or snag should show SPD 255 on the obstacle's panel. ComputeBattleObstacleStats sets gBattleTarget.battleSpeed to 0xFF as a sentinel, and PutStatsPanel prints battleSpeed unconditionally. Found by reading the source, not reproduced live.",
+                "required_fix": "Optional: in PutStatsPanel, pass NO_VALUE for SPD when the combatant is an obstacle or its battleSpeed is 0xFF."
+              },
+              {
+                "severity": "minor",
+                "file": "tools/fe8_features_src/features.c",
+                "description": "The panel can cover the lower half of a combatant's map sprite when that unit is on screen tile row 6 and there is no room below the box. I saw this live with the stationary banner both off and on; the implementor report mentions it only for the stationary banner. The spec only forbids overlapping the HP boxes or clipping off screen, so this is cosmetic.",
+                "required_fix": "Optional: when neither position is free of units, shift the panel or accept and document the overlap."
+              },
+              {
+                "severity": "minor",
+                "file": "server/test_server.py",
+                "description": "The live map-battle check used temporary scripts that were deleted, so the repository has no repeatable emulator test for the panel's rendering or teardown. The automated tests cover only the build, the hook bytes and the BPS round-trip.",
+                "required_fix": "Optional: add a libmgba map-battle check alongside the existing ones in tools/ (for example in tools/test_mechanics.py) that asserts the panel appears and then clears."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 3756.79
     }
   ]
 }

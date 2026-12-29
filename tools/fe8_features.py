@@ -19,6 +19,8 @@ STAT_SCREEN = ((0x205B24, 0x08087184, "GrowthPage0"),  # DisplayPage's table: pa
                (0x205B2C, 0x0808784C, "GrowthPage2"),
                (0x205B30, 0x08087184, "GrowthPage0"),
                (0xA00A54, 0x0808873C, "GrowthIdle"))  # gProcScr_StatScreen: StatScreen_OnIdle
+# gProcScr_MapBattleInfoBox's PROC_CALL(ProcMapInfoBox_OnDraw): the window MapAnim_InitInfoBox opens.
+MAP_BATTLE_BOX = ((0x9A36A4, 0x0807BC00, "MapInfoBoxStats"),)
 # Functions replaced at their entry: offset -> (vanilla first 8 bytes, replacement).
 SUPPORT_GAIN = (0x28290, bytes.fromhex("f0b5021c1068c06a"), "GainSupportExp")  # UnitGainSupportExp
 # The main routines a skip speeds up: the map loop and the two full-animation battle loops.
@@ -35,6 +37,7 @@ FEATURES = {
     "enemyPhaseSkip": (4, MAP_SPRITES, MAIN_LOOPS),
     "mapHpBars": (8, MAP_SPRITES, ()),
     "growthDisplay": (16, STAT_SCREEN, ()),
+    "mapBattleStats": (32, MAP_BATTLE_BOX, ()),
 }
 
 

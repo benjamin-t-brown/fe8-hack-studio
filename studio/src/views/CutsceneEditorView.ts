@@ -113,8 +113,9 @@ function formatRpgScript(source: string): string {
     }
     const trimmedNoComments = trimmed.replace(/\/\*[\s\S]*?\*\/|([^:]|^)\/\/.*$/gm, "").trim();
     if (trimmedNoComments === "") {
-      return text;
+      return text.replace(/^(\s*)(.*)$/, (_, lead: string, rest: string) => lead + rest.replace(/ {2,}/g, " "));
     }
+    trimmed = trimmed.replace(/ {2,}/g, " ");
 
     let incIndent = false;
     if (trimmedNoComments.charAt(0) === "@" || trimmedNoComments.charAt(0) === "#") {
@@ -392,14 +393,18 @@ function mount(root: HTMLElement, slug: string, session: Session, list: ScriptLi
   };
 
   const chapterOf = (name: string | null) => list.chapters.find((c) => c.script === name)?.id ?? null;
+  const chapterTitleOf = (name: string | null) => {
+    const ch = list.chapters.find((c) => c.script === name);
+    return ch ? (ch.title || ch.id) : null;
+  };
 
   const renderStatus = () => {
-    const chapter = chapterOf(session.name);
+    const chapterTitle = chapterTitleOf(session.name);
     title.textContent = session.name ? `${session.name}.rpgscript` : "No script loaded";
     status.replaceChildren(
       ...(session.name
         ? [
-            feBadge(chapter ? `CHAPTER ${chapter.toUpperCase()}` : "HELPERS", "area"),
+            feBadge(chapterTitle ? chapterTitle : "HELPERS", "area"),
             " ",
             isDirty(session) ? feBadge("UNSAVED", "enemy") : feBadge("SAVED", "npc"),
           ]
@@ -1048,7 +1053,9 @@ function mount(root: HTMLElement, slug: string, session: Session, list: ScriptLi
         .filter((id) => !stored.some((n) => n.id === id))
         .map((id): AssetTreeNode => ({ id, name: id, kind: "asset", parentId: null, fixedName: true })),
     ];
-    for (const node of nodes) node.badge = chapterOf(node.id)?.toUpperCase();
+    for (const node of nodes) {
+      if (node.kind === "asset") node.badge = chapterTitleOf(node.id) ?? undefined;
+    }
     const tree = feAssetTree({
       nodes,
       selectedId: session.name,

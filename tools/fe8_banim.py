@@ -21,9 +21,12 @@ melee_attack/melee_crit and their *_back layers run side by side and hang the
 battle if they drift apart, so once their timing is edited the back layer takes
 everything but its pictures from the front one (see _sync_layers).
 """
+import base64
 import difflib
+import hashlib
 import json
 import struct
+import tempfile
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -943,6 +946,79 @@ def anim_dirs(project):
     return dict(sorted(found.items()))
 
 
+_BANIM_BUILD_CACHE = {}
+
+
+def _compile_anim_cached(directory):
+    """Content-addressed cache around load_anim + compile_anim + LZ77 packing."""
+    directory = Path(directory)
+    h = hashlib.sha256()
+    h.update(f"v2|{Path(__file__).stat().st_mtime_ns}".encode("utf-8"))
+    for path in sorted(directory.iterdir()):
+        if path.is_file() and path.suffix.lower() in (".json", ".pal", ".png"):
+            h.update(path.name.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    key = h.hexdigest()[:24]
+    cached = _BANIM_BUILD_CACHE.get(key)
+    if cached is not None:
+        return cached
+    cache_dir = Path(tempfile.gettempdir()) / "fe_hack_studio_cache"
+    cache_file = cache_dir / f"banim_{key}.json"
+    if cache_file.is_file():
+        try:
+            doc = json.loads(cache_file.read_text(encoding="utf-8"))
+            out = {
+                "info_name": doc["info_name"],
+                "frames": int(doc["frames"]),
+                "modes": doc["modes"],
+                "script": base64.b64decode(doc["script"]),
+                "relocations": [tuple(p) for p in doc["relocations"]],
+                "oam_r_lz": base64.b64decode(doc["oam_r_lz"]),
+                "oam_l_lz": base64.b64decode(doc["oam_l_lz"]),
+                "oam_r_len": int(doc["oam_r_len"]),
+                "palette_lz": base64.b64decode(doc["palette_lz"]),
+                "sheets_lz": [base64.b64decode(s) for s in doc["sheets_lz"]],
+            }
+            _BANIM_BUILD_CACHE[key] = out
+            return out
+        except (OSError, ValueError, KeyError):
+            pass
+    anim = load_anim(directory)
+    compiled = compile_anim(anim)
+    out = {
+        "info_name": str(anim["info"].get("name") or ""),
+        "frames": len(anim["cells"]),
+        "modes": compiled["modes"],
+        "script": bytes(compiled["script"]),
+        "relocations": compiled["relocations"],
+        "oam_r_lz": lz77(compiled["oam_r"]),
+        "oam_l_lz": lz77(compiled["oam_l"]),
+        "oam_r_len": len(compiled["oam_r"]),
+        "palette_lz": lz77(compiled["palette"]),
+        "sheets_lz": [lz77(s) for s in compiled["sheets"]],
+    }
+    _BANIM_BUILD_CACHE[key] = out
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(
+            json.dumps({
+                "info_name": out["info_name"],
+                "frames": out["frames"],
+                "modes": out["modes"],
+                "script": base64.b64encode(out["script"]).decode("ascii"),
+                "relocations": [list(p) for p in out["relocations"]],
+                "oam_r_lz": base64.b64encode(out["oam_r_lz"]).decode("ascii"),
+                "oam_l_lz": base64.b64encode(out["oam_l_lz"]).decode("ascii"),
+                "oam_r_len": out["oam_r_len"],
+                "palette_lz": base64.b64encode(out["palette_lz"]).decode("ascii"),
+                "sheets_lz": [base64.b64encode(s).decode("ascii") for s in out["sheets_lz"]],
+            }),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    return out
+
+
 def build(rom, project):
     """Write every project battle animation into `rom` (build_rom.Rom)."""
     dirs = anim_dirs(project)
@@ -972,28 +1048,27 @@ def build(rom, project):
     built = []
     for anim_id, directory in dirs.items():
         try:
-            anim = load_anim(directory)
-            out = compile_anim(anim)
+            out = _compile_anim_cached(directory)
         except BanimError as error:
             raise BanimError(f"battle_anims/{anim_id}: {error}")
-        sheets = [rom.alloc(lz77(s)) for s in out["sheets"]]
-        script = out["script"]
+        sheets = [rom.alloc(s) for s in out["sheets_lz"]]
+        script = bytearray(out["script"])
         for at, index in out["relocations"]:
             struct.pack_into("<I", script, at, sheets[index])
         pointers = [
             rom.alloc(struct.pack("<24I", *out["modes"], *([0] * 12))),
             rom.alloc(lz77(script)),
-            rom.alloc(lz77(out["oam_r"])),
-            rom.alloc(lz77(out["oam_l"])),
-            rom.alloc(lz77(out["palette"])),
+            rom.alloc(out["oam_r_lz"]),
+            rom.alloc(out["oam_l_lz"]),
+            rom.alloc(out["palette_lz"]),
         ]
-        name = str(anim["info"].get("name") or f"custom_{anim_id}").encode("ascii", "replace")[:11]
+        name = (out["info_name"] or f"custom_{anim_id}").encode("ascii", "replace")[:11]
         entry = table + (anim_id - 1) * ENTRY
         rom.data[entry:entry + ENTRY] = struct.pack("<12s5I", name, *pointers)
         rom.repointed.append({"table": "gBattleAnimTable", "index": anim_id - 1, "entry": GBA + entry,
                               "old": 0, "new": pointers[1]})
         built.append({"id": anim_id, "entry": GBA + entry, "sheets": sheets,
-                      "frames": len(anim["cells"]), "oamBytes": len(out["oam_r"]),
+                      "frames": out["frames"], "oamBytes": out["oam_r_len"],
                       "scriptBytes": len(script)})
     return built
 

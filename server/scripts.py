@@ -39,6 +39,10 @@ class ScriptMixin:
         with self.lock:
             directory = self.path(slug)
             chapters = self._script_chapters(directory)
+            titles = {
+                key: (read_json(directory / "chapters" / f"{check_id(key)}.json", {}).get("title") or key)
+                for key in chapters.values()
+            }
             files = rpgscript_fe8.script_files(directory)
             functions = []
             for p in files:
@@ -46,7 +50,7 @@ class ScriptMixin:
                 for sc in parsed:
                     functions.append({"name": sc.name, "file": p.stem, "trigger": sc.trigger})
             return {"scripts": [{"name": p.stem, "chapter": chapters.get(p.stem)} for p in files],
-                    "chapters": [{"id": key, "script": stem} for stem, key in chapters.items()],
+                    "chapters": [{"id": key, "script": stem, "title": titles.get(key, key)} for stem, key in chapters.items()],
                     "functions": functions}
 
     def get_script(self, slug, name):

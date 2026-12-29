@@ -4,6 +4,7 @@ import { el, feBadge, feButton, feWindow, showConfirmModal, showToast } from "..
 export interface ProjectSelectOptions {
   activeSlug: string | null;
   onOpen: (project: Project) => void;
+  onUpdated?: (project: Project) => void;
   onDeleted: (slug: string) => void;
 }
 
@@ -96,6 +97,49 @@ function openCreateModal(onCreated: (project: Project) => void): void {
   name.select();
 }
 
+function openMetadataModal(project: Project, onSaved: (updated: Project) => void): void {
+  const name = el("input", { class: "fe-input", value: project.name, maxlength: "80" });
+  const author = el("input", { class: "fe-input", value: project.author ?? "", maxlength: "80", placeholder: "Optional" });
+  const version = el("input", { class: "fe-input", value: project.version ?? "", maxlength: "32", placeholder: "e.g. 0.1.0" });
+  const description = el("textarea", {
+    class: "fe-textarea",
+    rows: "3",
+    maxlength: "500",
+    placeholder: "Short summary of your hack...",
+  });
+  description.value = project.description ?? "";
+  showConfirmModal(
+    `Project Metadata — ${project.slug}`,
+    [
+      el(
+        "div",
+        { class: "showcase-col" },
+        el("div", { class: "fe-field" }, el("label", { class: "fe-label" }, "Project Name"), name),
+        el(
+          "div",
+          { class: "showcase-row", style: "gap: 10px;" },
+          el("div", { class: "fe-field", style: "flex: 1;" }, el("label", { class: "fe-label" }, "Author"), author),
+          el("div", { class: "fe-field", style: "width: 140px;" }, el("label", { class: "fe-label" }, "Version"), version),
+        ),
+        el("div", { class: "fe-field" }, el("label", { class: "fe-label" }, "Description"), description),
+      ),
+    ],
+    {
+      onOkay: () => {
+        api
+          .updateProject(project.slug, {
+            name: name.value,
+            author: author.value,
+            version: version.value,
+            description: description.value,
+          })
+          .then(onSaved, fail);
+      },
+    },
+  );
+  name.select();
+}
+
 export function renderProjectSelect(options: ProjectSelectOptions): HTMLElement {
   let activeSlug = options.activeSlug;
   const list = el("div", { class: "showcase-col", style: "gap: 14px;" });
@@ -123,16 +167,36 @@ export function renderProjectSelect(options: ProjectSelectOptions): HTMLElement 
             "div",
             { class: "showcase-row" },
             el("strong", { style: "font-family: var(--fe-font-hud); font-size: 14px; color: var(--fe-gold-bright);" }, project.name),
+            project.version ? feBadge(`v${project.version}`, "flag") : null,
             active ? feBadge("ACTIVE", "player") : null,
             feBadge(`${project.chapters} CH`, "gold"),
             feBadge(`${project.maps} MAP`, "gold"),
           ),
-          el("div", { style: dim }, `projects/${project.slug}  •  Edited ${new Date(project.updated).toLocaleString()}`),
+          el(
+            "div",
+            { style: dim },
+            [
+              `projects/${project.slug}`,
+              project.author ? `by ${project.author}` : null,
+              `Edited ${new Date(project.updated).toLocaleString()}`,
+            ]
+              .filter(Boolean)
+              .join("  •  "),
+          ),
+          project.description ? el("div", { style: "font-size: 13px; opacity: 0.9; margin-top: 2px;" }, project.description) : null,
         ),
         el(
           "div",
           { class: "showcase-row" },
           feButton("Open", { variant: "primary", icon: "folderOpen", onClick: () => open(project) }),
+          feButton("Metadata", {
+            onClick: () =>
+              openMetadataModal(project, (updated) => {
+                options.onUpdated?.(updated);
+                showToast(`Saved metadata for "${updated.name}"`, "success");
+                void refresh();
+              }),
+          }),
           feButton("Duplicate", {
             onClick: () => {
               api.duplicateProject(project.slug).then((copy) => {

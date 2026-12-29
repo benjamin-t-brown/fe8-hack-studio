@@ -29,7 +29,7 @@ import {
   paintTerrain,
   resizeGrid,
 } from "../autotile";
-import { Cell, drawMetatile, loadImage, MapCanvas, Rect } from "../components/MapCanvas";
+import { Cell, drawMetatile, loadImage, MapCanvas, Rect, terrainColour } from "../components/MapCanvas";
 import { feTilesetPicker, feTilesetPreview } from "../components/TilesetPicker";
 import { AssetTreeNode, Child, el, feAssetTree, feBadge, feButton, feIconSelect, feWindow, showConfirmModal, showToast } from "../ui/components";
 import { IconName } from "../ui/icons";
@@ -155,6 +155,8 @@ const TOOLS: Array<{ id: Tool; icon: IconName; title: string; shortcut?: string 
 const projectsCache = new Map<string, ProjectData>();
 let activeSave: (() => Promise<void> | null) | null = null;
 let keyHandler: ((e: KeyboardEvent) => void) | null = null;
+let keyUpHandler: ((e: KeyboardEvent) => void) | null = null;
+let blurHandler: (() => void) | null = null;
 
 const snapshot = (edit: Edit) => JSON.stringify(edit);
 const isDirty = (map: MapSession | null) => !!map && snapshot(map.edit) !== map.saved;
@@ -165,6 +167,8 @@ window.addEventListener("beforeunload", (e) => {
   if ([...projectsCache.values()].some((p) => isDirty(p.map))) e.preventDefault();
 });
 window.addEventListener("keydown", (e) => keyHandler?.(e));
+window.addEventListener("keyup", (e) => keyUpHandler?.(e));
+window.addEventListener("blur", () => blurHandler?.());
 
 /** Forget cached data for a deleted project (its slug may be reused). */
 export function dropMapSession(slug: string): void {
@@ -338,18 +342,7 @@ async function saveMap(data: ProjectData): Promise<void> {
   map.doc = doc;
   map.saved = saved;
   data.buildError = null;
-
-  if (!data.chapters.length) {
-    showToast(`Saved ${map.id}.json (no chapters to build yet)`, "success");
-    return;
-  }
-  try {
-    await api.build(data.slug);
-    showToast(`Saved ${map.id}.json and rebuilt MyHack.gba`, "success");
-  } catch (error) {
-    data.buildError = message(error);
-    showToast(`Saved, but the build failed: ${data.buildError}`, "danger");
-  }
+  showToast(`Saved ${map.id}.json`, "success");
 }
 
 // ---------- Small DOM helpers ----------
@@ -432,15 +425,17 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     sheetScrollX: 0,
     sheetZoom: 1,
     sheetGrid: false,
+    sheetTerrain: false,
     animate: true,
   });
   let paletteMode: "terrain" | "raw" = savedView.paletteMode === "raw" ? "raw" : "terrain";
   let brushId = "road";
   let rawTile = savedView.rawTile; // defaults to the tileset's plains tile
-  let inspector: "Selection" | "Units" | "Triggers" | "Meta" = "Selection";
+  let inspector: "Selection" | "Units" | "Waves" | "Triggers" | "Meta" = "Selection";
   let showGrid = true;
   let showTriggers = true;
   let showTerrain = false;
+  let showUnitNames = false;
   let selected: Cell | null = null;
   let selectedTrigger = -1;
   let hover: Cell | null = null;
@@ -458,15 +453,17 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let sheetScrollX = savedView.sheetScrollX;
   let sheetZoom = savedView.sheetZoom;
   let sheetGrid = savedView.sheetGrid;
+  let sheetTerrain = savedView.sheetTerrain;
   let sheetScrollTimer = 0;
   let animate = savedView.animate !== false;
   const savePaletteView = () =>
-    saveViewState(data.slug, "map", { paletteMode, rawTile, sheetScroll, sheetScrollX, sheetZoom, sheetGrid, animate });
+    saveViewState(data.slug, "map", { paletteMode, rawTile, sheetScroll, sheetScrollX, sheetZoom, sheetGrid, sheetTerrain, animate });
   let stamp: { width: number; height: number; tiles: number[] } | null = null;
   let pickingRect = false;
   const hiddenWaves = new Set<string>();
   const hiddenTriggers = new Set<number>();
   const expandedUnits = new Set<string>();
+  const waveFactions = new Map<string, "player" | "enemy" | "npc">();
 
   const session = () => data.map!;
   const edit = () => session().edit;
@@ -486,16 +483,28 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       : groups()
           .filter((g) => !hiddenWaves.has(g))
           .flatMap((g) => groupList(g).filter((p) => p.x === cell.x && p.y === cell.y).map((p) => ({ group: g, p })));
-  const isEnemyUnit = (g: string, p: Placement) =>
-    (p.faction ?? data.units.units[p.unit]?.faction ?? (g === "player" ? "player" : "enemy")) !== "player";
+  const factionOf = (g: string, p: Placement): "player" | "enemy" | "npc" =>
+    p.faction ?? data.units.units[p.unit]?.faction ?? (g === "player" ? "player" : "enemy");
+  const waveFactionOf = (g: string): "player" | "enemy" | "npc" => {
+    if (g === "player") return "player";
+    const explicit = waveFactions.get(g);
+    if (explicit) return explicit;
+    const list = groupList(g);
+    if (list.length) {
+      const first = factionOf(g, list[0]);
+      if (list.every((p) => factionOf(g, p) === first)) return first;
+    }
+    return "enemy";
+  };
+  const isEnemyUnit = (g: string, p: Placement) => factionOf(g, p) !== "player";
   const isReinforcementGroup = (g: string) => g !== "player" && !edit().startingWaves.includes(g);
-  const spriteUrl = (key: string, enemy: boolean): string | null => {
+  const spriteUrl = (key: string, faction: "player" | "enemy" | "npc"): string | null => {
     const unit = data.units.units[key];
     const unitClass = data.catalog.classes.find((c) => c.id === unit?.class);
-    return unitClass ? assetUrl.mapSprite(unitClass.spriteId, enemy ? "enemy" : "player") : null;
+    return unitClass ? assetUrl.mapSprite(unitClass.spriteId, faction, data.slug) : null;
   };
-  const sprite = (key: string, enemy: boolean) => {
-    const url = spriteUrl(key, enemy);
+  const sprite = (key: string, faction: "player" | "enemy" | "npc") => {
+    const url = spriteUrl(key, faction);
     return el("span", { class: "fe-sprite-box" }, url ? el("img", { class: "fe-sprite", src: url, alt: key, title: key }) : null);
   };
   const removeUnit = (name: string, placement: Placement) => {
@@ -603,7 +612,9 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       return;
     }
     if (!groupList(group)) group = "player";
-    const placement = { unit: template, x: cell.x, y: cell.y };
+    const placement: Placement = { unit: template, x: cell.x, y: cell.y };
+    const wf = waveFactionOf(group);
+    if (group !== "player" && wf !== "enemy") placement.faction = wf;
     groupList(group).push(placement);
   };
 
@@ -834,19 +845,25 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       showGrid,
       showTriggers,
       showTerrain,
+      showUnitNames,
       animation: currentAnimation(),
       units: onGround
         ? groups()
             .filter((g) => !hiddenWaves.has(g))
             .flatMap((g) =>
-              groupList(g).map((p) => ({
-                x: p.x,
-                y: p.y,
-                sprite: spriteUrl(p.unit, isEnemyUnit(g, p)),
-                enemy: isEnemyUnit(g, p),
-                reinforcement: isReinforcementGroup(g),
-                selected: selected?.x === p.x && selected.y === p.y,
-              })),
+              groupList(g).map((p) => {
+                const fac = factionOf(g, p);
+                return {
+                  name: p.unit,
+                  x: p.x,
+                  y: p.y,
+                  sprite: spriteUrl(p.unit, fac),
+                  enemy: fac === "enemy",
+                  faction: fac,
+                  reinforcement: isReinforcementGroup(g),
+                  selected: selected?.x === p.x && selected.y === p.y,
+                };
+              }),
             )
         : [],
       areas: onGround
@@ -957,9 +974,9 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       feButton("", { variant: "icon", icon: "undo", title: "Undo (Ctrl+Z)", disabled: !session().undo.length, onClick: () => void travel("undo").catch(fail) }),
       feButton("", { variant: "icon", icon: "redo", title: "Redo (Ctrl+Y)", disabled: !session().redo.length, onClick: () => void travel("redo").catch(fail) }),
       el("span", { style: "width: 8px;" }),
-      overlay("Grid", showGrid, () => ((showGrid = !showGrid), draw())),
+      overlay("Grid (G)", showGrid, () => ((showGrid = !showGrid), draw())),
       overlay("Triggers", showTriggers, () => ((showTriggers = !showTriggers), draw())),
-      overlay("Terrain", showTerrain, () => ((showTerrain = !showTerrain), draw())),
+      overlay("Terrain (T)", showTerrain, () => ((showTerrain = !showTerrain), draw())),
       overlay("Animate Tiles", animate, () => {
         animate = !animate;
         savePaletteView();
@@ -998,6 +1015,15 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       context.imageSmoothingEnabled = false;
       context.clearRect(0, 0, dim, dim);
       context.drawImage(image, 0, 0, dim, dim);
+      if (sheetTerrain) {
+        const terr = tileset().terrain;
+        for (let ty = 0; ty < 32; ty++) {
+          for (let tx = 0; tx < 32; tx++) {
+            context.fillStyle = terrainColour(terr[ty * 32 + tx] ?? 0);
+            context.fillRect(tx * cellPx, ty * cellPx, cellPx, cellPx);
+          }
+        }
+      }
       if (sheetGrid) {
         context.strokeStyle = "rgba(255, 255, 255, 0.28)";
         context.lineWidth = 1;
@@ -1126,6 +1152,20 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           },
         }),
         "Grid",
+      ),
+      el(
+        "label",
+        { class: "fe-check-row", style: "margin-left: 4px; font-size: 13px;" },
+        el("input", {
+          type: "checkbox",
+          checked: sheetTerrain,
+          onChange: () => {
+            sheetTerrain = !sheetTerrain;
+            savePaletteView();
+            renderPalette();
+          },
+        }),
+        "Terrain",
       ),
     );
     const info = stamp
@@ -1279,7 +1319,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           renderAll();
         },
       },
-      sprite(placement.unit, enemy),
+      sprite(placement.unit, faction),
       el(
         "div",
         { class: "fe-unit-accordion__title" },
@@ -1315,6 +1355,24 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
                   onClick: () => ctx.editClass!(unitClass.id),
                 })
               : null,
+          ),
+          row(
+            el("span", { class: "fe-label", style: "margin: 0;" }, "Faction:"),
+            select(
+              [
+                ["player", "Player (Blue)"],
+                ["npc", "NPC (Green)"],
+                ["enemy", "Enemy (Red)"],
+              ],
+              faction,
+              (v) =>
+                mutate(() => {
+                  const next = v as "player" | "enemy" | "npc";
+                  const defaultFac = data.units.units[placement.unit]?.faction ?? (name === "player" ? "player" : "enemy");
+                  if (next === defaultFac) delete placement.faction;
+                  else placement.faction = next;
+                }),
+            ),
           ),
           row(
             el("span", { class: "fe-label", style: "margin: 0;" }, "Pos:"),
@@ -1473,11 +1531,22 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     let n = 1;
     while (edit().waves[`wave${n}`]) n++;
     const name = input(`wave${n}`);
+    let waveFac: "enemy" | "npc" | "player" = "enemy";
+    const factionSel = select(
+      [
+        ["enemy", "Enemy (Red)"],
+        ["npc", "NPC (Green)"],
+        ["player", "Player (Blue)"],
+      ],
+      waveFac,
+      (v) => (waveFac = v as "enemy" | "npc" | "player"),
+    );
     const isStart = el("input", { type: "checkbox" });
     showConfirmModal(
-      "New Enemy Wave",
+      "New Unit Wave",
       [
         field("Wave name", name),
+        field("Faction", factionSel),
         el("label", { class: "fe-check-row", style: "margin-top: 8px;" }, isStart, "Starting wave (opaque, present on turn 1)"),
       ],
       {
@@ -1486,6 +1555,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           if (!key || key === "player" || edit().waves[key]) return showToast("Wave names must be new", "danger");
           mutate(() => {
             edit().waves[key] = [];
+            waveFactions.set(key, waveFac);
             if (isStart.checked && !edit().startingWaves.includes(key)) edit().startingWaves.push(key);
             group = key;
           });
@@ -1496,15 +1566,26 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
 
   const unitsPanel = (): Child[] => {
     if (!groups().includes(group)) group = "player";
-    const enemy = group !== "player";
     const templates = Object.keys(data.units.units);
     return [
       field(
         "Place into",
-        select(groups().map((g) => [g, g === "player" ? "Player starting units" : `Wave: ${g}`]), group, (v) => {
-          group = v;
-          renderInspector();
-        }),
+        row(
+          select(groups().map((g) => [g, g === "player" ? "Player starting units" : `Wave: ${g}`]), group, (v) => {
+            group = v;
+            renderInspector();
+          }),
+          feButton("Edit Wave →", {
+            variant: "primary",
+            title: `Open "${group}" in the Waves tab`,
+            onClick: () => {
+              inspector = "Waves";
+              renderInspector();
+              const hdr = inspectorBody.querySelector(`[data-wave="${CSS.escape(group)}"]`);
+              hdr?.scrollIntoView({ block: "nearest" });
+            },
+          }),
+        ),
       ),
       row(feButton("+ Wave", { onClick: addWave }), feButton("+ New Unit", { variant: "gold", onClick: newUnitModal })),
       el("div", { class: "fe-label" }, "Unit templates"),
@@ -1525,11 +1606,18 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
                 renderAll();
               },
             },
-            sprite(key, enemy),
+            sprite(key, waveFactionOf(group)),
           ),
         ),
       ),
       templates.length ? note(`Unit tool places "${template}". Drag to move, right-click to remove.`) : note("No unit templates yet."),
+    ];
+  };
+
+  const wavesPanel = (): Child[] => {
+    if (!groups().includes(group)) group = "player";
+    return [
+      row(feButton("+ Wave", { variant: "gold", onClick: addWave })),
       ...groups().flatMap((g) => {
         const list = groupList(g);
         const visible = !hiddenWaves.has(g);
@@ -1543,41 +1631,76 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         return [
           el(
             "div",
-            { class: "fe-wave-header" },
-            row(
-              el("label", { class: "fe-check-row", style: "margin: 0;" }, visBox),
-              feBadge(
-                g === "player"
-                  ? `PLAYER (${list.length})`
-                  : isReinforcementGroup(g)
-                    ? `REINFORCE: ${g} (${list.length})`
-                    : `START: ${g} (${list.length})`,
-                g === "player" ? "player" : isReinforcementGroup(g) ? "saphryn" : "enemy",
+            { class: "fe-wave-header", "data-wave": g },
+            el(
+              "div",
+              { class: "showcase-col", style: "gap: 4px; flex: 1; min-width: 0;" },
+              row(
+                el("label", { class: "fe-check-row", style: "margin: 0;" }, visBox),
+                feBadge(
+                  g === "player"
+                    ? `PLAYER (${list.length})`
+                    : isReinforcementGroup(g)
+                      ? `REINFORCE: ${g} (${list.length})`
+                      : `START: ${g} (${list.length})`,
+                  g === "player"
+                    ? "player"
+                    : waveFactionOf(g) === "npc"
+                      ? "npc"
+                      : waveFactionOf(g) === "player"
+                        ? "player"
+                        : isReinforcementGroup(g)
+                          ? "saphryn"
+                          : "enemy",
+                ),
               ),
-            ),
-            row(
               g !== "player"
-                ? feButton(isReinforcementGroup(g) ? "Make Start" : "Make Reinforce", {
-                    variant: "icon",
-                    title: "Toggle between starting enemy wave (opaque) and reinforcement wave (semi-transparent)",
-                    onClick: () =>
-                      mutate(() => {
-                        const listStart = edit().startingWaves;
-                        const idx = listStart.indexOf(g);
-                        if (idx >= 0) listStart.splice(idx, 1);
-                        else listStart.push(g);
+                ? (() => {
+                    const facSel = select(
+                      [
+                        ["enemy", "Red"],
+                        ["npc", "Green"],
+                        ["player", "Blue"],
+                      ],
+                      waveFactionOf(g),
+                      (v) =>
+                        mutate(() => {
+                          const next = v as "enemy" | "npc" | "player";
+                          waveFactions.set(g, next);
+                          for (const p of groupList(g)) {
+                            if (next === "enemy") delete p.faction;
+                            else p.faction = next;
+                          }
+                        }),
+                    );
+                    facSel.style.width = "auto";
+                    facSel.style.padding = "2px 6px";
+                    facSel.style.fontSize = "11px";
+                    return row(
+                      facSel,
+                      feButton(isReinforcementGroup(g) ? "Mk Start" : "Mk Reinf", {
+                        variant: "icon",
+                        title: "Toggle between starting wave (opaque) and reinforcement wave (semi-transparent)",
+                        onClick: () =>
+                          mutate(() => {
+                            const listStart = edit().startingWaves;
+                            const idx = listStart.indexOf(g);
+                            if (idx >= 0) listStart.splice(idx, 1);
+                            else listStart.push(g);
+                          }),
                       }),
-                  })
-                : null,
-              g !== "player"
-                ? removeButton(() =>
-                    mutate(() => {
-                      delete edit().waves[g];
-                      edit().startingWaves = edit().startingWaves.filter((w) => w !== g);
-                    }),
-                  )
+                    );
+                  })()
                 : null,
             ),
+            g !== "player"
+              ? removeButton(() =>
+                  mutate(() => {
+                    delete edit().waves[g];
+                    edit().startingWaves = edit().startingWaves.filter((w) => w !== g);
+                  }),
+                )
+              : null,
           ),
           list.length ? null : note("Empty: a script that loads an empty group will not build."),
           ...list.map((p, idx) => unitCard(g, p, idx, false)),
@@ -1994,14 +2117,14 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
 
   const renderInspector = () => {
     inspectorTabs.replaceChildren(
-      ...(["Selection", "Units", "Triggers", "Meta"] as const).map((name) =>
-        tab(name, inspector === name, () => {
+      ...(["Selection", "Units", "Waves", "Triggers", "Meta"] as const).map((name) =>
+        tab(name === "Selection" ? "Select" : name, inspector === name, () => {
           inspector = name;
           renderInspector();
         }),
       ),
     );
-    const panels = { Selection: selectionPanel, Units: unitsPanel, Triggers: triggersPanel, Meta: metaPanel };
+    const panels = { Selection: selectionPanel, Units: unitsPanel, Waves: wavesPanel, Triggers: triggersPanel, Meta: metaPanel };
     inspectorBody.replaceChildren(...(panels[inspector]().filter(Boolean) as Array<Node | string>));
   };
 
@@ -2147,7 +2270,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         "div",
         { class: "mockup-3pane fe-mapeditor" },
         feWindow("Palette", [palette]),
-        el("div", { style: "min-width: 0;" }, floorTabs, toolbar, viewport, status),
+        el("div", { class: "fe-mapeditor-main" }, floorTabs, toolbar, viewport, status),
         feWindow("Inspector", [inspectorTabs, inspectorBody]),
       ),
     );
@@ -2169,14 +2292,50 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       return;
     }
     if (typing || e.altKey) return;
+    if (key === "tab") {
+      e.preventDefault();
+      if (!showUnitNames) {
+        showUnitNames = true;
+        draw();
+      }
+      return;
+    }
+    if (key === "g") {
+      showGrid = !showGrid;
+      renderToolbar();
+      draw();
+      e.preventDefault();
+      return;
+    }
+    if (key === "t") {
+      showTerrain = !showTerrain;
+      renderToolbar();
+      draw();
+      e.preventDefault();
+      return;
+    }
     const matched = TOOLS.find((t) => t.shortcut === key);
     if (!matched) return;
     tool = matched.id;
     pendingPad = null;
     preview = null;
+    if (matched.id === "unit") inspector = "Units";
+    if (matched.id === "trigger") inspector = "Triggers";
     persist();
     renderAll();
     e.preventDefault();
+  };
+  keyUpHandler = (e) => {
+    if (e.key.toLowerCase() === "tab" && showUnitNames) {
+      showUnitNames = false;
+      draw();
+    }
+  };
+  blurHandler = () => {
+    if (showUnitNames) {
+      showUnitNames = false;
+      draw();
+    }
   };
 
   if (root.isConnected) {

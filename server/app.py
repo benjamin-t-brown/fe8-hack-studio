@@ -56,6 +56,7 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("POST", rf"/api/projects/{SLUG}/duplicate", lambda s, m, q, b: reply(
         s.duplicate(m["slug"], fields(b).get("name")), 201)),
     ("GET", rf"/api/projects/{SLUG}", lambda s, m, q, b: reply(s.summary(m["slug"]))),
+    ("PUT", rf"/api/projects/{SLUG}", lambda s, m, q, b: reply(s.update_metadata(m["slug"], b))),
     ("DELETE", rf"/api/projects/{SLUG}", lambda s, m, q, b: reply(
         s.delete(m["slug"]) or {"deleted": m["slug"]})),
     ("GET", rf"/api/projects/{SLUG}/state", lambda s, m, q, b: reply(s.get_state(m["slug"]))),

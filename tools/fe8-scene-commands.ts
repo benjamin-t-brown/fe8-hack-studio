@@ -60,6 +60,9 @@ const showChoice = (speaker: string, prompt: string, label1: string, target1: st
 /** End the chapter and go to a campaign chapter (or `title`). */
 const nextChapter = (chapter: string, noSave?: string) => {};
 
+/** Swap the displayed map mid-cutscene (FE8 `LOMA`). Use `+loadMap()`, `+loadMap(x, y)` to reload this chapter's map, or `+loadMap(chapter, x?, y?)` for another chapter or ROM slot. */
+const loadMap = (chapterOrX?: string, xOrY?: string, y?: string) => {};
+
 export const commands = {
   playDialogue,
   callScript,
@@ -80,4 +83,5 @@ export const commands = {
   setGlobalFlag,
   showChoice,
   nextChapter,
+  loadMap,
 };

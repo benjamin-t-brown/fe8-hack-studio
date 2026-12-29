@@ -1,0 +1,161 @@
+{
+  "format": 1,
+  "id": "ch_sd0zwtuy",
+  "kind": "playable",
+  "rom_chapter": 0,
+  "metadata": {
+    "title": "ch01_title",
+    "objective": "ch01_objective",
+    "goal": "ch01_goal"
+  },
+  "map": "ch01",
+  "flags": {
+    "ambush": 8
+  },
+  "units": {
+    "player": [
+      {
+        "unit": "eirika",
+        "x": 2,
+        "y": 6,
+        "spawn": [
+          0,
+          6
+        ],
+        "delay": 0
+      },
+      {
+        "unit": "seth",
+        "x": 1,
+        "y": 7,
+        "spawn": [
+          0,
+          6
+        ],
+        "delay": 20
+      }
+    ]
+  },
+  "waves": {
+    "initial_bandits": [
+      {
+        "unit": "raider",
+        "x": 6,
+        "y": 4,
+        "spawn": [
+          14,
+          6
+        ],
+        "delay": 0
+      },
+      {
+        "unit": "raider_drop",
+        "x": 7,
+        "y": 7,
+        "spawn": [
+          14,
+          6
+        ],
+        "delay": 22
+      },
+      {
+        "unit": "boss",
+        "x": 13,
+        "y": 6,
+        "spawn": [
+          14,
+          6
+        ],
+        "delay": 44
+      }
+    ],
+    "franz_reinforce": [
+      {
+        "unit": "franz",
+        "x": 2,
+        "y": 6,
+        "spawn": [
+          0,
+          6
+        ],
+        "delay": 0,
+        "faction": "player"
+      }
+    ],
+    "ambush": [
+      {
+        "unit": "raider",
+        "x": 11,
+        "y": 2,
+        "spawn": [
+          11,
+          0
+        ],
+        "delay": 0
+      },
+      {
+        "unit": "lancer",
+        "x": 12,
+        "y": 9,
+        "spawn": [
+          12,
+          11
+        ],
+        "delay": 22
+      },
+      {
+        "unit": "raider",
+        "x": 10,
+        "y": 8,
+        "spawn": [
+          10,
+          11
+        ],
+        "delay": 44
+      }
+    ]
+  },
+  "startingWaves": [
+    "initial_bandits"
+  ],
+  "triggers": [
+    {
+      "type": "area",
+      "rect": [
+        8,
+        0,
+        14,
+        11
+      ],
+      "flag": "ambush",
+      "script": "forest_ambush"
+    }
+  ],
+  "victory": {
+    "type": "defeat_all",
+    "requires_flag": "ambush",
+    "script": "victory"
+  },
+  "scripts": {
+    "opening": [
+      {
+        "load": "player"
+      }
+    ],
+    "victory": [
+      {
+        "return_to_title": true
+      }
+    ]
+  },
+  "title": "Forest Ambush",
+  "objective": "Defeat all bandits",
+  "goal": "Rout foe",
+  "bgm": 0,
+  "fog": false,
+  "saveScreen": false,
+  "next": null,
+  "branches": [],
+  "prepScreen": false,
+  "rpgscript": "ch01"
+}

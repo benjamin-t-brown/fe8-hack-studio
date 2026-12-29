@@ -1,0 +1,79 @@
+{
+  "format": 1,
+  "id": "ch_qnsbnqkx",
+  "kind": "playable",
+  "title": "Prologue",
+  "objective": "Defeat all enemies",
+  "goal": "Rout",
+  "bgm": 0,
+  "fog": false,
+  "saveScreen": true,
+  "next": null,
+  "branches": [],
+  "prepScreen": false,
+  "victory": {
+    "type": "defeat_all"
+  },
+  "map": "map_my7s3imx",
+  "units": {
+    "player": [
+      {
+        "unit": "brynne",
+        "x": 7,
+        "y": 4
+      },
+      {
+        "unit": "gavin",
+        "x": 12,
+        "y": 6
+      },
+      {
+        "unit": "sinead",
+        "x": 18,
+        "y": 3
+      },
+      {
+        "unit": "whelan",
+        "x": 11,
+        "y": 1
+      }
+    ]
+  },
+  "waves": {
+    "orion": [
+      {
+        "unit": "orion",
+        "x": 1,
+        "y": 22,
+        "faction": "player"
+      }
+    ],
+    "enemy_guards": [
+      {
+        "unit": "guard",
+        "x": 1,
+        "y": 21
+      },
+      {
+        "unit": "guard",
+        "x": 1,
+        "y": 23
+      }
+    ],
+    "initial_green": [
+      {
+        "unit": "priest",
+        "x": 20,
+        "y": 3,
+        "faction": "npc"
+      }
+    ]
+  },
+  "triggers": [],
+  "flags": {},
+  "rpgscript": "prologue",
+  "startingWaves": [
+    "initial_green"
+  ],
+  "scripts": {}
+}

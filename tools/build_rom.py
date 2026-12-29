@@ -11,6 +11,7 @@ The output depends only on the base ROM, the project and the ARM compiler
 (arm-vita-eabi or arm-none-eabi GCC; set ARM_PREFIX to choose).
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -211,8 +212,15 @@ def lz77_decompress(data, offset):
     return bytes(out)
 
 
+_HUFFMAN_CACHE = {}
+
+
 def huffman_codes(rom):
     """Map each symbol of the game's text tree to its bit string."""
+    key = (rom.u32(HUFFMAN_ROOT_PTR), hashlib.sha1(rom.data[HUFFMAN_NODES:HUFFMAN_NODES + 256]).digest())
+    cached = _HUFFMAN_CACHE.get(key)
+    if cached is not None:
+        return cached
     codes = {}
     stack = [(rom.u32(HUFFMAN_ROOT_PTR) - GBA, [])]
     while stack:
@@ -223,6 +231,7 @@ def huffman_codes(rom):
         else:
             stack.append((HUFFMAN_NODES + 4 * (value & 0xFFFF), bits + [0]))
             stack.append((HUFFMAN_NODES + 4 * (value >> 16), bits + [1]))
+    _HUFFMAN_CACHE[key] = codes
     return codes
 
 
@@ -373,9 +382,42 @@ def arm_toolchain():
     raise BuildError("no ARM compiler for mechanics/*.c (install devkitARM or vitasdk, or set ARM_PREFIX)")
 
 
+_MECH_CACHE = {}
+_PORTRAIT_CACHE = {}
+
+
+def _build_cache_dir():
+    d = Path(tempfile.gettempdir()) / "fe_hack_studio_cache"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return d
+
+
 def compile_mechanics(address):
     """Compile and link mechanics/*.c at `address`. Returns (Thumb blob, {symbol: address})."""
     prefix = arm_toolchain()
+
+    h = hashlib.sha256()
+    h.update(f"{address:#x}|{prefix}|{' '.join(MECH_CFLAGS)}".encode("utf-8"))
+    for name in ("mechanics.h", *MECH_SOURCES):
+        p = MECH_DIR / name
+        if p.is_file():
+            h.update(name.encode("utf-8") + b"\0" + p.read_bytes() + b"\0")
+    key = h.hexdigest()[:24]
+    if key in _MECH_CACHE:
+        return _MECH_CACHE[key]
+    cache_dir = _build_cache_dir()
+    cache_file = (cache_dir / f"mech_{key}.json") if cache_dir else None
+    if cache_file and cache_file.is_file():
+        try:
+            doc = json.loads(cache_file.read_text(encoding="utf-8"))
+            res = (base64.b64decode(doc["blob"]), {k: int(v) for k, v in doc["symbols"].items()})
+            _MECH_CACHE[key] = res
+            return res
+        except (OSError, ValueError, KeyError):
+            pass
 
     def run(tool, *arguments):
         try:
@@ -407,7 +449,18 @@ def compile_mechanics(address):
             parts = line.split()
             if len(parts) == 3:
                 symbols[parts[2]] = int(parts[0], 16)
-        return image.read_bytes(), symbols
+        blob = image.read_bytes()
+        res = (blob, symbols)
+        _MECH_CACHE[key] = res
+        if cache_file:
+            try:
+                cache_file.write_text(
+                    json.dumps({"blob": base64.b64encode(blob).decode("ascii"), "symbols": symbols}),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+        return res
 
 
 def pack_mech_config(config):
@@ -1654,6 +1707,7 @@ def build_portraits(rom, project):
     if not entries:
         return []
     parsed = {}
+    cache_dir = _build_cache_dir()
     for key, meta in entries.items():
         require(str(key).isdigit(), f"portraits.json: invalid portrait id {key!r}")
         pid = int(key)
@@ -1661,11 +1715,39 @@ def build_portraits(rom, project):
                 f"portraits.json: portrait id {pid} must be 1..510 (not 256)")
         mug_path = project / meta["file"]
         require(mug_path.is_file(), f"portraits.json: missing file {meta['file']}")
+        mug_bytes = mug_path.read_bytes()
         mini_bytes = (project / meta["mini"]).read_bytes() if meta.get("mini") and (project / meta["mini"]).is_file() else None
-        try:
-            parsed[pid] = fe8_gfx.pack_portrait(mug_path.read_bytes(), mini_png_bytes=mini_bytes)
-        except fe8_gfx.GfxError as error:
-            raise BuildError(f"portrait {pid}: {error}")
+        digest = hashlib.sha256(mug_bytes + b"\0" + (mini_bytes or b"")).hexdigest()[:24]
+        cached = _PORTRAIT_CACHE.get(digest)
+        cache_file = (cache_dir / f"portrait_{digest}.json") if cache_dir else None
+        if cached is None and cache_file and cache_file.is_file():
+            try:
+                doc = json.loads(cache_file.read_text(encoding="utf-8"))
+                cached = {k: base64.b64decode(doc[k]) for k in ("mug_lz", "mini_lz", "palette_bytes", "mouth_4bpp")}
+                _PORTRAIT_CACHE[digest] = cached
+            except (OSError, ValueError, KeyError):
+                cached = None
+        if cached is None:
+            try:
+                packed = fe8_gfx.pack_portrait(mug_bytes, mini_png_bytes=mini_bytes)
+            except fe8_gfx.GfxError as error:
+                raise BuildError(f"portrait {pid}: {error}")
+            cached = {
+                "mug_lz": lz77(packed["mug_4bpp"]),
+                "mini_lz": lz77(packed["mini_4bpp"]),
+                "palette_bytes": packed["palette_bytes"],
+                "mouth_4bpp": packed["mouth_4bpp"],
+            }
+            _PORTRAIT_CACHE[digest] = cached
+            if cache_file:
+                try:
+                    cache_file.write_text(
+                        json.dumps({k: base64.b64encode(v).decode("ascii") for k, v in cached.items()}),
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    pass
+        parsed[pid] = cached
 
     max_id = max(parsed)
     table_base = PORTRAIT_TABLE_BASE
@@ -1680,8 +1762,8 @@ def build_portraits(rom, project):
 
     built = []
     for pid, packed in sorted(parsed.items()):
-        img_addr = rom.alloc(lz77(packed["mug_4bpp"]))
-        mini_addr = rom.alloc(lz77(packed["mini_4bpp"]))
+        img_addr = rom.alloc(packed["mug_lz"])
+        mini_addr = rom.alloc(packed["mini_lz"])
         pal_addr = rom.alloc(packed["palette_bytes"])
         mouth_addr = rom.alloc(packed["mouth_4bpp"])
         # PortraitData (28 bytes): img, imgChibi, pal, imgMouth, imgCard(0), xMouth, yMouth, xEyes, yEyes, blinkKind(6=no blink)
@@ -1814,6 +1896,19 @@ def quick_boot(rom, slot):
     replace_opening(0, lambda _: command(EV_CHANGECHAPTER, 3, slot) + command(EV_END))
 
 
+def _patch_play_config_byte42(rom, bit):
+    """OR `bit` into gPlaySt.config byte +0x42 inside InitPlayConfig @ 0x08030D88."""
+    offset, expected = 0x30D88, b"\x28\x30\x03\x40"
+    require(rom.base[offset:offset + 4] == expected,
+            f"unexpected InitPlayConfig code at {offset:#x}")
+    cur = bytes(rom.data[offset:offset + 4])
+    if cur == expected:
+        rom.data[offset:offset + 4] = bytes([bit, 0x20, 0x03, 0x43])
+    else:
+        require(cur[1:] == b"\x20\x03\x43", f"unexpected patched InitPlayConfig code at {offset:#x}")
+        rom.data[offset] = cur[0] | bit
+
+
 def playtest_config(rom):
     """Patch InitPlayConfig so New Game starts with fast options.
 
@@ -1826,13 +1921,18 @@ def playtest_config(rom):
         (0x30D62, b"\x20\x20", b"\xE0\x20"),
         # 0x08030D68: and r2, r5 (0x7F) -> nop (keep gameSpeed=1 in bit 7)
         (0x30D68, b"\x2A\x40", b"\xC0\x46"),
-        # 0x08030D88: add r0, #0x28; and r3, r0 -> mov r0, #2; orr r3, r0 (animationType=1 OFF)
-        (0x30D88, b"\x28\x30\x03\x40", b"\x02\x20\x03\x43"),
     )
     for offset, expected, replacement in patches:
         require(rom.base[offset:offset + len(expected)] == expected,
                 f"unexpected InitPlayConfig code at {offset:#x}")
         rom.data[offset:offset + len(replacement)] = replacement
+    # 0x08030D88: animationType = 1 (Off) -> bit 1 (0x02) in config byte +0x42
+    _patch_play_config_byte42(rom, 0x02)
+
+
+def patch_default_detailed_forecast(rom):
+    """InitPlayConfig @ 0x08030D88: default Combat Info to Detail (battleForecastType = 1 -> 0x08)."""
+    _patch_play_config_byte42(rom, 0x08)
 
 
 def patch_stationary_map_battle_banner(rom):
@@ -1918,6 +2018,7 @@ def patch_crash_guards(rom):
 
 FEATURE_PATCHES = {
     "defaultFastConfig": playtest_config,
+    "defaultDetailedForecast": patch_default_detailed_forecast,
     "stationaryMapBattleBanner": patch_stationary_map_battle_banner,
     "uiPolish": patch_ui_polish,
     "crashGuards": patch_crash_guards,

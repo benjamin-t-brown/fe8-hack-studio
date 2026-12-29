@@ -1,13 +1,16 @@
 {
   "format": 1,
-  "name": "Forest Ambush",
+  "name": "Nix Templum Test",
   "chapters": [
-    "ch03",
-    "ch02",
-    "ch01"
+    "ch_qnsbnqkx",
+    "ch_hmc3f41r",
+    "ch_sq1fkruf",
+    "ch_sd0zwtuy"
   ],
   "features": {
     "defaultFastConfig": true,
+    "defaultDetailedForecast": true,
+    "stationaryMapBattleBanner": true,
     "uiPolish": true,
     "dangerZone": true,
     "supportHearts": true,
