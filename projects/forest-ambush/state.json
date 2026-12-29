@@ -1,12 +1,12 @@
 {
-  "activeApp": "map",
+  "activeApp": "terrains",
   "chapter": "ch_sd0zwtuy",
-  "map": "map_my82vtsk",
+  "map": "map_my7s3imx",
   "floor": 0,
   "zoom": 2,
   "pan": {
-    "x": 672,
-    "y": 322.6666564941406
+    "x": 0,
+    "y": 0
   },
   "tool": "brush"
 }

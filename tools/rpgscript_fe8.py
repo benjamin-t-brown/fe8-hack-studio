@@ -34,7 +34,8 @@ EV_END, EV_EVSET, EV_EVCHECK, EV_SVAL, EV_LABEL, EV_GOTO = 0x01, 0x02, 0x03, 0x0
 EV_BRANCH, EV_STALL, EV_MUSIC, EV_FADE = 0x0C, 0x0E, 0x12, 0x17
 EV_SETTEXTTYPE, EV_DISPLAYTEXT, EV_ENDTEXT = 0x1A, 0x1B, 0x1D
 EV_LOMA, EV_CAMERA, EV_CHANGECHAPTER, EV_LOADUNIT, EV_MOVEUNIT, EV_ENUN = 0x25, 0x26, 0x2A, 0x2C, 0x2F, 0x30
-EV_SVAL, EV_CALL = 0x05, 0x0A
+EV_CHANGESTATE, EV_GIVEITEM = 0x34, 0x37
+EV_SVAL, EV_CALL, EV_ASMC = 0x05, 0x0A, 0x0D
 EVENT_SET_BG, EVENT_CLEAR_BG = 0x089EE2E8, 0x089EE2C4
 
 TEXT_NL, TEXT_A, TEXT_LOADFACE, TEXT_CLEARFACE, TEXT_YES = 0x01, 0x03, 0x10, 0x11, 0x18
@@ -64,8 +65,17 @@ EMOTES = {
 # name -> (parameters, documentation). "?" marks an optional parameter.
 COMMANDS = {
     "loadUnits": (("wave",), "Spawn a unit group (`player` or a wave) and wait for it to arrive."),
-    "moveUnit": (("unit", "x", "y"), "Walk a unit to a tile and wait."),
-    "camera": (("xOrUnit", "y?"), "Pan the camera to a tile `(x, y)` or to a unit."),
+    "moveUnit": (("unit", "xOrMarker", "yOrSpeed?", "speed?"), "Walk a unit to `(x, y)` or a named map marker (optional speed 0-255, 0 = default) and wait."),
+    "moveUnitAsync": (("unit", "xOrMarker", "yOrSpeed?", "speed?"), "Start walking a unit to `(x, y)` or a named map marker without waiting; call `+waitUnits()` when ready."),
+    "waitUnits": ((), "Wait for all currently moving units (`ENUN`) to finish."),
+    "removeUnit": (("unit",), "Remove a unit from the map (`DISA`)."),
+    "hideUnit": (("unit",), "Hide a unit from the map while keeping its data (`REMU`)."),
+    "showUnit": (("unit",), "Reveal a previously hidden unit (`REVEAL`)."),
+    "giveGold": (("amount", "unit?"), "Add gold to party funds with the FE8 popup."),
+    "takeGold": (("amount", "unit?"), "Subtract gold from party funds (clamped at 0)."),
+    "giveItem": (("unit", "item"), "Give an item (by name in `items.json` or numeric id 1-254) with the FE8 popup."),
+    "takeItem": (("unit", "item"), "Remove the first matching item from a unit's inventory."),
+    "camera": (("xOrUnitOrMarker", "y?"), "Pan the camera to a tile `(x, y)`, a unit, or a named map marker."),
     "waitMs": (("ms",), "Pause, in milliseconds (converted to 60 fps frames)."),
     "fadeIn": (("speed?",), "Fade in from black (speed 1-64, default 16)."),
     "fadeOut": (("speed?",), "Fade out to black (speed 1-64, default 16)."),
@@ -367,6 +377,8 @@ class Context:
     portraits: set = None                          # valid portrait ids, None = unchecked
     map_size: tuple = None
     chapters: dict = field(default_factory=dict)   # id -> ROM slot or None
+    items: dict = field(default_factory=dict)      # lower-case item name -> item id
+    markers: dict = field(default_factory=dict)    # lower-case marker name -> (x, y)
     current_chapter: str = None                    # active chapter id when compiling/linting a chapter script
     encodable: object = None                       # bytes -> bool, the game's text tree
     unencodable_detail: object = None              # bytes -> str | None, offending snippet
@@ -440,6 +452,19 @@ class Compiler:
             self.report(node, f"{label} must be a number {low}..{high}, got {value!r}")
             return low
         return int(value, 0)
+
+    def item_id(self, node, raw):
+        text = unquote(raw)
+        if re.fullmatch(r"0x[0-9a-fA-F]+|\d+", text):
+            return self.number(node, text, 1, 254, "item id")
+        item = self.context.items.get(text.lower())
+        if item is None:
+            self.report(node, f"unknown item {text!r} (define in items.json or pass an item id 1-254)")
+            return 1
+        return item
+
+    def marker_pos(self, raw):
+        return self.context.markers.get(unquote(raw).lower())
 
     def tile(self, node, x, y):
         width, height = self.context.map_size or (64, 64)
@@ -843,26 +868,81 @@ class Compiler:
             self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
                                "portrait": None, "pages": [], "cast": [],
                                "action": f"+loadUnits({wave})", "event": {"kind": "loadUnits", "wave": wave}})
-        elif name == "moveUnit":
+        elif name in ("moveUnit", "moveUnitAsync"):
             unit = self.unit(node, args[0])
-            x, y = self.tile(node, args[1], args[2])
+            mpos = self.marker_pos(args[1])
+            if mpos is not None:
+                x, y = mpos
+                if len(args) > 3:
+                    self.report(node, f"+{name}(unit, marker, speed?) takes at most 3 arguments")
+                    return
+                speed = self.number(node, args[2], 0, 255, "speed") if len(args) == 3 else 0
+            else:
+                if len(args) < 3:
+                    self.report(node, f"+{name} needs (unit, x, y) or (unit, marker) — unknown marker {unquote(args[1])!r}")
+                    return
+                x, y = self.tile(node, args[1], args[2])
+                speed = self.number(node, args[3], 0, 255, "speed") if len(args) >= 4 else 0
             if unit:
-                self.emit(f"MOVE {unquote(args[0])} ({x},{y})",
-                          command(EV_MOVEUNIT, 0, 0, [unit["character"] | (x | y << 8) << 16]))
-                self.emit("ENUN", command(EV_ENUN))
+                self.emit(f"MOVE {speed} {unquote(args[0])} ({x},{y})",
+                          command(EV_MOVEUNIT, 0, speed, [unit["character"] | (x | y << 8) << 16]))
+                if name == "moveUnit":
+                    self.emit("ENUN", command(EV_ENUN))
                 self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
                                    "portrait": None, "pages": [], "cast": [],
-                                   "action": f"+moveUnit({unquote(args[0])}, {x}, {y})",
+                                   "action": f"+{name}({unquote(args[0])}, {x}, {y}{f', {speed}' if speed else ''})",
                                    "event": {"kind": "moveUnit", "unit": unquote(args[0]).lower(), "x": x, "y": y}})
+        elif name == "waitUnits":
+            self.emit("ENUN", command(EV_ENUN))
+        elif name in ("removeUnit", "hideUnit", "showUnit"):
+            unit = self.unit(node, args[0])
+            if unit:
+                sub, mnem = {"removeUnit": (0xF, "DISA"), "hideUnit": (0x0, "REMU"), "showUnit": (0x1, "REVEAL")}[name]
+                self.emit(f"{mnem} {unquote(args[0])}", command(EV_CHANGESTATE, sub, unit["character"]))
+        elif name in ("giveGold", "takeGold"):
+            amount = self.number(node, args[0], 1, 999999, "gold")
+            if len(args) >= 2:
+                unit = self.unit(node, args[1])
+                if not unit:
+                    return
+                char_id = unit["character"]
+            else:
+                char_id = 0xFFFF
+            sub, mnem = (1, "GIVEITEMTOMAIN") if name == "giveGold" else (2, "TAKEGOLD")
+            self.emit(f"SVAL 3 {amount}", command(EV_SVAL, 0, 3, [amount]))
+            self.emit(f"{mnem} {char_id:#x}", command(EV_GIVEITEM, sub, char_id))
+        elif name == "giveItem":
+            unit = self.unit(node, args[0])
+            iid = self.item_id(node, args[1])
+            if unit:
+                self.emit(f"SVAL 3 {iid}", command(EV_SVAL, 0, 3, [iid]))
+                self.emit(f"GIVEITEMTO {unquote(args[0])}", command(EV_GIVEITEM, 0, unit["character"]))
+        elif name == "takeItem":
+            unit = self.unit(node, args[0])
+            iid = self.item_id(node, args[1])
+            if unit:
+                asmc = getattr(self.env, "take_item_asmc", lambda: 0)()
+                self.emit(f"SVAL 1 {unit['character']}", command(EV_SVAL, 0, 1, [unit["character"]]))
+                self.emit(f"SVAL 3 {iid}", command(EV_SVAL, 0, 3, [iid]))
+                self.emit(f"ASMC TakeItem ({unquote(args[0])}, {iid})", command(EV_ASMC, 0, 0, [asmc]))
         elif name == "camera":
             if len(args) == 1:
-                unit = self.unit(node, args[0])
-                if unit:
-                    self.emit(f"CUMO_CHAR {unquote(args[0])}", command(EV_CAMERA, 1, unit["character"]))
+                mpos = self.marker_pos(args[0])
+                if mpos is not None:
+                    x, y = mpos
+                    self.emit(f"CAMERA ({x},{y})  ; {unquote(args[0])}", command(EV_CAMERA, 0, x | y << 8))
                     self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
                                        "portrait": None, "pages": [], "cast": [],
-                                       "action": f"+camera({unquote(args[0])})",
-                                       "event": {"kind": "camera", "unit": unquote(args[0]).lower()}})
+                                       "action": f"+camera({unquote(args[0])} -> {x}, {y})",
+                                       "event": {"kind": "camera", "x": x, "y": y}})
+                else:
+                    unit = self.unit(node, args[0])
+                    if unit:
+                        self.emit(f"CUMO_CHAR {unquote(args[0])}", command(EV_CAMERA, 1, unit["character"]))
+                        self.stage.append({"line": node.line, "speaker": None, "emote": "normal",
+                                           "portrait": None, "pages": [], "cast": [],
+                                           "action": f"+camera({unquote(args[0])})",
+                                           "event": {"kind": "camera", "unit": unquote(args[0]).lower()}})
             else:
                 x, y = self.tile(node, *args)
                 self.emit(f"CAMERA ({x},{y})", command(EV_CAMERA, 0, x | y << 8))
@@ -918,32 +998,65 @@ class Compiler:
             self.choice(node, args, calls)
 
     def load_map(self, node, args):
-        if len(args) in (0, 2):
-            target = self.context.current_chapter
-            if target and target in self.context.chapters:
-                slot = self.context.chapters[target]
-                if slot is None:
-                    self.report(node, f"chapter {target!r} has no ROM slot, so it cannot be loaded yet")
-                    return
-            else:
-                slot = 0
-                target = target or "current"
-            x = self.number(node, args[0], 0, 63, "camera x") if len(args) == 2 else 0
-            y = self.number(node, args[1], 0, 63, "camera y") if len(args) == 2 else 0
-        else:
-            target = unquote(args[0])
-            if target in self.context.chapters:
-                slot = self.context.chapters[target]
-                if slot is None:
-                    self.report(node, f"chapter {target!r} has no ROM slot, so it cannot be loaded yet")
-                    return
-            elif re.fullmatch(r"0x[0-9a-fA-F]+|\d+", target):
-                slot = self.number(node, target, 0, 0x4E, "chapter slot")
-            else:
-                self.report(node, f"unknown chapter {target!r}")
+        def current_slot():
+            t = self.context.current_chapter
+            if t and t in self.context.chapters:
+                s = self.context.chapters[t]
+                if s is None:
+                    self.report(node, f"chapter {t!r} has no ROM slot, so it cannot be loaded yet")
+                    return None, None
+                return s, t
+            return 0, t or "current"
+
+        def resolve_chapter(raw):
+            t = unquote(raw)
+            if t in self.context.chapters:
+                s = self.context.chapters[t]
+                if s is None:
+                    self.report(node, f"chapter {t!r} has no ROM slot, so it cannot be loaded yet")
+                    return None, None
+                return s, t
+            if re.fullmatch(r"0x[0-9a-fA-F]+|\d+", t):
+                return self.number(node, t, 0, 0x4E, "chapter slot"), t
+            self.report(node, f"unknown chapter {t!r}")
+            return None, None
+
+        if len(args) == 0:
+            slot, target = current_slot()
+            if slot is None:
                 return
-            x = self.number(node, args[1], 0, 63, "camera x") if len(args) >= 3 else 0
-            y = self.number(node, args[2], 0, 63, "camera y") if len(args) >= 3 else 0
+            x, y = 0, 0
+        elif len(args) == 1:
+            mpos = self.marker_pos(args[0])
+            if mpos is not None:
+                slot, target = current_slot()
+                if slot is None:
+                    return
+                x, y = mpos
+            else:
+                slot, target = resolve_chapter(args[0])
+                if slot is None:
+                    return
+                x, y = 0, 0
+        elif len(args) == 2:
+            mpos = self.marker_pos(args[1])
+            if mpos is not None:
+                slot, target = resolve_chapter(args[0])
+                if slot is None:
+                    return
+                x, y = mpos
+            else:
+                slot, target = current_slot()
+                if slot is None:
+                    return
+                x = self.number(node, args[0], 0, 63, "camera x")
+                y = self.number(node, args[1], 0, 63, "camera y")
+        else:
+            slot, target = resolve_chapter(args[0])
+            if slot is None:
+                return
+            x = self.number(node, args[1], 0, 63, "camera x")
+            y = self.number(node, args[2], 0, 63, "camera y")
         self.emit(f"SVAL 0xB ({x}, {y})", command(EV_SVAL, 0, 0xB, [x | (y << 16)]))
         self.emit(f"LOMA {slot}  ; {target}", command(EV_LOMA, 0, slot))
 
@@ -1172,8 +1285,12 @@ def project_context(project, speakers, chapter_id=None):
     if isinstance(custom_portraits, dict):
         portraits = set(portraits) | {int(k) for k in custom_portraits if str(k).isdigit()}
     campaign = _load(project / "campaign.json", {})
+    items = {}
+    for key, entry in _load(project / "items.json", {}).get("items", {}).items():
+        if isinstance(entry, dict) and isinstance(entry.get("id"), int):
+            items[key.lower()] = entry["id"]
     context = Context(units=units, portraits=portraits, waves={"player"},
-                      current_chapter=chapter_id,
+                      items=items, current_chapter=chapter_id,
                       encodable=encodable, unencodable_detail=unencodable_detail)
     flags = campaign.get("flags", {})
     if isinstance(flags, dict):
@@ -1188,6 +1305,10 @@ def project_context(project, speakers, chapter_id=None):
             mapped = _load(project / "maps" / f"{mapped}.json", {})
         if chapter_id == key and mapped:
             context.map_size = (mapped.get("width", 64), mapped.get("height", 64))
+        if mapped:
+            for mk in mapped.get("markers", []):
+                if isinstance(mk, dict) and isinstance(mk.get("name"), str) and isinstance(mk.get("x"), int) and isinstance(mk.get("y"), int):
+                    context.markers[mk["name"].strip().lower()] = (mk["x"], mk["y"])
         context.waves |= set(chapter.get("waves", {}))
         context.flags.update(chapter.get("flags", {}))
     return context

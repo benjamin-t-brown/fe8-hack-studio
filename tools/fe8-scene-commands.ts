@@ -12,11 +12,38 @@ const callScript = (script: string) => {};
 /** Spawn a unit group (`player` or a wave) and wait for it to arrive. */
 const loadUnits = (wave: string) => {};
 
-/** Walk a unit to a tile and wait. */
-const moveUnit = (unit: string, x: string, y: string) => {};
+/** Walk a unit to `(x, y)` or a named map marker (optional speed 0-255, 0 = default) and wait. */
+const moveUnit = (unit: string, xOrMarker: string, yOrSpeed?: string, speed?: string) => {};
 
-/** Pan the camera to a tile `(x, y)` or to a unit. */
-const camera = (xOrUnit: string, y?: string) => {};
+/** Start walking a unit to `(x, y)` or a named map marker without waiting; call `+waitUnits()` when ready. */
+const moveUnitAsync = (unit: string, xOrMarker: string, yOrSpeed?: string, speed?: string) => {};
+
+/** Wait for all currently moving units (`ENUN`) to finish. */
+const waitUnits = () => {};
+
+/** Remove a unit from the map (`DISA`). */
+const removeUnit = (unit: string) => {};
+
+/** Hide a unit from the map while keeping its data (`REMU`). */
+const hideUnit = (unit: string) => {};
+
+/** Reveal a previously hidden unit (`REVEAL`). */
+const showUnit = (unit: string) => {};
+
+/** Add gold to party funds with the FE8 popup. */
+const giveGold = (amount: string, unit?: string) => {};
+
+/** Subtract gold from party funds (clamped at 0). */
+const takeGold = (amount: string, unit?: string) => {};
+
+/** Give an item (by name in `items.json` or numeric id 1-254) with the FE8 popup. */
+const giveItem = (unit: string, item: string) => {};
+
+/** Remove the first matching item from a unit's inventory. */
+const takeItem = (unit: string, item: string) => {};
+
+/** Pan the camera to a tile `(x, y)`, a unit, or a named map marker. */
+const camera = (xOrUnitOrMarker: string, y?: string) => {};
 
 /** Pause, in milliseconds (converted to 60 fps frames). */
 const waitMs = (ms: string) => {};
@@ -68,6 +95,15 @@ export const commands = {
   callScript,
   loadUnits,
   moveUnit,
+  moveUnitAsync,
+  waitUnits,
+  removeUnit,
+  hideUnit,
+  showUnit,
+  giveGold,
+  takeGold,
+  giveItem,
+  takeItem,
   camera,
   waitMs,
   fadeIn,

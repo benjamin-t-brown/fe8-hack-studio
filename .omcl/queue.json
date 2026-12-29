@@ -3278,6 +3278,304 @@
         }
       ],
       "total_duration_sec": 3756.79
+    },
+    {
+      "id": "HACK-17",
+      "phase": "Phase 1: Buildfile Pipeline & Shared-C Mechanics",
+      "title": "Multi-Tile Unit Footprints (2x1, 2x2, 3x3): Grid Collision, Pathfinding, Target Deduplication & Map Editor Support",
+      "description": "Add support for multi-tile units (footprint width 1..3, height 1..3 tiles, e.g. 2x1, 2x2, 3x2, 3x3 giant bosses or wagons) as a portable C mechanic + GBA ARM7TDMI Thumb hooks + Studio schema/UI:\n\n1. **Schema & Buildfile (`tools/build_rom.py`, `server/classes.py`):**\n   - Allow classes (in `classes.json`) and/or unit templates (in `units.json`) to specify `footprint: [w, h]` (each 1..3; default `[1, 1]`).\n   - Pack a compact per-class footprint table (or unit-class entry list) into the mechanics config in `tools/build_rom.py` and record the hooks in `build/hooks.json`. When no class/unit uses `w > 1` or `h > 1`, gameplay is 100% vanilla.\n2. **Portable C + GBA Thumb Hooks (`mechanics/multi_tile.c`, `mechanics/mechanics.h`):**\n   - Use `C:/progs/super-sacred-stones` as FE8 US decomp reference.\n   - **Portable C core:** footprint lookup `(w, h)`, footprint bounds check, multi-tile passability check, multi-tile `gBmMapUnit` stamping, and target-list deduplication.\n   - **GBA Hooks:**\n     - Hook `RefreshUnitOnBmMap` / `RefreshEntityBmMaps` so a `W x H` unit anchored at `(x, y)` (top-left) stamps `unit->index` into all `W * H` tiles `(x..x+W-1, y..y+H-1)` of `gBmMapUnit` (so every tile blocks movement, shows the unit in the status window on cursor hover, and is attackable from adjacent tiles).\n     - Hook movement/pathfinding (`MapFloodExtended` / `GenerateUnitMovementMap` or `CanUnitCrossTerrain`) so a `W x H` unit only moves to tiles where its entire `W x H` footprint fits in-bounds, is passable terrain, and does not overlap another unit (ignoring its own `unit->index`).\n     - Hook weapon target list creation (`TryAddUnitToTargetList` / `MakeTargetListForWeapon`) to deduplicate by `unit->index` so attacking a `2x2` or `3x3` unit never adds duplicate target entries.\n3. **Studio UI (`studio/src/views/ClassEditorView.ts`, `studio/src/views/MapEditorView.ts`, `studio/src/components/MapCanvas.ts`):**\n   - In **Class Editor**, add Footprint Width (1–3) & Height (1–3) selectors.\n   - In **Map Editor / MapCanvas**, render a subtle footprint outline box covering all `W x H` tiles for multi-tile units and allow clicking any covered tile to select the unit.\n4. **Automated & Live libmgba Verification (`tools/test_mechanics.py`):**\n   - Host C99/C11 unit tests (`-Wall -Wextra -Werror -pedantic`) covering 2x1, 2x2, 3x3 stamping, passability, and dedup.\n   - Live libmgba test with a 2x2 enemy unit verifying: (a) all 4 tiles are stamped in `gBmMapUnit` and block allies, (b) a player unit adjacent to the 2x2 unit sees it exactly ONCE in the Attack target list (not 2x or 4x) and can attack it cleanly, and (c) vanilla chapters without multi-tile units remain 100% unaffected.",
+      "depends_on": [
+        "HACK-02"
+      ],
+      "target_files": [
+        "mechanics/mechanics.h",
+        "mechanics/multi_tile.c",
+        "tools/build_rom.py",
+        "tools/test_mechanics.py",
+        "server/classes.py",
+        "studio/src/api.ts",
+        "studio/src/views/ClassEditorView.ts",
+        "studio/src/views/MapEditorView.ts",
+        "studio/src/components/MapCanvas.ts"
+      ],
+      "acceptance_criteria": [
+        "mechanics/multi_tile.c compiles cleanly as host C99/C11 (-Wall -Wextra -Werror -pedantic) and ARM7TDMI Thumb-1 with empty .data/.bss.",
+        "tools/build_rom.py packs multi-tile footprints and records hooks in build/hooks.json; vanilla projects without multi-tile units are untouched.",
+        "Live libmgba test confirms a 2x2 unit stamps all 4 tiles in gBmMapUnit, blocks movement on all 4 tiles, appears once in the Attack target list, and can be attacked cleanly.",
+        "Class Editor exposes Footprint Width/Height (1-3) and Map Editor displays the WxH footprint outline.",
+        "python tools/build_rom.py, python tools/test_mechanics.py, python server/test_server.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python tools/build_rom.py",
+        "python tools/test_mechanics.py",
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "FE8 US multi-tile gBmMapUnit stamping, pathfinding, target deduplication hooks, and Studio footprint UI."
+      },
+      "max_attempts": 2,
+      "status": "done",
+      "attempts": 2,
+      "blocked_reason": null,
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-29T05:31:59Z",
+          "finished_at": "2026-12-29T05:58:07Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-17/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 1235.6,
+            "status": "DONE",
+            "summary": "Multi-tile footprints (1..3 x 1..3) work end to end, and all four required commands pass.\n\n**How it works**\n- `mechanics/multi_tile.c` holds the portable core (lookup, bounds, passability, stamping, distance, target dedup) and the FE8 US Thumb hooks. Footprints are packed into MechConfig from `classes.json` and/or unit templates.\n- Hooks cover RefreshEntityBmMaps, GenerateMovementMap, AddTarget, MakeTargetListForWeapon and the two battle-range sites. They are installed only when something is larger than 1x1; otherwise those ROM bytes stay vanilla.\n- The Class Editor has Footprint Width/Height selectors. The Map Editor outlines the footprint, and you can select or drag a unit from any covered tile.\n\n**Battle range and animation**\n- Range is measured between the closest tiles of the two units, not their top-left anchors.\n- Changing only the range number froze the battle animation when attacking beside a non-anchor tile, because the animation picks near or far from the units' positions. The fix moves the temporary battle copies to their closest tiles; the real units stay on their anchors.\n\n**Live libmgba results**\n- A 2x2 enemy and a 2x1 player unit stamp every covered tile and block movement.\n- The 2x2 enemy appears exactly once in the Attack list with a javelin, can counter, and the attack completes.\n- The UI was checked by the TypeScript/Vite build only; I did not view it in a browser.\n\n**Known limits, outside this task's scope**\n- Enemy AI still picks targets and attack positions from anchor tiles, so it under-uses large attackers and only approaches large targets around their anchor.\n- Attack-range and danger-zone display is measured from the anchor.\n- Scripted moves, reinforcement spawns, Warp, Teleport and Push do not check the whole footprint.\n- A unit whose anchor is hidden in fog is not stamped at all.\n- The map sprite is still normal size at the anchor tile.\n- With battle animations off, a large unit may be drawn at its closest tile during the fight.\n\n**Working tree**\n`studio/src/ui/fe-ui.css` changed during the session (Map Editor layout widths), and not by me. I left it as is; the Studio build passed with it present. The earlier uncommitted changes in the repo are also untouched apart from my additions in shared files.",
+            "files_changed": [
+              "mechanics/multi_tile.c",
+              "mechanics/mechanics.h",
+              "tools/build_rom.py",
+              "tools/test_mechanics.py",
+              "server/classes.py",
+              "server/projects.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/ClassEditorView.ts",
+              "studio/src/views/MapEditorView.ts",
+              "studio/src/components/MapCanvas.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Default project builds; it has no multi-tile units, so no footprint hooks are recorded."
+              },
+              {
+                "command": "python tools/test_mechanics.py",
+                "passed": true,
+                "notes": "Host C99/C11 with -Werror -pedantic, ARM7TDMI Thumb-1 compile, ROM checks and live libmgba tests, including the new 2x1/2x2 scenarios. Existing mechanic playthroughs still pass."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "35 tests OK, including new class footprint assertions."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc --noEmit and vite build succeed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 332.1,
+            "verdict": "REQUEST_CHANGES",
+            "summary": "The portable C core (`mechanics/multi_tile.c`), FE8 US Thumb-1 hooks, buildfile packing (`tools/build_rom.py`), server validation (`server/classes.py`, `server/projects.py`), and automated/live libmgba tests (`tools/test_mechanics.py`, `server/test_server.py`) are well-engineered, verified against FE8 US disassembly, and pass all four verification commands. Requesting changes for one major Studio UI integration bug: `MapEditorView.ts` caches `data.catalog` without refreshing it on re-entry (and `main.ts` does not await `classesSaved()`), so changing a class footprint in the Class Editor fails to show the updated WxH outline in the Map Editor until a hard page reload, plus a minor bounds-clamping inconsistency when placing multi-tile units near map edges.",
+            "acceptance_checks": [
+              {
+                "criterion": "mechanics/multi_tile.c compiles cleanly as host C99/C11 (-Wall -Wextra -Werror -pedantic) and ARM7TDMI Thumb-1 with empty .data/.bss.",
+                "evidence": "Verified via `python tools/test_mechanics.py`: `test_host()` compiled all 6 mechanics (including `mechanics/multi_tile.c`) under both `-std=c99` and `-std=c11` with `-Wall -Wextra -Werror -pedantic` and zero stderr warnings; `test_thumb()` compiled to ARMv4T Thumb-1 (`Tag_CPU_arch: v4T`, `Thumb-1`) with zero warnings; `compile_mechanics()` in `tools/build_rom.py` checks that `.bad` (`.data*`, `.bss*`, `COMMON`) has size 0 and succeeded.",
+                "passed": true
+              },
+              {
+                "criterion": "tools/build_rom.py packs multi-tile footprints and records hooks in build/hooks.json; vanilla projects without multi-tile units are untouched.",
+                "evidence": "Verified `python tools/build_rom.py` on the default project produced `build/hooks.json` with `\"footprints\": []` and zero `\"kind\": \"footprint\"` hooks. Verified `test_rom_build` asserts all 6 vanilla hook sites retain original bytes when no footprint > 1x1 is configured, while `test_footprint_build` and `test_class_editor_and_battle_sprites` confirm class and unit footprints pack into `MechConfig`, install all 6 hooks (`Hook_RefreshEntityBmMaps`, `Hook_GenerateMovementMap`, `Hook_AddTarget`, `Hook_MakeTargetListForWeapon`, and both `Hook_BattleRange` sites), record them in `hooks.json`, and pass BPS round-trip. Also independently disassembled `0x0802A140..0x0802A2A0` in the clean FE8 US ROM to confirm register liveness and exact Thumb-1 trampoline encoding.",
+                "passed": true
+              },
+              {
+                "criterion": "Live libmgba test confirms a 2x2 unit stamps all 4 tiles in gBmMapUnit, blocks movement on all 4 tiles, appears once in the Attack target list, and can be attacked cleanly.",
+                "evidence": "Verified via `python tools/test_mechanics.py`: `test_footprint_mgba` passed all live libmgba checks for a 2x2 enemy (`giant`) and 2x1 player (`wagon`)—stamping all covered tiles in `gBmMapUnit`, blocking ally movement into all 4 tiles, constraining multi-tile unit movement anchors, listing the 2x2 enemy once (`count == 1`, nearest tile `(6, 7)`) with a 1-2 range javelin, allowing range-1 counterattack, and completing combat cleanly.",
+                "passed": true
+              },
+              {
+                "criterion": "Class Editor exposes Footprint Width/Height (1-3) and Map Editor displays the WxH footprint outline.",
+                "evidence": "`ClassEditorView.ts` adds Footprint Width/Height (1-3) selectors and `MapCanvas.ts`/`MapEditorView.ts` implement WxH outline rendering, covered-tile selection, and dragging. However, `MapEditorView.ts` caches `data.catalog` in `projectsCache` and `refreshTerrain()` never re-fetches `api.getCatalog(data.slug)` (and `studio/src/main.ts` does not await `classesSaved()` in the Map Editor's `ready` promise). Consequently, editing a class's footprint in Class Editor after visiting Map Editor (including via Map Editor's own 'Edit Class ->' button) leaves `MapEditorView` with stale class footprints and no updated WxH outline until a full page reload.",
+                "passed": false
+              },
+              {
+                "criterion": "python tools/build_rom.py, python tools/test_mechanics.py, python server/test_server.py, and npm.cmd --prefix studio run build all pass.",
+                "evidence": "All four commands ran and exited 0: `python tools/build_rom.py` (8792 bytes new data, 11 repointed entries, 8976 byte BPS), `python tools/test_mechanics.py` (all host, Thumb, ROM, and mGBA tests passed), `python server/test_server.py` (35 tests OK), and `npm.cmd --prefix studio run build` (`tsc --noEmit && vite build` succeeded in 1.94s).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "When a user opens the Map Editor, then edits a class's footprint in the Class Editor (e.g. via the Map Editor's 'Edit Class ->' button or the Classes tab) and returns to the Map Editor, `MapEditorView` uses the stale `projectsCache` entry: `refreshTerrain()` only re-fetches tilesets, terrain names, and scripts, never `api.getCatalog(data.slug)`. In addition, `studio/src/main.ts` passes `ready: Promise.all([workspaceReady, terrainsSaved()])` to `renderMapEditor` without awaiting `classesSaved()`, so an in-flight `PUT /classes/:id` can race with Map Editor re-entry. As a result, footprint changes made in the Class Editor do not update the Map Editor's WxH outline or covered-tile selection/dragging until a full browser refresh.",
+                "file": "studio/src/views/MapEditorView.ts",
+                "required_fix": "Refresh `data.catalog` via `api.getCatalog(data.slug)` inside `refreshTerrain()` (or a renamed refresh helper called on cached `loadProject` hits) so class footprint edits immediately take effect without discarding unsaved map edits, and update `studio/src/main.ts` so the Map Editor's `ready` promise awaits `classesSaved()` alongside `workspaceReady` and `terrainsSaved()`.",
+                "severity": "major"
+              },
+              {
+                "description": "In the Map Editor, `placeUnit(cell)` (Unit tool click) and the X/Y coordinate inputs in `unitCard()` allow placing or typing an anchor coordinate at the right/bottom map edge (up to `grid.width - 1` / `grid.height - 1`) without accounting for the unit's `WxH` footprint, whereas `moveDragged()` clamps to `grid.width - width` / `grid.height - height` and `tools/build_rom.py` rejects out-of-bounds footprints at build time.",
+                "file": "studio/src/views/MapEditorView.ts",
+                "required_fix": "Clamp `placeUnit(cell)` and the `coordinate` inputs in `unitCard()` using the unit's `footprintOf(placement)` (`grid.width - width` and `grid.height - height`) so multi-tile units cannot be placed partly off the map.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        },
+        {
+          "attempt": 2,
+          "started_at": "2026-12-29T05:58:07Z",
+          "finished_at": "2026-12-29T06:06:46Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-17/attempt_2",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 232.35,
+            "status": "DONE",
+            "summary": "Multi-tile footprints (1..3 x 1..3) from attempt 1 are in place, both reviewer issues are fixed, and all four required commands pass.\n\n**Fixes in this attempt**\n- **Stale footprints in the Map Editor:** `refreshTerrain()` now also re-fetches the project catalog on every cached re-entry, keeping unsaved map edits. The Map Editor's `ready` promise in `main.ts` now waits for `classesSaved()`, so an in-flight class save can't race the re-fetch.\n- **Placement near map edges:** Unit-tool placement and the X/Y inputs now clamp the anchor so the whole footprint stays on the map. Like the existing 1x1 behavior, neither checks a large footprint for overlap with other units; only dragging does.\n\nI did not check the Studio UI in a browser; it is verified by the TypeScript/Vite build only.\n\n**Known limits, outside this task's scope (unchanged from attempt 1)**\n- Enemy AI and the attack-range and danger-zone display still work from anchor tiles.\n- Scripted moves, reinforcement spawns, Warp, Teleport and Push don't check the whole footprint.\n- A unit whose anchor is hidden in fog is not stamped.\n- The map sprite stays normal size at the anchor tile.\n- With battle animations off, a large unit may be drawn at its closest tile during a fight.\n\nThe working tree also holds changes that aren't part of this task (project JSON, `fe-ui.css`, `server/scripts.py`, the RPGScript files). I left them alone and excluded them from `files_changed`.",
+            "files_changed": [
+              "mechanics/mechanics.h",
+              "mechanics/multi_tile.c",
+              "tools/build_rom.py",
+              "tools/test_mechanics.py",
+              "server/classes.py",
+              "server/projects.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/main.ts",
+              "studio/src/components/MapCanvas.ts",
+              "studio/src/views/ClassEditorView.ts",
+              "studio/src/views/MapEditorView.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Built build/MyHack.gba."
+              },
+              {
+                "command": "python tools/test_mechanics.py",
+                "passed": true,
+                "notes": "All tests passed: host C99/C11, ARM Thumb compile, ROM packing, and live mGBA, including the 2x2 stamping, blocking, single-target and attack cases."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "35 tests OK."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "TypeScript and Vite build succeeded after the fixes."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 286.58,
+            "verdict": "APPROVE",
+            "summary": "Approved. All acceptance criteria for HACK-17 are verified with concrete evidence. The portable C core and GBA Thumb hooks in mechanics/multi_tile.c compile cleanly (C99/C11 -Wall -Wextra -Werror -pedantic and ARMv4T Thumb-1 with empty .data/.bss), Thumb hook sites and BattleGenerate range patches are verified against FE8 disassembly, vanilla projects remain untouched, Attempt 2 fixes (catalog refresh awaiting classesSaved() and anchor edge-clamping on placement/coord edits) are clean, and all four required verification suites (build_rom.py, test_mechanics.py including live libmgba, server/test_server.py, and studio TypeScript/Vite build) pass. Two minor non-blocking Map Editor polish items are noted.",
+            "acceptance_checks": [
+              {
+                "criterion": "mechanics/multi_tile.c compiles cleanly as host C99/C11 (-Wall -Wextra -Werror -pedantic) and ARM7TDMI Thumb-1 with empty .data/.bss.",
+                "evidence": "python tools/test_mechanics.py passed both host C99/C11 (-Wall -Wextra -Werror -pedantic) and ARM7TDMI Thumb builds with zero warnings. Verified directly via arm-vita-eabi-objdump -h build/test/mechanics/multi_tile.o (.text 0x80c, .data 0x0, .bss 0x0) and arm-vita-eabi-readelf -A (Tag_CPU_arch: v4T, Tag_THUMB_ISA_use: Thumb-1). compile_mechanics() in tools/build_rom.py also enforces an empty .bad (.data/.bss/COMMON) section at link time.",
+                "passed": true
+              },
+              {
+                "criterion": "tools/build_rom.py packs multi-tile footprints and records hooks in build/hooks.json; vanilla projects without multi-tile units are untouched.",
+                "evidence": "Verified build/hooks.json from vanilla project/ has mechanics.footprints == [] and zero kind==\"footprint\" entries in custom_hooks, and test_rom_build verifies all vanilla footprint hook bytes are untouched. Verified build/test/mechanics/footprint-build/hooks.json records packed footprints and all 6 kind==\"footprint\" hooks (Hook_RefreshEntityBmMaps, Hook_GenerateMovementMap, Hook_AddTarget, Hook_MakeTargetListForWeapon, and both Hook_BattleRange sites). Disassembled both Hook_BattleRange patch sites (0x0802A164 and 0x0802A228) to confirm valid Thumb veneers and register liveness.",
+                "passed": true
+              },
+              {
+                "criterion": "Live libmgba test confirms a 2x2 unit stamps all 4 tiles in gBmMapUnit, blocks movement on all 4 tiles, appears once in the Attack target list, and can be attacked cleanly.",
+                "evidence": "python tools/test_mechanics.py (test_footprint_mgba) passed live in libmgba: confirmed 2x2 enemy stamps all 4 tiles (5,6)-(6,7) without spillover, blocks Seth on all 4 tiles, 2x1 wagon respects footprint collision/bounds and is selectable from its non-anchor tile, Seth with Javelin sees TARGET_COUNT == 1 at nearest tile (6,7) with range 1, and combat completes cleanly with post-combat unit map and anchor intact.",
+                "passed": true
+              },
+              {
+                "criterion": "Class Editor exposes Footprint Width/Height (1-3) and Map Editor displays the WxH footprint outline.",
+                "evidence": "Inspected studio/src/views/ClassEditorView.ts (Footprint Width/Height 1..3 select controls saving via api.putClass), studio/src/components/MapCanvas.ts (draws WxH translucent fill + outline box, highlighted gold on selection), studio/src/views/MapEditorView.ts (unitCovers/unitsAt click-any-covered-tile selection, drag collision/bounds check, clampAnchor on placement and X/Y inputs, and refreshTerrain re-fetching catalog), and studio/src/main.ts (Map Editor ready awaits classesSaved()). Server validation and catalog overlay verified by server/test_server.py (test_class_editor_and_battle_sprites).",
+                "passed": true
+              },
+              {
+                "criterion": "python tools/build_rom.py, python tools/test_mechanics.py, python server/test_server.py, and npm.cmd --prefix studio run build all pass.",
+                "evidence": "Ran all four commands directly: python tools/build_rom.py exited 0 (built build/MyHack.gba, 8792 bytes new data, 11 repointed entries, 8976-byte patch); python tools/test_mechanics.py exited 0 (all host, Thumb, ROM, and live libmgba tests passed); python server/test_server.py exited 0 (35 tests OK); npm.cmd --prefix studio run build exited 0 (tsc --noEmit && vite build succeeded, 51 modules).",
+                "passed": true
+              }
+            ],
+            "issues": [
+              {
+                "description": "When shrinking a map in MapEditorView.ts resize(), units are filtered using only their top-left anchor (p.x < width && p.y < height) rather than checking the full footprint (p.x + w <= width && p.y + h <= height), so a multi-tile unit near the shrunk edge could partially hang off the map until caught at ROM build time.",
+                "file": "studio/src/views/MapEditorView.ts",
+                "required_fix": "In resize(), check p.x + footprintOf(p)[0] <= width && p.y + footprintOf(p)[1] <= height (or clamp the anchor) for player and wave unit placements.",
+                "severity": "minor"
+              },
+              {
+                "description": "For multi-tile reinforcement units, MapCanvas.ts draws the dashed reinforcement border around only the 1x1 anchor tile (size - 2) instead of the full WxH footprint.",
+                "file": "studio/src/components/MapCanvas.ts",
+                "required_fix": "Use width * size - 2 and height * size - 2 in the dashed reinforcement strokeRect call.",
+                "severity": "minor"
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 2087.47
+    },
+    {
+      "id": "HACK-18",
+      "phase": "Phase 3: Sprite & Asset Pipelines",
+      "title": "Giant Map Sprites (up to 64x64) Aseprite Pipeline & GBA OAM Renderer",
+      "description": "Extend the Map Sprite pipeline and GBA OAM renderer to support Giant Map Sprites (48x48 and 64x64 — up to 3x3 / 4x4 tiles, ideal for multi-tile bosses and wagons from HACK-17):\n\n1. **Giant Sprite Asset Format & Encoder (`tools/fe8_gfx.py`, `server/assets.py`, `server/app.py`, `tools/build_rom.py`):**\n   - Support `size: 3` (48x48, 3-frame standing sheet 48x144) and `size: 4` (64x64, 3-frame standing sheet 64x192) as indexed 16-color PNGs (`PLTE` + `tRNS`) in `projects/<slug>/sprites.json`.\n   - Allow creating/importing/exporting/editing giant standing map sprites in Aseprite (with automatic 16-color FE8 unit faction palette support: player/enemy/npc) and serving animated previews in Studio.\n   - Pack giant sprite 4bpp tile data (LZ77-compressed) and metadata table into free ROM space in `tools/build_rom.py` without overflowing FE8's standard `gSMSGfxBuffer`.\n2. **GBA Giant Map Sprite OAM Hook (`mechanics/giant_sprite.c`, `mechanics/mechanics.h`):**\n   - Hook `PutUnitSpritesOam` (and sprite VRAM upload) so any unit whose class/sprite uses a giant sprite (`48x48` or `64x64`) uploads its current animation frame into a dedicated safe OBJ VRAM region (e.g. upper free OBJ VRAM tiles that do not collide with standard SMS, MU, or `fe8_features` overlay tiles) and pushes a GBA `64x64` OBJ (or tiled 32x32 OBJs) via `CallARM_PushToSecondaryOAM` anchored cleanly over the unit's `W x H` footprint with the unit's faction palette.\n   - When no giant sprites are used in a project, hooks are inactive and gameplay is 100% vanilla.\n3. **Studio UI (`studio/src/views/AssetsView.ts`, `studio/src/views/MapEditorView.ts`, `studio/src/components/MapCanvas.ts`):**\n   - In **Portraits & Sprites → Map Sprites**, add `48×48` and `64×64` size options in Import/New Giant Sprite and animate them cleanly in the Map Sprite Modal.\n   - In **MapCanvas**, anchor giant sprites cleanly over their `W x H` footprint.\n4. **Automated & Live libmgba Verification (`tools/test_mechanics.py`):**\n   - Verify indexed PNG encode/decode round-trip for 48x48 and 64x64 standing sheets.\n   - Live libmgba test with a 2x2 unit using a custom 64x64 giant sprite verifying the custom 4bpp tiles reach OBJ VRAM, OAM entries are emitted with the correct faction palette and coordinates, and screenshots show no sprite corruption.",
+      "depends_on": [
+        "HACK-17"
+      ],
+      "target_files": [
+        "mechanics/mechanics.h",
+        "mechanics/giant_sprite.c",
+        "tools/fe8_gfx.py",
+        "tools/build_rom.py",
+        "tools/test_mechanics.py",
+        "server/assets.py",
+        "server/app.py",
+        "server/test_server.py",
+        "studio/src/api.ts",
+        "studio/src/views/AssetsView.ts",
+        "studio/src/components/MapCanvas.ts"
+      ],
+      "acceptance_criteria": [
+        "48x48 and 64x64 3-frame standing map sprites export/import as indexed 16-color PNGs and preview cleanly in Portraits & Sprites.",
+        "mechanics/giant_sprite.c compiles cleanly as host C99/C11 (-Wall -Wextra -Werror -pedantic) and ARM7TDMI Thumb-1 with empty .data/.bss.",
+        "Live libmgba test confirms a 64x64 giant map sprite renders cleanly in OBJ VRAM / OAM with the right faction palette and zero corruption of normal units or UI.",
+        "python tools/build_rom.py, python tools/test_mechanics.py, python server/test_server.py, and npm.cmd --prefix studio run build all pass."
+      ],
+      "verification_commands": [
+        "python tools/build_rom.py",
+        "python tools/test_mechanics.py",
+        "python server/test_server.py",
+        "npm.cmd --prefix studio run build"
+      ],
+      "model_recommendations": {
+        "implementor": "competent",
+        "reviewer": "smart",
+        "rationale": "64x64 GBA OBJ VRAM streaming & OAM hook, Aseprite sprite pipeline extension, and live libmgba verification."
+      },
+      "max_attempts": 2,
+      "status": "pending",
+      "attempts": 0,
+      "blocked_reason": null,
+      "history": []
     }
   ]
 }

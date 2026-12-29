@@ -313,12 +313,14 @@ def command(cmd, sub=0, arg=0, words=()):
 
 MECH_DIR = ROOT / "mechanics"
 MECH_SOURCES = ("counter_rule.c", "rankless_weapon.c", "teleporter.c", "push_blocks.c",
-                "intercept_trigger.c")
+                "intercept_trigger.c", "multi_tile.c")
 MECH_CFLAGS = ("-std=gnu99", "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork", "-mfloat-abi=soft",
                "-Os", "-ffreestanding", "-fno-builtin", "-fno-jump-tables", "-fno-common",
                "-fno-tree-loop-distribute-patterns", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror")
 MECH_MAX_TELEPORTERS = MECH_MAX_BLOCKS = MECH_MAX_PLATES = 32
 MECH_MAX_INTERCEPTS = 32
+MECH_MAX_FOOTPRINTS = 32
+MECH_MAX_FOOTPRINT_SIZE = 3
 MECH_NO_CHAPTER = 0xFF
 MECH_COUNTER_ANY = 0xFFFFFFFF
 RANKLESS_TYPE = 0x0D  # no vanilla item has it
@@ -343,6 +345,20 @@ MECH_HOOKS = (
 INTERCEPT_HOOKS = (
     ("Hook_PlayerPhaseDisplayUnitMovement", 0x59ABA4, 0x1D624),
     ("Hook_PlayerPhaseApplyUnitMovement", 0x59ABBC, 0x1D470),
+)
+# Multi-tile units: (hook, vanilla function it replaces, vanilla bytes). Installed only when
+# a class or unit has a footprint larger than 1x1.
+FOOTPRINT_HOOKS = (
+    ("Hook_RefreshEntityBmMaps", 0x1A1F4, "00b50e4800680021"),
+    ("Hook_GenerateMovementMap", 0x1A4EC, "f0b5474680b4051c0f1c054905484860"),
+    ("Hook_AddTarget", 0x4F8BC, "70b5464640b4114ca046114e35686c00"),
+    ("Hook_MakeTargetListForWeapon", 0x251B4, "70b5464640b48846"),
+)
+# The inline anchor distance of BattleGenerateSimulationInternal and BattleGenerateRealInternal:
+# (offset, bytes replaced, offset execution resumes at). Each ends before its literal pool.
+FOOTPRINT_RANGE_SITES = (
+    (0x2A164, "0a4c1022b25610203856111a002900da", 0x2A19A),
+    (0x2A228, "84461022aa5610202056111a002900da", 0x2A260),
 )
 UNIT_MENU_ITEMS, UNIT_MENU_DEF, MENU_ITEM_SIZE = 0x59CA34, 0x59D1F0, 0x24
 MENU_COMMANDS = (("Portal", "Mech_Warp"), ("Push N", "Mech_PushNorth"), ("Push E", "Mech_PushEast"),
@@ -485,6 +501,11 @@ def pack_mech_config(config):
             f"at most {MECH_MAX_INTERCEPTS} stopOnEntry triggers per campaign")
     out += bytes([len(intercepts)]) + b"".join(struct.pack("<6B", *entry) for entry in intercepts)
     out += bytes(6 * (MECH_MAX_INTERCEPTS - len(intercepts)))
+    footprints = config.get("footprints", [])
+    require(len(footprints) <= MECH_MAX_FOOTPRINTS,
+            f"at most {MECH_MAX_FOOTPRINTS} multi-tile footprint entries")
+    out += bytes([len(footprints)]) + b"".join(struct.pack("<4B", *entry) for entry in footprints)
+    out += bytes(4 * (MECH_MAX_FOOTPRINTS - len(footprints)))
     out += bytes(-len(out) % 4)
     return bytes(out)
 
@@ -500,8 +521,9 @@ class Mechanics:
         self.size = len(code)
         self.config = {"counter_types": MECH_COUNTER_ANY, "counter_items": [], "rankless_type": RANKLESS_TYPE,
                        "rankless_name": "Arcane", "teleporters": [], "blocks": [], "plates": [],
-                       "intercepts": []}
+                       "intercepts": [], "footprints": []}
         self.rankless_items = []
+        self.footprints = []  # footprint_table(), known before the chapters are built
         self.destructibles = []
         self.hooks = []
         self._settings(campaign.get("mechanics") or {}, items)
@@ -610,6 +632,35 @@ class Mechanics:
             self.hooks.append({"name": name, "kind": "proc", "address": GBA + slot,
                                "target": target, "original": original})
 
+    def install_footprints(self):
+        """Hook the unit map, movement, targeting and battle range for multi-tile units."""
+        if not self.footprints:
+            return
+        self.config["footprints"] = self.footprints
+        rom = self.rom
+
+        def patch(name, offset, vanilla, code):
+            expected = bytes.fromhex(vanilla)
+            require(rom.base[offset:offset + len(expected)] == expected,
+                    f"{name}: unexpected code at {offset:#x}")
+            require(rom.data[offset:offset + len(expected)] == expected,
+                    f"{name}: {offset:#x} is already patched")
+            rom.data[offset:offset + len(code)] = code
+            self.hooks.append({"name": name, "kind": "footprint", "address": GBA + offset,
+                               "target": self.thumb(name), "original": vanilla})
+
+        for name, offset, vanilla in FOOTPRINT_HOOKS:
+            target = self.thumb(name)
+            code = (struct.pack("<2HI", 0x4B00, 0x4718, target) if len(vanilla) == 16 else
+                    struct.pack("<6HI", 0xB408, 0x4B02, 0x469C, 0xBC08, 0x4760, 0x46C0, target))
+            patch(name, offset, vanilla, code)
+        for offset, vanilla, resume in FOOTPRINT_RANGE_SITES:
+            # bl veneer; b resume; nop; veneer: ldr r3, [pc, #0]; bx r3; .word helper
+            branch = 0xE000 | (resume - (offset + 8)) // 2
+            code = struct.pack("<6HI", 0xF000, 0xF802, branch, 0x46C0, 0x4B00, 0x4718,
+                               self.thumb("Hook_BattleRange"))
+            patch("Hook_BattleRange", offset, vanilla, code)
+
     def remap_chapter(self, source, target):
         """quick_boot copied chapter slot `source` over `target`."""
         for name in ("teleporters", "blocks", "plates", "intercepts"):
@@ -637,6 +688,8 @@ class Mechanics:
                 "pressure_plates": [dict(zip(("rom_chapter", "x", "y", "flag"), e))
                                     for e in self.config["plates"]],
                 "destructibles": self.destructibles,
+                "footprints": [dict(zip(("character", "class", "width", "height"), e))
+                               for e in self.config["footprints"]],
                 "intercepts": [dict(zip(("rom_chapter", "x1", "y1", "x2", "y2", "flag"), e))
                                for e in self.config["intercepts"]]}
 
@@ -803,6 +856,9 @@ class Chapter:
             require(place["unit"] in self.units, f"{self.name}: unknown unit {place['unit']!r}")
             unit = self.units[place["unit"]]
             self.check_tile(place["x"], place["y"])
+            if self.mechanics is not None:
+                width, height = unit_footprint(self.mechanics.footprints, unit)
+                self.check_tile(place["x"] + width - 1, place["y"] + height - 1)
             items = [self.items[i]["id"] for i in unit.get("items", [])]
             require(all(i < 0xBD for i in items),
                     f"{self.name}: unit {place['unit']!r} carries a net-new item, which is not compiled yet")
@@ -951,6 +1007,9 @@ class Chapter:
         context.flags = dict(self.flags)
         context.waves = {"player", *self.data.get("waves", {})}
         context.map_size = (self.data["map"]["width"], self.data["map"]["height"])
+        for mk in self.data["map"].get("markers", []):
+            if isinstance(mk, dict) and isinstance(mk.get("name"), str) and isinstance(mk.get("x"), int) and isinstance(mk.get("y"), int):
+                context.markers[mk["name"].strip().lower()] = (mk["x"], mk["y"])
         self.compiler = rpgscript_fe8.Compiler(context, helpers, self)
         self.scene_scripts = {("opening" if s.trigger == "load" else s.name): s for s in own}
         require(len(self.scene_scripts) == len(own), f"{self.name}: two #load@ or opening scripts")
@@ -964,6 +1023,9 @@ class Chapter:
 
     def message(self, raw):
         return self.scenes.message(raw)
+
+    def take_item_asmc(self):
+        return self.scenes.take_item_asmc()
 
     def build(self):
         rom = self.rom
@@ -1143,6 +1205,19 @@ class Scenes:
                              self.rom.alloc(huffman_encode(self.codes, raw + b"\0")))
             self.messages[raw] = msg
         return self.messages[raw]
+
+    def take_item_asmc(self):
+        """Position-independent Thumb-1 ASMC: removes first item matching slot 3 from unit in slot 1."""
+        addr = getattr(self, "_take_item_asmc", None)
+        if addr is None:
+            blob = bytes.fromhex(
+                "18470f4b30b518680e4bfff7f9ff00280ed00500ff2400210b4b1b681e352340"
+                "4a00aa5a22409a4205d1084bfff7e8ff30bc01bc004701310529f1d1f8e7c046"
+                "bc0400039d820108c404000385940108"
+            )
+            addr = (self.rom.alloc(blob) + 2) | 1  # entry point after 2-byte _bx_r3 veneer
+            self._take_item_asmc = addr
+        return addr
 
     def check(self, compiler):
         errors = [str(d) for d in compiler.diagnostics if d.severity == "error"]
@@ -1550,6 +1625,54 @@ def build_characters(rom, project, used_messages):
             struct.pack_into("<I", rom.data, record + 0x28, entry["attributes"])
         built.append(cid)
     return {"characters": built, "messages": messages}
+
+
+def parse_footprint(value, label):
+    require(isinstance(value, list) and len(value) == 2
+            and all(type(n) is int and 1 <= n <= MECH_MAX_FOOTPRINT_SIZE for n in value),
+            f"{label}: footprint must be [width, height], each 1..{MECH_MAX_FOOTPRINT_SIZE}")
+    return tuple(value)
+
+
+def unit_footprint(entries, unit):
+    """(width, height) of a unit template under footprint_table entries."""
+    size = (1, 1)
+    for character, class_id, width, height in entries:
+        if class_id == unit.get("class") and character in (0, unit.get("character")):
+            size = (width, height)
+            if character:
+                break
+    return size
+
+
+def footprint_table(project, units):
+    """Footprints of classes.json and units.json as (character, class, width, height) entries.
+
+    Character 0 covers a whole class. A unit template that differs from its class gets its
+    own entry, so templates sharing a character and class must agree. Empty when every unit
+    is 1x1, which leaves the game untouched.
+    """
+    classes = {}
+    path = project / "classes.json"
+    if path.is_file():
+        for key, entry in read_json(path).get("classes", {}).items():
+            if "footprint" in entry:
+                require(str(key).isdigit() and 1 <= int(key) <= CLASS_COUNT, f"classes.json: bad class {key!r}")
+                classes[int(key)] = parse_footprint(entry["footprint"], f"class {key}")
+    templates = {}
+    for key, unit in sorted(units.items()):
+        pair = (unit.get("character"), unit.get("class"))
+        if not all(type(n) is int and 0 < n < 256 for n in pair):
+            require("footprint" not in unit, f"unit {key}: a footprint needs a character and class")
+            continue
+        size = (parse_footprint(unit["footprint"], f"unit {key}") if "footprint" in unit
+                else classes.get(pair[1], (1, 1)))
+        require(templates.setdefault(pair, (size, key))[0] == size,
+                f"units {templates[pair][1]} and {key} share a character and class but not a footprint")
+    entries = [(0, class_id, *size) for class_id, size in sorted(classes.items()) if size != (1, 1)]
+    entries += [(character, class_id, *size) for (character, class_id), (size, _) in sorted(templates.items())
+                if size != classes.get(class_id, (1, 1))]
+    return entries if any(w > 1 or h > 1 for *_, w, h in entries) else []
 
 
 def assign_battle_anims(rom, project, record, assigned, label):
@@ -2092,6 +2215,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     custom_sprites = build_sprites(rom, project)
     custom_moving_sprites = build_moving_sprites(rom, project)
     mechanics = Mechanics(rom, campaign, items)
+    mechanics.footprints = footprint_table(project, units)
     custom_icons = build_item_icons(rom, project)  # after Mechanics, which draws into the sheet
 
     scenes = None
@@ -2124,6 +2248,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         chapters[chapter_id] = chapter.build()
 
     mechanics.install_intercept()
+    mechanics.install_footprints()
     enabled_features = build_features(rom, campaign)
     mechanics.write_config()
     # Last: it copies the asset table with everything the steps above repointed. The native

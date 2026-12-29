@@ -28,7 +28,7 @@ export interface WorkspaceState {
 export interface Catalog {
   items: Array<{ id: number; name?: string; uses?: number }>;
   characters: Array<{ id: number; name: string; portraitId: number }>;
-  classes: Array<{ id: number; name: string; spriteId: number }>;
+  classes: Array<{ id: number; name: string; spriteId: number; footprint?: [number, number] }>;
   portraits: Array<{ id: number }>;
   sprites: Array<{ id: number }>;
   tilesets: Array<TilesetInfo>;
@@ -68,6 +68,8 @@ export interface UnitTemplate {
   itemUses?: Record<string, number>;
   portrait?: number;
   ai?: number[];
+  /** [width, height] in tiles (1..3) for a multi-tile unit; defaults to the class's. */
+  footprint?: [number, number];
 }
 
 export interface UnitsFile {
@@ -268,6 +270,8 @@ export interface ScriptCatalog {
   flags: string[];
   globalFlags: string[];
   chapters: string[];
+  markers?: Array<{ name: string; x: number; y: number }>;
+  items?: string[];
   helpers: string[];
 }
 
@@ -336,6 +340,8 @@ export interface ClassFields {
   promoGains: { hp: number; pow: number; skl: number; spd: number; def: number; res: number };
   attributes: number;
   weaponRanks: number[];
+  /** [width, height] in map tiles, 1..3 each. */
+  footprint: [number, number];
 }
 
 export interface ClassDoc extends ClassFields {

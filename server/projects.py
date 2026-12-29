@@ -676,6 +676,8 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
                             cls[group] = {**cls.get(group, {}), **ov[group]}
                     if "weaponRanks" in ov:
                         cls["weaponRanks"] = list(ov["weaponRanks"])
+                    if "footprint" in ov:
+                        cls["footprint"] = list(ov["footprint"])
                     cls["source"] = "override"
             units = read_json(directory / "units.json", {}).get("units", {})
             result["units"] = [{**unit, "key": key, "source": "project"} for key, unit in units.items()]

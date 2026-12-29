@@ -1079,6 +1079,20 @@ assert.equal(grown.tiles[21], 80);
         rom_bytes = (self.dir / "class-test" / "build" / "MyHack.gba").read_bytes()
         rec = build_rom.CLASS_TABLE + (15 - 1) * build_rom.CLASS_SIZE
         self.assertEqual(rom_bytes[rec + 0x12], 6)  # base Mov
+        self.assertEqual(hooks["mechanics"]["footprints"], [])
+
+        # A class footprint reaches the class catalog, the editor catalog and the ROM.
+        for bad in ([4, 1], [0, 2], [2], "2x2"):
+            self.ok("PUT", "/api/projects/class-test/classes/15", {"footprint": bad}, 400)
+        updated = self.ok("PUT", "/api/projects/class-test/classes/15", {"footprint": [2, 2]})
+        self.assertEqual(updated["footprint"], [2, 2])
+        catalog = self.ok("GET", "/api/projects/class-test/catalog")
+        self.assertEqual(next(c for c in catalog["classes"] if c["id"] == 15)["footprint"], [2, 2])
+        self.ok("POST", "/api/projects/class-test/build", {})
+        hooks = json.loads((self.dir / "class-test" / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(hooks["mechanics"]["footprints"],
+                         [{"character": 0, "class": 15, "width": 2, "height": 2}])
+        self.assertTrue(any(h["kind"] == "footprint" for h in hooks["custom_hooks"]))
 
         reset = self.ok("DELETE", "/api/projects/class-test/classes/15")
         self.assertEqual(reset["status"], "vanilla")

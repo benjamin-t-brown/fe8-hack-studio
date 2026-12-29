@@ -691,7 +691,7 @@ const views: Array<{ id: string; label: string; render: () => HTMLElement }> = [
     render: () =>
       renderMapEditor({
         slug: activeSlug,
-        ready: Promise.all([workspaceReady, terrainsSaved()]),
+        ready: Promise.all([workspaceReady, terrainsSaved(), classesSaved()]),
         workspace: () => workspace,
         saveState,
         editClass,

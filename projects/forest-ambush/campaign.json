@@ -9,13 +9,12 @@
   ],
   "features": {
     "defaultFastConfig": true,
-    "defaultDetailedForecast": true,
-    "stationaryMapBattleBanner": true,
     "uiPolish": true,
     "dangerZone": true,
     "supportHearts": true,
     "enemyPhaseSkip": true,
     "mapHpBars": true,
-    "growthDisplay": true
+    "growthDisplay": true,
+    "mapBattleStats": true
   }
 }

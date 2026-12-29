@@ -122,5 +122,7 @@ class ScriptMixin:
             "flags": sorted(context.flags),
             "globalFlags": sorted(context.global_flags),
             "chapters": list(context.chapters),
+            "markers": [{"name": k, "x": xy[0], "y": xy[1]} for k, xy in sorted(context.markers.items())],
+            "items": sorted(context.items),
             "helpers": sorted({s.name for s in library}),
         }

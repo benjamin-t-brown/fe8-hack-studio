@@ -74,6 +74,11 @@ interface Spot {
   x: number;
   y: number;
 }
+interface Marker {
+  name: string;
+  x: number;
+  y: number;
+}
 interface Teleporter {
   a: Spot;
   b: Spot;
@@ -86,6 +91,7 @@ interface MapDoc extends EncodedGrid, Entities {
   floors?: Array<EncodedGrid & { name: string }>;
   teleporters?: Teleporter[];
   pushBlocks?: Spot[];
+  markers?: Marker[];
 }
 interface ChapterDoc extends Entities {
   id: string;
@@ -113,6 +119,7 @@ interface Edit {
   scripts: Record<string, ScriptStep[]>;
   teleporters: Teleporter[];
   blocks: Spot[];
+  markers: Marker[];
 }
 interface MapSession {
   id: string;
@@ -139,7 +146,7 @@ interface ProjectData {
   buildError: string | null;
 }
 
-type Tool = "select" | "brush" | "rect" | "fill" | "pick" | "unit" | "trigger" | "portal" | "block";
+type Tool = "select" | "brush" | "rect" | "fill" | "pick" | "unit" | "trigger" | "marker" | "portal" | "block";
 const TOOLS: Array<{ id: Tool; icon: IconName; title: string; shortcut?: string }> = [
   { id: "select", icon: "select", title: "Select / move units (M)", shortcut: "m" },
   { id: "brush", icon: "brush", title: "Brush (B)", shortcut: "b" },
@@ -148,6 +155,7 @@ const TOOLS: Array<{ id: Tool; icon: IconName; title: string; shortcut?: string 
   { id: "pick", icon: "pick", title: "Eyedropper (K)", shortcut: "k" },
   { id: "unit", icon: "unit", title: "Unit (right-click removes) (U)", shortcut: "u" },
   { id: "trigger", icon: "trigger", title: "Trigger (drag an AREA; right-click removes)" },
+  { id: "marker", icon: "rename", title: "Marker (click tile to place/rename; right-click removes) (N)", shortcut: "n" },
   { id: "portal", icon: "portal", title: "Teleporter (click two pads) (P)", shortcut: "p" },
   { id: "block", icon: "block", title: "Push Block" },
 ];
@@ -238,13 +246,15 @@ async function loadProject(slug: string): Promise<ProjectData> {
   return data;
 }
 
-/** Pick up terrain and brush edits made in the Terrains & Tilesets app, keeping unsaved map edits. */
+/** Pick up catalog (class footprints), terrain and brush edits made in other apps, keeping unsaved map edits. */
 async function refreshTerrain(data: ProjectData): Promise<void> {
-  const [tilesets, terrainNames, scripts] = await Promise.all([
+  const [catalog, tilesets, terrainNames, scripts] = await Promise.all([
+    api.getCatalog(data.slug),
     api.getProjectTilesets(data.slug),
     api.getTerrainNames(data.slug),
     api.listScripts(data.slug),
   ]);
+  data.catalog = catalog;
   data.tilesets = tilesets;
   data.terrainNames = terrainNames;
   data.scriptFunctions = scripts.functions ?? [];
@@ -295,6 +305,7 @@ async function openMap(data: ProjectData, id: string): Promise<MapSession> {
     scripts: host.scripts ?? {},
     teleporters: doc.teleporters ?? [],
     blocks: doc.pushBlocks ?? [],
+    markers: doc.markers ?? [],
   });
   data.map = { id, doc, chapter, edit, saved: snapshot(edit), undo: [], redo: [] };
   data.buildError = null;
@@ -316,6 +327,7 @@ async function saveMap(data: ProjectData): Promise<void> {
     floors: upper.map((f) => ({ name: f.name, ...encodeGrid(f.grid, f.legend) })),
     teleporters: edit.teleporters,
     pushBlocks: edit.blocks,
+    markers: edit.markers,
   };
   const entities: Entities = {
     units: { ...(map.chapter ?? map.doc).units, player: edit.player },
@@ -434,6 +446,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let inspector: "Selection" | "Units" | "Waves" | "Triggers" | "Meta" = "Selection";
   let showGrid = true;
   let showTriggers = true;
+  let showMarkers = true;
   let showTerrain = false;
   let showUnitNames = false;
   let selected: Cell | null = null;
@@ -448,6 +461,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   let anchor: Cell | null = null;
   let preview: Rect | null = null;
   let dragged: Placement | null = null;
+  let grab: Cell = { x: 0, y: 0 }; // tile of the dragged unit under the pointer, from its anchor
   let stroke: string | null = null;
   let sheetScroll = savedView.sheetScroll;
   let sheetScrollX = savedView.sheetScrollX;
@@ -477,12 +491,38 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   // ----- Units -----
   const groups = () => ["player", ...Object.keys(edit().waves)];
   const groupList = (name: string) => (name === "player" ? edit().player : edit().waves[name]);
+  const footprintOf = (p: Placement): [number, number] => {
+    const unit = data.units.units[p.unit];
+    return unit?.footprint ?? data.catalog.classes.find((c) => c.id === unit?.class)?.footprint ?? [1, 1];
+  };
+  const unitCovers = (p: Placement, cell: Cell) => {
+    const [width, height] = footprintOf(p);
+    return cell.x >= p.x && cell.y >= p.y && cell.x < p.x + width && cell.y < p.y + height;
+  };
+  /** `value` as an anchor coordinate that keeps `size` tiles inside a map edge of `length`. */
+  const clampAnchor = (value: number, size: number, length: number) => Math.max(0, Math.min(value, length - size));
+  /** Units covering a tile, the ones anchored on it first. */
   const unitsAt = (cell: Cell) =>
     floorIndex !== 0
       ? []
       : groups()
           .filter((g) => !hiddenWaves.has(g))
-          .flatMap((g) => groupList(g).filter((p) => p.x === cell.x && p.y === cell.y).map((p) => ({ group: g, p })));
+          .flatMap((g) => groupList(g).filter((p) => unitCovers(p, cell)).map((p) => ({ group: g, p })))
+          .sort((a, b) => Number(b.p.x === cell.x && b.p.y === cell.y) - Number(a.p.x === cell.x && a.p.y === cell.y));
+  /** Drag a unit so the grabbed tile follows the pointer, if its whole footprint fits there. */
+  const moveDragged = (p: Placement, cell: Cell) => {
+    const x = cell.x - grab.x;
+    const y = cell.y - grab.y;
+    const [width, height] = footprintOf(p);
+    const { grid } = floor();
+    if (x < 0 || y < 0 || x + width > grid.width || y + height > grid.height) return;
+    for (let dy = 0; dy < height; dy++)
+      for (let dx = 0; dx < width; dx++)
+        if (unitsAt({ x: x + dx, y: y + dy }).some((other) => other.p !== p)) return;
+    p.x = x;
+    p.y = y;
+    selected = cell;
+  };
   const factionOf = (g: string, p: Placement): "player" | "enemy" | "npc" =>
     p.faction ?? data.units.units[p.unit]?.faction ?? (g === "player" ? "player" : "enemy");
   const waveFactionOf = (g: string): "player" | "enemy" | "npc" => {
@@ -613,6 +653,9 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     }
     if (!groupList(group)) group = "player";
     const placement: Placement = { unit: template, x: cell.x, y: cell.y };
+    const [width, height] = footprintOf(placement);
+    placement.x = clampAnchor(cell.x, width, floor().grid.width);
+    placement.y = clampAnchor(cell.y, height, floor().grid.height);
     const wf = waveFactionOf(group);
     if (group !== "player" && wf !== "enemy") placement.faction = wf;
     groupList(group).push(placement);
@@ -665,6 +708,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         selected = cell;
         inspector = "Selection";
         dragged = unitsAt(cell)[0]?.p ?? null;
+        grab = dragged ? { x: cell.x - dragged.x, y: cell.y - dragged.y } : { x: 0, y: 0 };
         selectedTrigger = floorIndex === 0 ? edit().triggers.findIndex((t) => covers(t, cell)) : -1;
       } else if (tool === "brush") {
         paint([[cell.x, cell.y]]);
@@ -685,6 +729,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
           if (!here) placeUnit(cell);
           selected = cell;
           dragged = here?.p ?? null;
+          grab = here ? { x: cell.x - here.p.x, y: cell.y - here.p.y } : { x: 0, y: 0 };
         }
       } else if (tool === "trigger") {
         if (button === 2) {
@@ -693,6 +738,42 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         } else {
           anchor = cell;
           preview = { x1: cell.x, y1: cell.y, x2: cell.x, y2: cell.y };
+        }
+      } else if (tool === "marker") {
+        if (button === 2) {
+          edit().markers = edit().markers.filter((m) => !(m.x === cell.x && m.y === cell.y));
+        } else {
+          const existing = edit().markers.find((m) => m.x === cell.x && m.y === cell.y);
+          let n = 1;
+          while (edit().markers.some((m) => m.name === `marker${n}`)) n++;
+          const nameInput = input(existing ? existing.name : `marker${n}`);
+          showConfirmModal(
+            existing ? `Rename Marker (${cell.x}, ${cell.y})` : `Place Marker at (${cell.x}, ${cell.y})`,
+            [
+              el("p", { style: "margin: 0 0 8px;" }, "Use this name in RPGScript instead of (x, y) — e.g. +moveUnit(orion, alley) or +camera(cart)."),
+              field("Marker name (a-z, 0-9, _)", nameInput),
+            ],
+            {
+              onOkay: () => {
+                const clean = nameInput.value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_");
+                if (!clean || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(clean)) {
+                  showToast("Marker name must start with a letter or number", "danger");
+                  return;
+                }
+                if (edit().markers.some((m) => m !== existing && m.name === clean)) {
+                  showToast(`Marker "${clean}" already exists on this map`, "danger");
+                  return;
+                }
+                mutate(() => {
+                  if (existing) existing.name = clean;
+                  else edit().markers.push({ name: clean, x: cell.x, y: cell.y });
+                  selected = cell;
+                });
+              },
+            },
+          );
+          nameInput.select();
+          stroke = null;
         }
       } else if (tool === "portal") {
         const existing = edit().teleporters.findIndex((t) => spotAt(t.a, cell) || spotAt(t.b, cell));
@@ -723,10 +804,8 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         };
       } else if (tool === "brush" && stroke !== null) {
         paint([[cell.x, cell.y]]);
-      } else if (dragged && !unitsAt(cell).length) {
-        dragged.x = cell.x;
-        dragged.y = cell.y;
-        selected = cell;
+      } else if (dragged) {
+        moveDragged(dragged, cell);
       }
     },
     hover: (cell) => {
@@ -844,6 +923,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       zoom,
       showGrid,
       showTriggers,
+      showMarkers,
       showTerrain,
       showUnitNames,
       animation: currentAnimation(),
@@ -861,7 +941,9 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
                   enemy: fac === "enemy",
                   faction: fac,
                   reinforcement: isReinforcementGroup(g),
-                  selected: selected?.x === p.x && selected.y === p.y,
+                  selected: selected !== null && unitCovers(p, selected),
+                  width: footprintOf(p)[0],
+                  height: footprintOf(p)[1],
                 };
               }),
             )
@@ -877,6 +959,14 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         ? edit().triggers.flatMap((t, i) =>
             t.type === "switch" && !hiddenTriggers.has(i) ? [{ x: t.x!, y: t.y!, selected: i === selectedTrigger }] : [],
           )
+        : [],
+      markers: onGround
+        ? edit().markers.map((m) => ({
+            x: m.x,
+            y: m.y,
+            name: m.name,
+            selected: selected?.x === m.x && selected.y === m.y,
+          }))
         : [],
       teleporters: [
         ...edit().teleporters.flatMap((t, i) => [t.a, t.b].filter((s) => s.floor === floorIndex).map((s) => ({ ...s, pair: i + 1 }))),
@@ -976,6 +1066,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       el("span", { style: "width: 8px;" }),
       overlay("Grid (G)", showGrid, () => ((showGrid = !showGrid), draw())),
       overlay("Triggers", showTriggers, () => ((showTriggers = !showTriggers), draw())),
+      overlay("Markers", showMarkers, () => ((showMarkers = !showMarkers), draw())),
       overlay("Terrain (T)", showTerrain, () => ((showTerrain = !showTerrain), draw())),
       overlay("Animate Tiles", animate, () => {
         animate = !animate;
@@ -1224,14 +1315,15 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     const hasBonuses = Boolean(placement.bonuses && Object.values(placement.bonuses).some((v) => v && v !== 0));
     const unitKey = `${name}:${index}`;
     const isExpanded = autoExpand || expandedUnits.has(unitKey);
-    const isAtCursor = selected?.x === placement.x && selected?.y === placement.y;
+    const isAtCursor = selected !== null && unitCovers(placement, selected);
 
     const coordinate = (axis: "x" | "y") => {
       const node = input(
         placement[axis],
         (v) => {
-          const limit = (axis === "x" ? edit().floors[0].grid.width : edit().floors[0].grid.height) - 1;
-          const next = Math.min(limit, Math.max(0, Math.round(Number(v)) || 0));
+          const side = axis === "x" ? 0 : 1;
+          const { grid } = edit().floors[0];
+          const next = clampAnchor(Math.round(Number(v)) || 0, footprintOf(placement)[side], side ? grid.height : grid.width);
           mutate(() => {
             placement[axis] = next;
             selected = { x: placement.x, y: placement.y };
@@ -1915,6 +2007,30 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
         }),
       ),
       ...edit().triggers.map((t) => triggerRow(t)),
+      el("div", { class: "fe-label" }, "Markers (named coordinates for RPGScript)"),
+      ...(edit().markers.length
+        ? edit().markers.map((m, i) =>
+            el(
+              "div",
+              { class: "fe-script-step", style: "gap: 6px; align-items: center;" },
+              el(
+                "button",
+                {
+                  type: "button",
+                  class: "fe-btn fe-btn--icon",
+                  title: "Select marker on map",
+                  onClick: () => {
+                    selected = { x: m.x, y: m.y };
+                    renderAll();
+                  },
+                },
+                `(${m.x},${m.y})`,
+              ),
+              el("strong", { style: "flex: 1; font-size: 13px; color: var(--fe-saphryn);" }, m.name),
+              removeButton(() => mutate(() => edit().markers.splice(i, 1))),
+            ),
+          )
+        : [note("Use the Marker tool (N) to place named coordinates on the map.")]),
       el("div", { class: "fe-label" }, "Teleporters & push blocks"),
       ...edit().teleporters.map((t, i) =>
         el(

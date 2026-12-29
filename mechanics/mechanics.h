@@ -16,6 +16,8 @@
 #define MECH_MAX_BLOCKS 32
 #define MECH_MAX_PLATES 32
 #define MECH_MAX_INTERCEPTS 32
+#define MECH_MAX_FOOTPRINTS 32
+#define MECH_MAX_FOOTPRINT_SIZE 3
 #define MECH_NAME_SIZE 16
 #define MECH_RANKLESS_TYPE 0x0D /* first FE8 item type with no vanilla item */
 #define MECH_COUNTER_ANY 0xFFFFFFFFu
@@ -31,6 +33,9 @@ struct MechPlate { uint8_t chapter, x, y, flag; };
 /* A stopOnEntry AREA trigger: inclusive rectangle, active while `flag` is unset. */
 struct MechIntercept { uint8_t chapter, x1, y1, x2, y2, flag; };
 
+/* A multi-tile unit kind. `character` 0 matches every unit of the class. */
+struct MechFootprint { uint8_t character, classId, width, height; };
+
 /* Byte layout is shared with tools/build_rom.py (pack_mech_config). */
 struct MechConfig {
     uint32_t magic;
@@ -44,7 +49,12 @@ struct MechConfig {
     char ranklessName[MECH_NAME_SIZE];
     uint8_t interceptCount;
     struct MechIntercept intercepts[MECH_MAX_INTERCEPTS];
+    uint8_t footprintCount;
+    struct MechFootprint footprints[MECH_MAX_FOOTPRINTS];
 };
+
+/* The tiles a unit covers; (x, y) is its top-left anchor. */
+struct MechRect { int x, y, width, height; };
 
 struct MechTile { uint8_t x, y; };
 
@@ -107,6 +117,19 @@ int Mech_Teleport(const struct MechConfig *cfg, int chapter, const struct MechGr
 /* intercept_trigger.c */
 int Mech_FindIntercept(const struct MechConfig *cfg, int chapter, const struct MechTile *path,
                        int length, const struct MechInterceptHost *host, struct MechStop *out);
+
+/* multi_tile.c */
+int Mech_Footprint(const struct MechConfig *cfg, int character, int classId, int *width, int *height);
+int Mech_FootprintContains(const struct MechRect *unit, int x, int y);
+int Mech_FootprintInBounds(const struct MechRect *unit, int mapWidth, int mapHeight);
+int Mech_FootprintFits(const struct MechGrid *grid, const struct MechRect *unit);
+void Mech_StampFootprint(uint8_t *const *map, int mapWidth, int mapHeight, const struct MechRect *unit,
+                         uint8_t id);
+void Mech_FootprintNearest(const struct MechRect *unit, int fromX, int fromY, int *x, int *y);
+int Mech_FootprintDistance(const struct MechRect *a, const struct MechRect *b);
+void Mech_FootprintClosest(const struct MechRect *a, const struct MechRect *b, int *ax, int *ay,
+                           int *bx, int *by);
+int Mech_HasTarget(const uint8_t *list, int stride, int count, int unitId, int extra);
 
 /* push_blocks.c */
 int Mech_BlockAt(const struct MechBlockState *blocks, int count, int x, int y);
@@ -185,6 +208,43 @@ struct Trap { u8 xPos, yPos, type, extra; s8 data[4]; };
 #define gDisableSoundEffects ((*(volatile u8 *)0x0202BD31) & 2)
 
 #define ROM_FN(ret, address, ...) ((ret (*)(__VA_ARGS__))((address) | 1))
+
+struct MovMapFillNode { u8 xPos, yPos, connexion, leastMoveCost; };
+struct MovMapFillState {
+    struct MovMapFillNode *src, *dst;
+    u8 hasUnit, movement, unitId, maxMovementValue;
+};
+struct SelectTarget { s8 x, y, uid, extra; struct SelectTarget *next, *prev; };
+struct Point16 { s16 x, y; };
+
+#define gMovMapFillState (*(volatile struct MovMapFillState *)0x03004E60)
+#define gMovMapFillStPool1 ((struct MovMapFillNode *)0x030049B0)
+#define gMovMapFillStPool2 ((struct MovMapFillNode *)0x03004C50)
+#define gWorkingBmMap (*(u8 ***)0x030049A0)
+#define gWorkingTerrainMoveCosts ((const s8 *)0x03004BB0)
+#define gBmMapRange (*(u8 ***)0x0202E4E4)
+#define gBmMapFog (*(u8 ***)0x0202E4E8)
+#define gBmMapHidden (*(u8 ***)0x0202E4EC)
+#define gChapterVisionRange (*(volatile u8 *)0x0202BCFD)
+#define gSubjectUnit (*(struct Unit **)0x02033F3C)
+#define gSelectTargetRoot (*(struct Point16 *)0x0203DDE8)
+#define gSelectTargetList ((struct SelectTarget *)0x0203DDEC)
+#define gSelectTargetCount (*(volatile int *)0x0203E0EC)
+#define gBattleRange (*(u8 *)0x0203A4D6)
+
+#define BmMapFill ROM_FN(void, 0x080197E4, u8 **, int)
+#define GetUnit ROM_FN(struct Unit *, 0x08019430, int)
+#define RefreshTorchlightsOnBmMap ROM_FN(void, 0x0801A174, void)
+#define RefreshUnitsOnBmMap ROM_FN(void, 0x08019FA0, void)
+#define RefreshMinesOnBmMap ROM_FN(void, 0x0801A1A0, void)
+#define CallARM_FillMovementMap ROM_FN(void, 0x08002BF4, void)
+#define InitTargets ROM_FN(void, 0x0804F8A4, int, int)
+#define ForEachUnitInRange ROM_FN(void, 0x08024EAC, void (*)(struct Unit *))
+#define AddUnitToTargetListIfNotAllied ((void (*)(struct Unit *))(0x0802517C | 1))
+#define TryAddTrapsToTargetList ROM_FN(void, 0x080250BC, void)
+#define GetItemMinRange ROM_FN(int, 0x0801766C, int)
+#define GetItemMaxRange ROM_FN(int, 0x08017684, int)
+#define MapAddInBoundedRange ROM_FN(void, 0x0801B9A4, int, int, int, int)
 #define RefreshEntityBmMaps ROM_FN(void, 0x0801A1F4, void)
 #define RefreshTerrainBmMap ROM_FN(void, 0x08019A64, void)
 #define RenderBmMap ROM_FN(void, 0x08019C3C, void)

@@ -17,6 +17,7 @@ BASE_STAT_KEYS = ("hp", "pow", "skl", "spd", "def", "res", "con", "mov")
 MAX_STAT_KEYS = ("hp", "pow", "skl", "spd", "def", "res", "con")
 GROWTH_KEYS = ("hp", "pow", "skl", "spd", "def", "res", "lck")
 PROMO_KEYS = ("hp", "pow", "skl", "spd", "def", "res")
+MAX_FOOTPRINT = 3  # tiles per side of a multi-tile unit
 
 
 def _clean_text(value, field, max_len):
@@ -43,6 +44,7 @@ def _merge_class(base, override):
         "promoGains": dict(base["promoGains"]),
         "weaponRanks": list(base["weaponRanks"]),
         "battleAnims": list(base["battleAnims"]),
+        "footprint": list(base.get("footprint", (1, 1))),
         "status": "vanilla",
     }
     if not override:
@@ -54,6 +56,8 @@ def _merge_class(base, override):
     for group in ("baseStats", "maxStats", "growths", "promoGains"):
         if group in override:
             merged[group].update(override[group])
+    if "footprint" in override:
+        merged["footprint"] = list(override["footprint"])
     if "weaponRanks" in override:
         merged["weaponRanks"] = list(override["weaponRanks"])
     for slot, anim_id in override.get("battleAnims", {}).items():
@@ -102,6 +106,12 @@ def _validate_patch(data):
         if not isinstance(ranks, list) or len(ranks) != 8:
             raise ProjectError("weaponRanks must be a list of 8 integers")
         patch["weaponRanks"] = [_int_range(v, f"weaponRanks[{i}]", 0, 255) for i, v in enumerate(ranks)]
+
+    if "footprint" in data:  # [width, height] in map tiles
+        size = data["footprint"]
+        if not isinstance(size, list) or len(size) != 2:
+            raise ProjectError("footprint must be [width, height]")
+        patch["footprint"] = [_int_range(v, f"footprint[{i}]", 1, MAX_FOOTPRINT) for i, v in enumerate(size)]
 
     if "battleAnims" in data:  # {slot number: battle animation id}
         obj = require_object(data["battleAnims"])
@@ -158,6 +168,8 @@ class ClassesMixin:
                 diff = {k: merged[group][k] for k in merged[group] if merged[group][k] != base[group][k]}
                 if diff:
                     stored[group] = diff
+            if merged["footprint"] != list(base.get("footprint", (1, 1))):
+                stored["footprint"] = merged["footprint"]
             if merged["weaponRanks"] != base["weaponRanks"]:
                 stored["weaponRanks"] = merged["weaponRanks"]
             if anims:

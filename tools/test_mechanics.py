@@ -101,6 +101,105 @@ static int TestIntercept(const struct MechConfig *cfg)
     return 0;
 }
 
+static int TestFootprint(const struct MechConfig *cfg)
+{
+    static const int SIZES[][2] = { { 2, 1 }, { 2, 2 }, { 3, 3 } };
+    const struct MechGrid grid = { 6, 5, Occupied, Passable, 0 };
+    uint8_t cells[5][6], *map[5];
+    uint8_t list[4][4] = { { 1, 1, 0x80, 0 }, { 2, 2, 5, 1 } };
+    struct MechRect rect = { 0, 0, 1, 1 }, other = { 0, 0, 1, 1 };
+    int i, x, y, w, h;
+
+    /* lookup: class entry, character override, plain units */
+    CHECK(Mech_Footprint(cfg, 1, 10, &w, &h) && w == 2 && h == 2);
+    CHECK(Mech_Footprint(cfg, 7, 10, &w, &h) && w == 3 && h == 3);
+    CHECK(!Mech_Footprint(cfg, 8, 10, &w, &h) && w == 1 && h == 1);
+    CHECK(Mech_Footprint(cfg, 9, 11, &w, &h) && w == 2 && h == 1);
+    CHECK(!Mech_Footprint(cfg, 1, 99, &w, &h) && w == 1 && h == 1);
+
+    for (i = 0; i < 3; i++) {
+        int stamped = 0;
+
+        for (y = 0; y < 5; y++) {
+            map[y] = cells[y];
+            memset(cells[y], 0, 6);
+        }
+        rect.x = 1;
+        rect.y = 1;
+        rect.width = SIZES[i][0];
+        rect.height = SIZES[i][1];
+        /* nothing is stamped unless the unit is on the map at its anchor */
+        Mech_StampFootprint(map, 6, 5, &rect, 0x81);
+        CHECK(!map[1][1] && !map[1][2]);
+        map[1][1] = 0x81;
+        Mech_StampFootprint(map, 6, 5, &rect, 0x81);
+        for (y = 0; y < 5; y++)
+            for (x = 0; x < 6; x++) {
+                CHECK((map[y][x] == 0x81) == Mech_FootprintContains(&rect, x, y));
+                stamped += map[y][x] != 0;
+            }
+        CHECK(stamped == SIZES[i][0] * SIZES[i][1]);
+    }
+    /* clipped at the edge, and another unit's tile is kept */
+    for (y = 0; y < 5; y++)
+        memset(cells[y], 0, 6);
+    rect.x = 4;
+    rect.y = 3;
+    rect.width = rect.height = 3;
+    map[3][4] = 2;
+    map[4][5] = 9;
+    Mech_StampFootprint(map, 6, 5, &rect, 2);
+    CHECK(map[3][5] == 2 && map[4][4] == 2 && map[4][5] == 9);
+
+    /* passability: '#' at (4,2), a unit at (2,3) */
+    rect.width = 2;
+    rect.height = 1;
+    rect.x = 0; rect.y = 0; CHECK(Mech_FootprintFits(&grid, &rect));
+    rect.x = 4; CHECK(Mech_FootprintFits(&grid, &rect));
+    rect.x = 5; CHECK(!Mech_FootprintFits(&grid, &rect));  /* off the map */
+    rect.x = -1; CHECK(!Mech_FootprintFits(&grid, &rect));
+    rect.x = 3; rect.y = 2; CHECK(!Mech_FootprintFits(&grid, &rect)); /* wall on the right tile */
+    rect.x = 1; rect.y = 3; CHECK(!Mech_FootprintFits(&grid, &rect)); /* unit on the right tile */
+    rect.width = rect.height = 2;
+    rect.x = 0; rect.y = 0; CHECK(Mech_FootprintFits(&grid, &rect));
+    rect.x = 3; rect.y = 1; CHECK(!Mech_FootprintFits(&grid, &rect));
+    rect.width = rect.height = 3;
+    rect.x = 0; rect.y = 0; CHECK(Mech_FootprintFits(&grid, &rect));
+    rect.x = 2; rect.y = 0; CHECK(!Mech_FootprintFits(&grid, &rect));
+    rect.x = 0; rect.y = 3; CHECK(!Mech_FootprintFits(&grid, &rect));
+
+    /* nearest tile and distance between footprints */
+    rect.x = 5; rect.y = 6; rect.width = rect.height = 2;
+    Mech_FootprintNearest(&rect, 9, 7, &x, &y);
+    CHECK(x == 6 && y == 7);
+    Mech_FootprintNearest(&rect, 0, 0, &x, &y);
+    CHECK(x == 5 && y == 6);
+    other.x = 7; other.y = 7;
+    CHECK(Mech_FootprintDistance(&rect, &other) == 1 && Mech_FootprintDistance(&other, &rect) == 1);
+    other.x = 6; other.y = 9;
+    CHECK(Mech_FootprintDistance(&rect, &other) == 2);
+    other.x = 2; other.y = 5;
+    CHECK(Mech_FootprintDistance(&rect, &other) == 4);
+
+    /* the closest pair of tiles is as far apart as the footprints */
+    other.width = other.height = 3;
+    for (other.y = 0; other.y < 12; other.y++)
+        for (other.x = 0; other.x < 12; other.x++) {
+            int ax, ay, bx, by;
+
+            Mech_FootprintClosest(&rect, &other, &ax, &ay, &bx, &by);
+            CHECK(Mech_FootprintContains(&rect, ax, ay) && Mech_FootprintContains(&other, bx, by));
+            CHECK(abs(ax - bx) + abs(ay - by) == Mech_FootprintDistance(&rect, &other));
+        }
+
+    /* target deduplication */
+    CHECK(Mech_HasTarget(&list[0][0], 4, 2, -128, 0)); /* red ids arrive sign-extended */
+    CHECK(Mech_HasTarget(&list[0][0], 4, 2, 5, 1));
+    CHECK(!Mech_HasTarget(&list[0][0], 4, 2, 5, 0));
+    CHECK(!Mech_HasTarget(&list[0][0], 4, 1, 5, 1));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static struct MechConfig cfg;
@@ -118,6 +217,7 @@ int main(int argc, char **argv)
     CHECK(cfg.magic == MECH_CONFIG_MAGIC);
     CHECK(cfg.interceptCount == 2);
     CHECK(!TestIntercept(&cfg));
+    CHECK(!TestFootprint(&cfg));
 
     /* inventory-gated retaliation: config allows swords and item 20 */
     CHECK(!Mech_CanCounter(&cfg, axe, 2, &db));
@@ -178,7 +278,8 @@ def test_host():
     config = {"counter_types": 1 << 0, "counter_items": [20], "rankless_type": build_rom.RANKLESS_TYPE,
               "rankless_name": "Void", "teleporters": [(0, 1, 1, 4, 4), (0, 0, 4, 2, 3)],
               "blocks": [(0, 2, 1, 4, 8)], "plates": [(0, 2, 0, 9)],
-              "intercepts": [(0, 4, 4, 6, 6, 9), (0, 3, 2, 4, 2, 10)]}
+              "intercepts": [(0, 4, 4, 6, 6, 9), (0, 3, 2, 4, 2, 10)],
+              "footprints": [(0, 10, 2, 2), (7, 10, 3, 3), (8, 10, 1, 1), (0, 11, 2, 1)]}
     (WORK / "config.bin").write_bytes(build_rom.pack_mech_config(config))
     (WORK / "host_test.c").write_text(HOST_TEST, encoding="utf-8")
     exe = WORK / "host_test.exe"
@@ -187,9 +288,10 @@ def test_host():
         result = run([cc, standard, "-Wall", "-Wextra", "-Werror", "-pedantic", "-I", MECH, "-o", exe,
                       WORK / "host_test.c", *(MECH / name for name in build_rom.MECH_SOURCES)], 120)
         check(not result.stderr.strip(), f"host compiler warnings:\n{result.stderr}")
-    passed("host: all five mechanics compile as C99 and C11 with no warnings")
+    passed("host: all six mechanics compile as C99 and C11 with no warnings")
     check("host ok" in run([exe, WORK / "config.bin"], 30).stdout, "host unit tests failed")
     passed("host: counter gating, rankless weapon, teleporter, push/plate, obstacle and intercept rules")
+    passed("host: 2x1, 2x2 and 3x3 footprint stamping, passability, distance and target dedup")
 
 
 def test_thumb():
@@ -201,7 +303,7 @@ def test_thumb():
         check(not result.stderr.strip(), f"{name}: ARM compiler warnings:\n{result.stderr}")
         attributes = run([prefix + "readelf", "-A", obj], 30).stdout
         check("Tag_CPU_arch: v4T" in attributes and "Thumb-1" in attributes, f"{name} is not ARMv4T Thumb")
-    passed("GBA: all five mechanics compile to ARM7TDMI Thumb with no warnings")
+    passed("GBA: all six mechanics compile to ARM7TDMI Thumb with no warnings")
 
 
 def make_project():
@@ -279,6 +381,10 @@ def test_rom_build(base_rom):
           "a project without stopOnEntry must keep the vanilla player phase")
     for _, slot, function in build_rom.INTERCEPT_HOOKS:
         check(rom[slot:slot + 4] == struct.pack("<I", GBA + function + 1), "player phase was patched")
+    check(mech["footprints"] == [] and not any(h["kind"] == "footprint" for h in hooks["custom_hooks"]),
+          "a project without multi-tile units must keep the vanilla unit map and movement")
+    for offset, vanilla in footprint_sites():
+        check(rom[offset:offset + len(vanilla)] == vanilla, f"vanilla code at {offset:#x} was patched")
     passed("ROM: hooks injected, data patched, hooks.json updated, deterministic, BPS round trip")
     return out / "MyHack.gba"
 
@@ -310,6 +416,149 @@ def test_intercept_build(base_rom):
     check(apply_bps_matches(base_rom, out), "BPS does not reproduce the intercept ROM")
     passed("ROM: stopOnEntry triggers are packed and the player phase hooks recorded")
     return out / "MyHack.gba"
+
+
+def footprint_sites():
+    sites = [*((o, v) for _, o, v in build_rom.FOOTPRINT_HOOKS),
+             *((o, v) for o, v, _ in build_rom.FOOTPRINT_RANGE_SITES)]
+    return [(offset, bytes.fromhex(vanilla)) for offset, vanilla in sites]
+
+
+GIANT, WAGON = 0x81, 3  # character ids
+MOVEMENT_MAP, TARGET_LIST, TARGET_COUNT = 0x0202E4E0, 0x0203DDEC, 0x0203E0EC
+
+
+def test_footprint_build(base_rom):
+    """The demo project with a 2x2 enemy and a 2x1 player wagon."""
+    project = WORK / "footprint-project"
+    shutil.rmtree(project, ignore_errors=True)
+    shutil.copytree(ROOT / "project", project)
+
+    def edit(name, change):
+        path = project / name
+        data = json.loads(path.read_text(encoding="utf-8"))
+        change(data)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    edit("items.json", lambda d: d["items"].update(javelin={"id": 28}))
+    edit("units.json", lambda d: d["units"].update(
+        seth={"character": 2, "class": 7, "level": 1, "portrait": 4, "items": ["javelin"]},
+        giant={"character": GIANT, "class": 63, "level": 1, "items": ["iron_axe"], "ai": [0, 3, 0, 0],
+               "footprint": [2, 2]},
+        wagon={"character": WAGON, "class": 7, "level": 1, "items": ["iron_lance"], "footprint": [2, 1]}))
+
+    def chapter(d):
+        d["triggers"] = []
+        d["units"]["player"] = [{"unit": "eirika", "x": 2, "y": 8}, {"unit": "seth", "x": 7, "y": 8},
+                                {"unit": "wagon", "x": 1, "y": 6}]
+        d["waves"]["giants"] = [{"unit": "giant", "x": 5, "y": 6}]
+        d["scripts"]["opening"] = [{"load": "player"}, {"load": "giants"}]
+
+    edit("chapters/ch01.json", chapter)
+    out = WORK / "footprint-build"
+    run([sys.executable, ROOT / "tools/build_rom.py", "--base-rom", base_rom, "--project", project,
+         "--out", out], 120)
+    rom = (out / "MyHack.gba").read_bytes()
+    hooks = json.loads((out / "hooks.json").read_text(encoding="utf-8"))
+    check(hooks["mechanics"]["footprints"] ==
+          [{"character": WAGON, "class": 7, "width": 2, "height": 1},
+           {"character": GIANT, "class": 63, "width": 2, "height": 2}],
+          f"footprint table: {hooks['mechanics']['footprints']}")
+    found = [h for h in hooks["custom_hooks"] if h["kind"] == "footprint"]
+    check(len(found) == len(footprint_sites()), f"footprint hooks: {found}")
+    for offset, vanilla in footprint_sites():
+        check(rom[offset:offset + len(vanilla)] != vanilla, f"no hook at {offset:#x}")
+    check(apply_bps_matches(base_rom, out), "BPS does not reproduce the footprint ROM")
+    passed("ROM: footprints are packed and the unit map, movement, target and range hooks recorded")
+    return out / "MyHack.gba"
+
+
+def test_footprint_mgba(rom):
+    emu = Game(rom)
+    try:
+        for i in range(300):
+            if emu.read(test_rom.MAP_SIZE, 2) == 15:
+                break
+            emu.tap(START if i < 6 else A, 60)
+        check(emu.read(test_rom.MAP_SIZE, 2) == 15, "custom map did not load")
+        emu.advance_until(lambda: emu.cursor() == (2, 8), "the first player phase")
+        emu.wait(200)
+        emu.shot("foot-start")
+        giant = emu.unit(test_rom.RED, GIANT)
+        seth = emu.unit(test_rom.BLUE, 2)
+        wagon = emu.unit(test_rom.BLUE, WAGON)
+        giant_id, wagon_id = emu.read(giant + 0x0B), emu.read(wagon + 0x0B)
+
+        def unit_map(x, y):
+            return emu.tile(0x0202E4D8, x, y, 1)
+
+        def reach(x, y):
+            return emu.tile(MOVEMENT_MAP, x, y, 1)
+
+        covered = [(5, 6), (6, 6), (5, 7), (6, 7)]
+        check(all(unit_map(*t) == giant_id for t in covered), f"2x2: {[unit_map(*t) for t in covered]}")
+        check(all(unit_map(*t) == 0 for t in ((4, 6), (7, 6), (5, 5), (5, 8), (7, 7))), "2x2 spills over")
+        check(unit_map(1, 6) == wagon_id and unit_map(2, 6) == wagon_id and unit_map(3, 6) == 0, "2x1")
+        passed("mGBA: a 2x2 and a 2x1 unit stamp every covered tile of the unit map")
+        emu.command("save")
+
+        # -- an ally of the player cannot move onto or through any covered tile --
+        emu.move_cursor(7, 8)
+        emu.tap(A, 60)
+        check(all(reach(*t) >= 0x80 for t in covered), f"Seth can enter: {[reach(*t) for t in covered]}")
+        check(reach(7, 7) < 0x80 and reach(6, 8) < 0x80, "Seth cannot reach the tiles beside the giant")
+        emu.shot("foot-seth-range")
+
+        # -- the wagon only reaches anchors where both of its tiles fit --
+        emu.command("load")
+        emu.move_cursor(2, 6)  # not its anchor
+        emu.tap(A, 60)
+        check(emu.read(emu.read(emu.ACTIVE, 4) + 0x0B) == wagon_id, "a covered tile did not select the unit")
+        check(reach(1, 6) == 0 and reach(2, 6) < 0x80, "the wagon cannot shift onto its own tile")
+        for tile, why in (((4, 6), "overlaps the giant"), ((4, 7), "overlaps the giant"),
+                          ((6, 8), "overlaps Seth"), ((14, 6), "leaves the map")):
+            check(reach(*tile) >= 0x80, f"wagon anchor {tile} {why} but is reachable")
+        check(reach(3, 6) < 0x80, "the wagon cannot stop just short of the giant")
+        emu.shot("foot-wagon-range")
+        passed("mGBA: the footprint blocks other units and limits where a multi-tile unit can move")
+
+        # -- attack from beside a non-anchor tile, with a 1-2 range weapon --
+        emu.command("load")
+        hp = emu.read(giant + 0x13)
+        emu.move_cursor(7, 8)
+        emu.tap(A, 40)
+        emu.move_cursor(7, 7)
+        emu.tap(A, 90)
+        emu.tap(A, 40)   # Attack
+        emu.tap(A, 60)   # the javelin
+        count = emu.read(TARGET_COUNT, 4)
+        entry = [emu.read(TARGET_LIST + i) for i in range(3)]
+        check(count == 1, f"the 2x2 unit is listed {count} times")
+        check(entry == [6, 7, giant_id], f"target entry: {entry}")
+        check(emu.read(emu.TARGET + 0x0B) == giant_id, "no forecast against the giant")
+        check(emu.read(emu.TARGET + 0x52) == 1, "the adjacent giant cannot counter: range is wrong")
+        emu.shot("foot-forecast")
+        passed("mGBA: an adjacent unit sees the 2x2 unit exactly once, at range 1")
+        emu.tap(A, 60)   # confirm the target
+        emu.advance_until(lambda: emu.read(seth + 0x0C, 4) & 2, "the end of the attack")
+        emu.wait(600)
+        emu.shot("foot-after")
+        uses = emu.read(seth + 0x1E, 2) >> 8
+        check(uses < 20, "Seth never struck")
+        emu.wait(300)
+        # A dead enemy's slot is cleared (or its HP is 0).
+        survived = emu.read(giant, 4) != 0 and emu.read(giant + 0x13) > 0
+        stamps = [unit_map(*t) for t in covered]
+        if survived:
+            check(emu.read(giant + 0x13) <= hp, "giant gained HP")
+            check(stamps == [giant_id] * 4, f"the footprint was lost after combat: {stamps}")
+            check((emu.read(giant + 0x10), emu.read(giant + 0x11)) == (5, 6), "the anchor moved")
+        else:
+            check(stamps == [0] * 4, f"a dead giant still occupies tiles: {stamps}")
+        check(unit_map(7, 7) == emu.read(seth + 0x0B), "unit map not updated")
+        passed("mGBA: the 2x2 unit can be attacked cleanly from beside a non-anchor tile")
+    finally:
+        emu.close()
 
 
 def apply_bps_matches(base_rom, out):
@@ -568,6 +817,7 @@ def main():
         test_rom.TEST = WORK
         test_mgba(rom)
         test_intercept_mgba(test_intercept_build(base_rom))
+        test_footprint_mgba(test_footprint_build(base_rom))
     except (AssertionError, build_rom.BuildError, subprocess.TimeoutExpired) as error:
         print(f"FAIL  {error}", file=sys.stderr)
         return 1

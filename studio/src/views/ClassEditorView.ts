@@ -710,6 +710,18 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
     slowCheck.checked = Boolean(cls.slowWalking);
     slowCheck.addEventListener("change", () => savePatch(cls.id, { slowWalking: slowCheck.checked ? 1 : 0 }));
 
+    const footprintSelect = (axis: 0 | 1) => {
+      const current = cls.footprint ?? [1, 1];
+      const sel = el("select", { class: "fe-select" }, ...[1, 2, 3].map((n) => el("option", { value: String(n) }, `${n}`)));
+      sel.value = String(current[axis]);
+      sel.addEventListener("change", () => {
+        const next: [number, number] = [current[0], current[1]];
+        next[axis] = Number(sel.value);
+        savePatch(cls.id, { footprint: next });
+      });
+      return field(axis === 0 ? "Footprint Width" : "Footprint Height", sel);
+    };
+
     const attrRow = el(
       "div",
       { class: "showcase-row", style: "gap: 10px; flex-wrap: wrap;" },
@@ -864,6 +876,7 @@ function mount(root: HTMLElement, slug: string, catalog: ClassCatalog, assets: P
               field("Promotes To", promoRow),
               el("label", { class: "fe-check-row", style: "margin-top: 16px;" }, slowCheck, "Slow Walking"),
             ),
+            row(footprintSelect(0), footprintSelect(1)),
             field("Description", descInput),
             el("div", { class: "fe-label" }, "Class Attributes"),
             attrRow,

@@ -97,8 +97,22 @@ function argumentOptions(catalog: ScriptCatalog, command: string, args: string[]
         boost: u.project ? 2 : 0,
       }));
   const slots = () => list(catalog.portraitSlots ?? [], "enum");
+  const markers = () =>
+    (catalog.markers ?? []).map((m) => ({
+      label: m.name,
+      type: "constant",
+      detail: `(${m.x}, ${m.y})`,
+      boost: 3,
+    }));
   if (command === "loadUnits" && index === 0) return list(catalog.waves, "variable");
-  if ((command === "moveUnit" || command === "camera") && index === 0) return units();
+  if ((command === "moveUnit" || command === "moveUnitAsync") && index === 0) return units();
+  if ((command === "moveUnit" || command === "moveUnitAsync") && index === 1) return markers();
+  if (command === "camera" && index === 0) return [...markers(), ...units()];
+  if ((command === "removeUnit" || command === "hideUnit" || command === "showUnit" || command === "giveItem" || command === "takeItem") && index === 0) return units();
+  if ((command === "giveItem" || command === "takeItem") && index === 1) return list(catalog.items ?? [], "constant");
+  if ((command === "giveGold" || command === "takeGold") && index === 1) return units();
+  if (command === "loadMap" && index === 0) return [...markers(), ...list(catalog.chapters, "constant")];
+  if (command === "loadMap" && index === 1) return markers();
   if ((command === "showPortrait" || command === "movePortrait") && index === 0) return portraitUnits();
   if ((command === "showPortrait" || command === "movePortrait") && index === 1) return slots();
   if (command === "removePortrait" && index === 0) return [...portraitUnits(), ...slots()];
@@ -229,6 +243,8 @@ export function rpgscriptHover(getCatalog: () => ScriptCatalog | null, slug?: st
         unit.portrait ? portraitImage(unit.portrait, slug) : el("div", {}, "No portrait"),
       );
     }
+    const mk = (catalog.markers ?? []).find((x) => x.name === word);
+    if (mk) return tooltip(m, `Map marker "${mk.name}" → (${mk.x}, ${mk.y})`);
     if (catalog.waves.includes(word)) return tooltip(m, `Unit group "${word}"`);
     const slot = (catalog.portraitSlots ?? []).find((s) => s.toLowerCase() === word);
     if (slot) return tooltip(m, `Portrait slot "${slot}"`);

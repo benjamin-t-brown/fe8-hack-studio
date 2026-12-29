@@ -25,13 +25,15 @@ export interface CanvasScene {
   zoom: number;
   showGrid: boolean;
   showTriggers: boolean;
+  showMarkers?: boolean;
   showTerrain: boolean;
   showUnitNames?: boolean;
   /** Current frame of the animated tiles: a sheet like `sheet` holding only `metatiles`. */
   animation?: { sheet: HTMLImageElement; metatiles: Set<number> } | null;
-  units: Array<Cell & { name?: string; sprite: string | null; enemy: boolean; faction?: "player" | "enemy" | "npc"; selected: boolean; reinforcement?: boolean }>;
+  units: Array<Cell & { name?: string; sprite: string | null; enemy: boolean; faction?: "player" | "enemy" | "npc"; selected: boolean; reinforcement?: boolean; width?: number; height?: number }>;
   areas: Array<Rect & { selected: boolean }>;
   switches: Array<Cell & { selected: boolean }>;
+  markers?: Array<Cell & { name: string; selected?: boolean }>;
   teleporters: Array<Cell & { pair: number }>;
   blocks: Cell[];
   selected: Cell | null;
@@ -219,7 +221,17 @@ export class MapCanvas {
 
     // Standing sprites are 16x16, 16x32 or 32x32, anchored to the tile's bottom centre.
     for (const unit of [...scene.units].sort((a, b) => a.y - b.y)) {
-      if (unit.selected) box(cellBox(unit), "#ffe878");
+      // A multi-tile unit is outlined over every covered tile; (x, y) is its top-left anchor.
+      const width = unit.width ?? 1;
+      const height = unit.height ?? 1;
+      if (width > 1 || height > 1) {
+        const colour = unit.faction === "npc" ? "88, 224, 120" : unit.enemy ? "255, 136, 96" : "112, 232, 255";
+        box(
+          { x1: unit.x, y1: unit.y, x2: unit.x + width - 1, y2: unit.y + height - 1 },
+          unit.selected ? "#ffe878" : `rgba(${colour}, 0.8)`,
+          `rgba(${colour}, 0.14)`,
+        );
+      } else if (unit.selected) box(cellBox(unit), "#ffe878");
       if (unit.reinforcement) {
         context.save();
         context.setLineDash([Math.max(2, zoom * 2), Math.max(2, zoom * 2)]);
@@ -245,6 +257,44 @@ export class MapCanvas {
         // Sprite still loading, or a template whose class is unknown.
         box(cellBox(unit), unit.faction === "npc" ? "#4cd964" : unit.enemy ? "#ff6860" : "#60a4ff");
       }
+    }
+
+    if (scene.showMarkers && scene.markers?.length) {
+      context.save();
+      const fontSize = Math.max(9, Math.min(12, 7 + zoom * 2));
+      context.font = `bold ${fontSize}px monospace`;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      const r = Math.max(4, Math.min(7, 2 + zoom * 2));
+      for (const mk of scene.markers) {
+        const cx = mk.x * size + size / 2;
+        const cy = mk.y * size + size / 2;
+        // Diamond pin
+        context.beginPath();
+        context.moveTo(cx, cy - r);
+        context.lineTo(cx + r, cy);
+        context.lineTo(cx, cy + r);
+        context.lineTo(cx - r, cy);
+        context.closePath();
+        context.fillStyle = mk.selected ? "#ffe878" : "#24b8d8";
+        context.fill();
+        context.strokeStyle = "#0b1326";
+        context.lineWidth = 1.5;
+        context.stroke();
+        // Compact label pill below pin
+        const pillH = fontSize + 4;
+        const pillW = Math.ceil(context.measureText(mk.name).width + 6);
+        const lx = Math.max(pillW / 2 + 2, Math.min(canvas.width - pillW / 2 - 2, cx));
+        const ly = Math.min(canvas.height - pillH - 2, cy + r + 2);
+        context.fillStyle = "rgba(11, 19, 38, 0.88)";
+        context.fillRect(lx - pillW / 2, ly, pillW, pillH);
+        context.strokeStyle = mk.selected ? "#ffe878" : "#24b8d8";
+        context.lineWidth = 1;
+        context.strokeRect(lx - pillW / 2 + 0.5, ly + 0.5, pillW - 1, pillH - 1);
+        context.fillStyle = "#e8f8ff";
+        context.fillText(mk.name, lx, ly + pillH / 2 + 0.5);
+      }
+      context.restore();
     }
 
     if (scene.showUnitNames) {
