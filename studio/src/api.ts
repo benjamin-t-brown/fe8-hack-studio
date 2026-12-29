@@ -48,6 +48,25 @@ export interface TilesetInfo extends TilesetIds {
   id: number;
   /** Vanilla FE8 chapter slots that use this tileset. */
   chapters: number[];
+  /** Set on project tilesets cloned from a vanilla one: any chapter may use them. */
+  custom?: boolean;
+  name?: string;
+  sourceTilesetId?: number;
+}
+
+export type TilesetSheet = "obj1" | "obj2";
+
+/** A tileset's Aseprite sheets; `files[sheet]` is null until exported. */
+export interface TilesetGraphics {
+  id: number;
+  custom: boolean;
+  name: string;
+  sourceTilesetId: number;
+  previewBank: number;
+  files: Partial<Record<TilesetSheet, string | null>>;
+  /** Other vanilla tilesets drawn with the same sheet. */
+  shared: Partial<Record<TilesetSheet, number[]>>;
+  error: string | null;
 }
 
 export interface FolderNode {
@@ -717,6 +736,17 @@ export const api = {
     ),
   getProjectTilesets: (slug: string) =>
     request<Array<TilesetInfo & { terrain: number[] }>>("GET", `${project(slug)}/tilesets`),
+  getTilesetGraphics: (slug: string, tileset: number) =>
+    request<TilesetGraphics>("GET", `${project(slug)}/tilesets/${tileset}/graphics`),
+  putTilesetGraphics: (slug: string, tileset: number, body: { name?: string; previewBank?: number }) =>
+    request<TilesetGraphics>("PUT", `${project(slug)}/tilesets/${tileset}/graphics`, body),
+  /** Deletes a cloned tileset, or restores a vanilla one's graphics. */
+  deleteTilesetGraphics: (slug: string, tileset: number) =>
+    request<{ deleted: number }>("DELETE", `${project(slug)}/tilesets/${tileset}/graphics`),
+  exportTilesetSheet: (slug: string, tileset: number, sheet: TilesetSheet, overwrite = false) =>
+    request<{ file: string; path: string }>("POST", `${project(slug)}/tilesets/${tileset}/export`, { sheet, overwrite }),
+  cloneTileset: (slug: string, tileset: number, name?: string) =>
+    request<TilesetGraphics>("POST", `${project(slug)}/tilesets/${tileset}/clone`, { name }),
   getBrushes: (slug: string, tileset: number) => request<Brush[]>("GET", `${project(slug)}/tilesets/${tileset}/brushes`),
   getTerrainNames: (slug: string) => request<string[]>("GET", `${project(slug)}/terrain-names`),
   getBackgrounds: () => request<Array<{ id: number; key: string; name: string }>>("GET", "/backgrounds"),

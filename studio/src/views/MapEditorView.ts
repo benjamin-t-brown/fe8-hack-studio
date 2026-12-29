@@ -1000,7 +1000,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
   const renderMapBar = () => {
     const map = data.map;
     const slot = map?.chapter?.rom_chapter;
-    const mismatch = map && slot !== undefined && !tileset().chapters.includes(slot);
+    const mismatch = map && slot !== undefined && !tileset().custom && !tileset().chapters.includes(slot);
     mapBar.replaceChildren(
       el("span", { class: "fe-label" }, "Map"),
       el("strong", {}, map ? map.edit.name : "No map loaded"),
@@ -2088,13 +2088,14 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
     const warn = el("p", { style: "margin: 0 0 8px; font-size: 13px;" }, "Tile numbers stay the same, so the map may look different until repainted (Undo restores it).");
     const slotWarn = el("p", { style: "margin: 0 0 8px; font-size: 13px; color: var(--fe-gold-bright);" });
     const updateWarn = () => {
-      const locked = slot !== undefined && !chosen.chapters.includes(slot);
+      const locked = slot !== undefined && !chosen.custom && !chosen.chapters.includes(slot);
       slotWarn.textContent = locked
         ? `Note: ${session().chapter!.id} uses ROM chapter slot ${slot}, which keeps its own tileset.`
         : "";
     };
     updateWarn();
     const picker = feTilesetPicker({
+      slug: data.slug,
       tilesets: data.tilesets,
       selectedId: chosen.id,
       onSelect: (t) => {
@@ -2121,6 +2122,7 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       const heightInput = input(12, undefined, "number");
       let chosen: TilesetInfo = data.tilesets[0];
       const picker = feTilesetPicker({
+        slug: data.slug,
         tilesets: data.tilesets,
         selectedId: chosen.id,
         onSelect: (t) => {
@@ -2190,9 +2192,9 @@ function mountEditor(root: HTMLElement, data: ProjectData, ctx: MapViewContext):
       el(
         "div",
         { class: "fe-tileset-current" },
-        feTilesetPreview(curTileset.id, 160, 80),
+        feTilesetPreview(curTileset.id, 160, 80, data.slug),
         row(
-          el("strong", { style: "font-size: 13px;" }, `Tileset ${curTileset.id} (Pal ${curTileset.palette})`),
+          el("strong", { style: "font-size: 13px;" }, curTileset.name ?? `Tileset ${curTileset.id} (Pal ${curTileset.palette})`),
           feButton("Change Tileset", { variant: "primary", onClick: openChangeTilesetModal }),
         ),
       ),

@@ -29,6 +29,7 @@ import fe8_effects  # noqa: E402
 import fe8_features  # noqa: E402
 import fe8_gfx  # noqa: E402
 import fe8_tileanim  # noqa: E402
+import fe8_tileset  # noqa: E402
 import rpgscript_fe8  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -133,6 +134,7 @@ class Rom:
         self.data = bytearray(base)
         self.cursor = FREE_START
         self.repointed = []
+        self.asset_table = ASSET_TABLE  # moves when the table is relocated
 
     def u32(self, offset):
         return struct.unpack_from("<I", self.data, offset)[0]
@@ -721,8 +723,14 @@ class Mechanics:
 
 
 class Chapter:
-    def __init__(self, rom, chapter, units, items, messages, scenes=None, mechanics=None):
+    def __init__(self, rom, chapter, units, items, messages, scenes=None, mechanics=None,
+                 tilesets=None):
         self.rom, self.data = rom, chapter
+        spec = chapter.get("map")
+        ids = spec.get("tileset") if isinstance(spec, dict) else None
+        #: The custom tileset of the map (fe8_tileset.build), or None.
+        self.tileset = (tilesets or {}).get(tuple(ids.get(r) for r in fe8_tileset.ROLES)) \
+            if isinstance(ids, dict) else None
         self.mechanics = mechanics
         self.has_blocks = False
         self.map_changes = []
@@ -745,10 +753,8 @@ class Chapter:
         require(0 <= x < width and 0 <= y < height, f"{self.name}: ({x},{y}) is off the map")
 
     def terrain(self, x, y):
-        config_id = self.rom.data[self.record + 7]
-        config = lz77_decompress(self.rom.data, self.rom.u32(ASSET_TABLE + 4 * config_id) - GBA)
         spec = self.data["map"]
-        return config[0x2000 + (spec["legend"][spec["rows"][y][x]] >> 2)]
+        return self.tileset_terrain()[spec["legend"][spec["rows"][y][x]] >> 2]
 
     def build_map(self):
         spec = self.data["map"]
@@ -757,7 +763,9 @@ class Chapter:
         # The native engine compiles in the chapter table, so the tileset must be the slot's own.
         ids = self.rom.data[self.record + 4:self.record + 8]
         own = dict(zip(("obj1", "obj2", "palette", "config"), ids))
-        require(spec["tileset"] == own, f"{self.name}: tileset must be {own} for rom_chapter {self.slot}")
+        # Custom tilesets patch the record instead, so any slot may use one.
+        require(self.tileset is not None or spec["tileset"] == own,
+                f"{self.name}: tileset must be {own} for rom_chapter {self.slot}")
         rows, legend = spec["rows"], spec["legend"]
         require(len(rows) == height and all(len(r) == width for r in rows),
                 f"{self.name}: map rows do not match {width}x{height}")
@@ -769,6 +777,8 @@ class Chapter:
         return struct.pack(f"<BB{len(tiles)}H", width, height, *tiles)
 
     def tileset_terrain(self):
+        if self.tileset is not None:
+            return self.tileset["config"][0x2000:0x2400]
         config_id = self.rom.data[self.record + 7]
         config = lz77_decompress(self.rom.data, self.rom.u32(ASSET_TABLE + 4 * config_id) - GBA)
         return config[0x2000:0x2400]
@@ -2035,10 +2045,10 @@ def quick_boot(rom, slot):
     """
     def replace_opening(chapter_slot, script):
         events_id = rom.data[CHAPTER_TABLE + chapter_slot * CHAPTER_SIZE + 0x74]
-        group_at = rom.u32(ASSET_TABLE + 4 * events_id) - GBA
+        group_at = rom.u32(rom.asset_table + 4 * events_id) - GBA
         group = list(struct.unpack_from("<20I", rom.data, group_at))
         group[18] = rom.words(script(group[18]))  # beginning scene
-        rom.repoint("gChapterDataAssetTable", ASSET_TABLE, events_id, rom.words(group))
+        rom.repoint("gChapterDataAssetTable", rom.asset_table, events_id, rom.words(group))
 
     replace_opening(slot, lambda original: (command(EV_FADE, 0, 16) + command(EV_CALL, 0, 0, [original])
                                             + command(EV_END)))
@@ -2244,6 +2254,12 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         custom_tile_anims, tile_anim_slots = fe8_tileanim.build(rom, project)
     except fe8_tileanim.TileAnimError as error:
         raise BuildError(str(error))
+    try:
+        tileset_graphics, custom_tilesets, tileset_assets = fe8_tileset.build(
+            rom, project, fe8_banim.lz77, set(range(TERRAIN_COUNT)) | set(terrains))
+    except (fe8_tileset.TilesetError, fe8_tileanim.TileAnimError) as error:
+        raise BuildError(str(error))
+    tileset_warnings, clone_slots = [], {}
     custom_portraits = build_portraits(rom, project)
     custom_sprites = build_sprites(rom, project)
     custom_moving_sprites = build_moving_sprites(rom, project)
@@ -2265,7 +2281,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
             continue
         if isinstance(data.get("map"), str):  # Studio projects keep maps separately
             data["map"] = read_json(project / "maps" / f"{data['map']}.json")
-        chapter = Chapter(rom, data, units, items, dialogue, scenes, mechanics)
+        chapter = Chapter(rom, data, units, items, dialogue, scenes, mechanics, custom_tilesets)
         require(chapter.slot not in slots, f"{chapter_id}: rom_chapter used twice")
         slots.add(chapter.slot)
         # The slot's own title/objective messages are what both targets display.
@@ -2279,6 +2295,14 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
             gfx = lz77(fe8_gfx.render_chapter_title_4bpp(rom.base, title_text))
             rom.repoint("chap_title_data", CHAP_TITLE_TABLE, title_id * 3, rom.alloc(gfx))
         chapters[chapter_id] = chapter.build()
+        if chapter.tileset is not None:
+            chapter.tileset["chapters"].append(chapter_id)
+            if native:
+                tileset_warnings.append(f"{chapter_id}: the native engine cannot load custom tilesets, "
+                                        "so it keeps the slot's own graphics")
+            else:
+                fe8_tileset.patch_chapter(rom, chapter.slot, chapter.tileset)
+                clone_slots[chapter.slot] = chapter.tileset["source"]
 
     mechanics.install_intercept()
     mechanics.install_footprints()
@@ -2289,7 +2313,8 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
     # engine does not follow a relocated table, so it keeps each chapter's own animation.
     if not native:
         try:
-            fe8_tileanim.finalize(rom, tile_anim_slots, _repoint_table_refs)
+            fe8_tileset.retarget_anims(tile_anim_slots, clone_slots)
+            fe8_tileanim.finalize(rom, tile_anim_slots, _repoint_table_refs, tileset_assets)
         except fe8_tileanim.TileAnimError as error:
             raise BuildError(str(error))
     patch = make_bps(base, bytes(rom.data))
@@ -2327,12 +2352,15 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
         "custom_battle_anims": custom_battle_anims,
         "custom_effects": custom_effects,
         "custom_tile_anims": custom_tile_anims,
+        "tileset_graphics": tileset_graphics,
+        "custom_tilesets": [{k: v for k, v in t.items() if k != "config"}
+                            for t in custom_tilesets.values()],
         "custom_characters": character_manifest["characters"],
         "custom_classes": class_manifest["classes"],
         "features": enabled_features,
         "messages": {**strings, **dialogue},
         "script_messages": sorted(scenes.messages.values()) if scenes else [],
-        "script_warnings": scenes.warnings if scenes else [],
+        "script_warnings": (scenes.warnings if scenes else []) + tileset_warnings,
         "chapters": chapters,
         "skipped_chapters": skipped,
         "quick_boot": boot,

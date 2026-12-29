@@ -206,6 +206,16 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
     ("GET", rf"/api/projects/{SLUG}/tilesets", lambda s, m, q, b: reply(s.tilesets(m["slug"]))),
     ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}\.png", lambda s, m, q, b: image(
         s.project_tileset_png(m["slug"], int(m["num"])))),
+    ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}/graphics", lambda s, m, q, b: reply(
+        s.get_tileset_graphics(m["slug"], int(m["num"])))),
+    ("PUT", rf"/api/projects/{SLUG}/tilesets/{NUM}/graphics", lambda s, m, q, b: reply(
+        s.put_tileset_graphics(m["slug"], int(m["num"]), b))),
+    ("DELETE", rf"/api/projects/{SLUG}/tilesets/{NUM}/graphics", lambda s, m, q, b: reply(
+        s.delete_tileset_graphics(m["slug"], int(m["num"])))),
+    ("POST", rf"/api/projects/{SLUG}/tilesets/{NUM}/export", lambda s, m, q, b: reply(
+        s.export_tileset_sheet(m["slug"], int(m["num"]), b))),
+    ("POST", rf"/api/projects/{SLUG}/tilesets/{NUM}/clone", lambda s, m, q, b: reply(
+        s.clone_tileset(m["slug"], int(m["num"]), b), 201)),
     ("GET", rf"/api/projects/{SLUG}/tilesets/{NUM}/brushes", lambda s, m, q, b: reply(
         s.brushes(m["slug"], int(m["num"])))),
     ("POST", rf"/api/projects/{SLUG}/build", lambda s, m, q, b: reply(s.build(
@@ -224,7 +234,8 @@ ROUTES = [(method, re.compile(pattern), handler) for method, pattern, handler in
         rom_assets.background_png(int(m["num"])))),
     ("GET", r"/api/tilesets", lambda s, m, q, b: reply(rom_assets.tilesets())),
     ("GET", rf"/api/tilesets/{NUM}\.png", lambda s, m, q, b: image(
-        rom_assets.tileset_png(int(m["num"])))),
+        s.project_tileset_png(q["project"], int(m["num"])) if "project" in q
+        else rom_assets.tileset_png(int(m["num"])))),
     ("GET", rf"/api/sprites/map/{NUM}\.png", lambda s, m, q, b: image(
         rom_assets.map_sprite_png(int(m["num"]), q.get("faction", "player"),
                                   int(q.get("frame", "0")), q.get("strip") == "1"))),
@@ -264,7 +275,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         if content_type == ROM_TYPE:
             self.send_header("Content-Disposition", 'attachment; filename="MyHack.gba"')
-        cache = "max-age=3600" if content_type == "image/png" and not self.path.startswith("/api/projects/") else "no-store"
+        url = urlsplit(self.path)
+        # Project images change as the project is edited; ROM images do not.
+        project_scoped = url.path.startswith("/api/projects/") or "project" in parse_qs(url.query)
+        cache = "max-age=3600" if content_type == "image/png" and not project_scoped else "no-store"
         self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(data)

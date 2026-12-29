@@ -265,7 +265,8 @@ class CampaignMixin:
                 if slot in used_slots:
                     continue
                 rec = CHAPTER_TABLE + slot * CHAPTER_SIZE
-                if tuple(rom_data[rec + 4:rec + 8]) != want:
+                # Custom tilesets (virtual ids from 1000) patch the slot, so any one will do.
+                if not (isinstance(want[0], int) and want[0] >= 1000) and tuple(rom_data[rec + 4:rec + 8]) != want:
                     continue
                 t_msg = struct.unpack_from("<H", rom_data, rec + 0x70)[0]
                 o_msg = struct.unpack_from("<H", rom_data, rec + 0x88)[0]

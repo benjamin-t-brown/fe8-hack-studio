@@ -19,6 +19,7 @@ import fe8_banim  # noqa: E402
 import fe8_effects  # noqa: E402
 import fe8_gfx  # noqa: E402
 import fe8_tileanim  # noqa: E402
+import fe8_tileset  # noqa: E402
 import rom_assets  # noqa: E402
 from storage import NotFound, ProjectError, read_json, require_object, write_json
 
@@ -1247,7 +1248,7 @@ class AssetsMixin:
 
     def _tileset_palette160(self, slug, tileset_id):
         """The project's colours for a tileset, or None when it keeps the vanilla ones."""
-        stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+        stored = read_json(self._tileset_doc_path(slug, tileset_id), {})
         custom = stored.get("palette")
         return tuple(custom) if isinstance(custom, list) and len(custom) == 160 else None
 
@@ -1257,9 +1258,11 @@ class AssetsMixin:
         if type(tileset_id) is not int:
             raise ProjectError("tileset must be an integer")
         try:
-            entry = fe8_tileanim.tileset(data, tileset_id)
-        except fe8_tileanim.TileAnimError as error:
+            source, info = fe8_tileset.source_entry(data, self.path(slug), tileset_id)
+        except fe8_tileset.TilesetError as error:
             raise NotFound(str(error))
+        entry = source if info is None else {**source, "id": tileset_id, "chapters": [],
+                                             "source": source["id"]}
         return entry, self._tileset_palette160(slug, tileset_id) or fe8_tileanim.tileset_palette(data, entry)
 
     def list_tile_anims(self, slug):
@@ -1274,9 +1277,20 @@ class AssetsMixin:
                             for frames in [fe8_tileanim.vanilla_frames(data, i)]],
                 "tilesets": [{"tileset": t["id"],
                               "objAnimIds": [{"objAnimId": i, "chapters": chapters} for i, chapters
-                                             in fe8_tileanim.tileset_anim_ids(data, t["id"]).items()]}
-                             for t in fe8_tileanim.tilesets(data)],
+                                             in fe8_tileanim.tileset_anim_ids(
+                                                 data, t.get("source", t["id"])).items()]}
+                             for t in [*fe8_tileanim.tilesets(data), *self._clone_anim_entries(slug)]],
             }
+
+    def _clone_anim_entries(self, slug):
+        """Cloned tilesets as {"id", "source"}: they animate like their source."""
+        vanilla = {t["id"] for t in rom_assets.tilesets()}
+        for tileset_id, folder in fe8_tileset.tileset_dirs(self.path(slug)).items():
+            if tileset_id not in vanilla:
+                try:
+                    yield {"id": tileset_id, "source": fe8_tileset.load_info(folder)["sourceTilesetId"]}
+                except fe8_tileset.TilesetError:
+                    continue
 
     def _anim_targets(self, slug, skip):
         """(directory, tileanim.json) of the other animations."""
@@ -1340,7 +1354,7 @@ class AssetsMixin:
                     frames = fe8_tileanim.vanilla_frames(rom, source)
                 else:
                     start = fe8_tileanim.FIRST_TILE * 32
-                    strip = fe8_tileanim.tileset_gfx(rom, entry)[start:start + 64 * 32].ljust(64 * 32, b"\0")
+                    strip = (self._edited_gfx(slug, entry["id"]) or fe8_tileanim.tileset_gfx(rom, entry))[start:start + 64 * 32].ljust(64 * 32, b"\0")
                     frames = [(30, strip), (30, strip)]
             except fe8_tileanim.TileAnimError as error:
                 raise ProjectError(str(error))
@@ -1458,17 +1472,20 @@ class AssetsMixin:
             rom = rom_assets.load().data
             entry, _ = self._anim_tileset(slug, tileset_id)
             custom = self._tileset_palette160(slug, tileset_id)
-            vanilla = fe8_tileanim.tileset_anim_ids(rom, tileset_id)
+            source_id = entry.get("source", tileset_id)
+            vanilla = fe8_tileanim.tileset_anim_ids(rom, source_id)
+            gfx = self._edited_gfx(slug, tileset_id)
             if chapter is not None and chapter in entry["chapters"]:
                 anim = fe8_tileanim.chapter_anim_id(rom, chapter)
             else:
-                chapter, anim = None, next(iter(vanilla), 0)
+                # A cloned tileset patches whichever slot uses it, so chapter targets still apply.
+                chapter, anim = chapter if "source" in entry else None, next(iter(vanilla), 0)
             found = {(kind, value): (name, directory)
                      for name, directory in fe8_tileanim.anim_dirs(self.path(slug)).items()
                      for info in [self._readable_anim(directory)] if info and info.get("target")
                      for kind, value in info["target"].items()}
             # Same precedence as the build.
-            match = next((found[key] for key in (("chapter", chapter), ("tileset", tileset_id),
+            match = next((found[key] for key in (("chapter", chapter), ("tileset", source_id),
                                                  ("objAnimId", anim)) if key in found), None)
             frames, source, problem = None, None, None
             if match:
@@ -1480,7 +1497,8 @@ class AssetsMixin:
                 frames = fe8_tileanim.vanilla_frames(rom, anim) if anim in fe8_tileanim.vanilla_anim_ids(rom) else []
         metatiles, images = [], []
         if frames:
-            metatiles, images = rom_assets.tile_anim_overlay(tileset_id, tuple(g for _, g in frames), custom)
+            metatiles, images = rom_assets.tile_anim_overlay(
+                source_id, tuple(g for _, g in frames), custom, gfx)
         return {"objAnimId": anim, "source": source, "error": problem, "metatiles": metatiles,
                 "frames": [{"duration": ticks, "image": _png_url(image)}
                            for (ticks, _), image in zip(frames, images)]}
@@ -1491,6 +1509,228 @@ class AssetsMixin:
             return fe8_tileanim.load_info(directory)
         except fe8_tileanim.TileAnimError:
             return None
+
+    # ---------- Tileset graphics (projects/<slug>/custom_tilesets/<id>/) ----------
+
+    def _edited_gfx(self, slug, tileset_id):
+        """The project's 4bpp graphics of a tileset, or None when they are vanilla."""
+        data = rom_assets.load().data
+        project = self.path(slug)
+        try:
+            source, info = fe8_tileset.source_entry(data, project, tileset_id)
+            if info is None and not any(fe8_tileset.sheet_owner(data, project, tileset_id, s)
+                                        for s in fe8_tileset.SHEETS):
+                return None
+            return fe8_tileset.combined_gfx(data, project, tileset_id)
+        except fe8_tileset.TilesetError as error:
+            raise ProjectError(str(error))
+
+    def _tileset_info(self, slug, tileset_id):
+        """(tileset.json, its directory); a fresh one for an untouched vanilla tileset."""
+        entry = self._tileset(slug, tileset_id)
+        directory = self.path(slug) / "custom_tilesets" / str(tileset_id)
+        if (directory / "tileset.json").is_file():
+            try:
+                return fe8_tileset.load_info(directory), directory
+            except fe8_tileset.TilesetError as error:
+                raise ProjectError(str(error))
+        bank = fe8_tileset.default_bank(rom_assets.load().data, entry)
+        return {"format": 1, "id": tileset_id, "name": f"Tileset {tileset_id}",
+                "sourceTilesetId": tileset_id, "previewBank": bank,
+                "colors": self._bank_colors(slug, tileset_id, bank), "sheets": {}}, directory
+
+    def _bank_colors(self, slug, tileset_id, bank):
+        source = self._tileset(slug, tileset_id).get("sourceTilesetId", tileset_id)
+        palette = (self._tileset_palette160(slug, tileset_id)
+                   or rom_assets.tileset_palette_bgr555(source))
+        return list(palette[bank * 16:bank * 16 + 16])
+
+    def _recolor_sheets(self, slug, tileset_id):
+        """Give the sheets a tileset edits the colours of its preview bank."""
+        data, project = rom_assets.load().data, self.path(slug)
+        for sheet in fe8_tileset.SHEETS:
+            try:
+                owner = fe8_tileset.sheet_owner(data, project, tileset_id, sheet)
+                if owner is None:
+                    continue
+                directory, info = owner
+                path = directory / f"{sheet}.png"
+                blob = fe8_tileset.read_png(path, info["colors"], info["sheets"][sheet])
+                info["colors"] = self._bank_colors(slug, int(directory.name), info["previewBank"])
+                fe8_tileset.write_png(path, blob, info["colors"])
+                fe8_tileset.save_info(directory, info)
+            except fe8_tileset.TilesetError:
+                continue  # a broken sheet stays as the artist left it
+
+    def _sheet_owners(self, slug, tileset_id):
+        """[(directory, info)] of the edited sheets a tileset uses, once per directory.
+
+        A vanilla tileset sharing an `obj` asset finds them in another tileset's directory.
+        """
+        data, project = rom_assets.load().data, self.path(slug)
+        owners = {}
+        for sheet in fe8_tileset.SHEETS:
+            try:
+                owner = fe8_tileset.sheet_owner(data, project, tileset_id, sheet)
+            except fe8_tileset.TilesetError:
+                continue  # reported by get_tileset_graphics
+            if owner:
+                owners.setdefault(owner[0], owner[1])
+        return list(owners.items())
+
+    def get_tileset_graphics(self, slug, tileset_id):
+        """What can be edited in Aseprite; "error" says why the files would not build."""
+        with self.lock:
+            entry = self._tileset(slug, tileset_id)
+            info, _ = self._tileset_info(slug, tileset_id)
+            data, project = rom_assets.load().data, self.path(slug)
+            files, error = {}, None
+            for sheet in fe8_tileset.SHEETS:
+                if not entry[sheet]:
+                    continue
+                files[sheet] = None
+                try:
+                    owner = fe8_tileset.sheet_owner(data, project, tileset_id, sheet)
+                    if owner:
+                        files[sheet] = f"custom_tilesets/{owner[0].name}/{sheet}.png"
+                    fe8_tileset.sheet_gfx(data, project, tileset_id, sheet)
+                except fe8_tileset.TilesetError as problem:
+                    error = str(problem)
+            custom = bool(entry.get("custom"))
+            # The bank the sheet on disk is coloured with.
+            bank = next((owner["previewBank"] for _, owner in self._sheet_owners(slug, tileset_id)),
+                        info["previewBank"])
+            return {"id": tileset_id, "custom": custom, "name": info["name"],
+                    "sourceTilesetId": info["sourceTilesetId"], "previewBank": bank,
+                    "files": files, "error": error,
+                    "shared": {} if custom else {
+                        sheet: [t["id"] for t in rom_assets.tilesets()
+                                if t[sheet] == entry[sheet] and t["id"] != tileset_id]
+                        for sheet in files}}
+
+    def export_tileset_sheet(self, slug, tileset_id, data):
+        """Write obj1.png / obj2.png for Aseprite. Existing edits are kept unless overwrite."""
+        body = require_object(data)
+        sheet, overwrite = body.get("sheet", "obj1"), body.get("overwrite") is True
+        with self.lock:
+            entry = self._tileset(slug, tileset_id)
+            if sheet not in fe8_tileset.SHEETS or not entry[sheet]:
+                raise ProjectError(f"tileset {tileset_id} has no sheet {sheet!r}")
+            rom, project = rom_assets.load().data, self.path(slug)
+            try:
+                owner = fe8_tileset.sheet_owner(rom, project, tileset_id, sheet)
+                if owner is None or overwrite:
+                    info, directory = self._tileset_info(slug, tileset_id) if owner is None else owner[::-1]
+                    source = entry.get("sourceTilesetId", tileset_id)
+                    asset = next(t for t in rom_assets.tilesets() if t["id"] == source)[sheet]
+                    blob = fe8_tileset.vanilla_asset(rom, asset)
+                    info["sheets"][sheet] = len(blob) // 32
+                    fe8_tileset.save_info(directory, info)
+                    fe8_tileset.write_png(directory / f"{sheet}.png", blob, info["colors"])
+                    self._touch(project)
+                else:
+                    directory = owner[0]
+            except fe8_tileset.TilesetError as error:
+                raise ProjectError(str(error))
+            path = directory / f"{sheet}.png"
+            return {"file": f"custom_tilesets/{directory.name}/{sheet}.png", "path": str(path.resolve())}
+
+    def put_tileset_graphics(self, slug, tileset_id, data):
+        """Rename a tileset or change the palette bank its sheets are previewed in."""
+        require_object(data)
+        unknown = sorted(set(data) - {"name", "previewBank"})
+        if unknown:
+            raise ProjectError(f"unknown tileset field {unknown[0]!r}")
+        with self.lock:
+            info, directory = self._tileset_info(slug, tileset_id)
+            if "name" in data:
+                info["name"] = _clean_name(data["name"], f"Tileset {tileset_id}")
+            bank = data.get("previewBank", info["previewBank"])
+            if type(bank) is not int or not 0 <= bank < 10:
+                raise ProjectError("previewBank must be 0..9")
+            changed, info["previewBank"] = bank != info["previewBank"], bank
+            fe8_tileset.save_info(directory, info)
+            if "previewBank" in data:
+                # A shared sheet is coloured by the bank of the directory that holds it.
+                for owner_dir, owner in self._sheet_owners(slug, tileset_id):
+                    if owner["previewBank"] != bank:
+                        owner["previewBank"], changed = bank, True
+                        fe8_tileset.save_info(owner_dir, owner)
+            if changed:
+                self._recolor_sheets(slug, tileset_id)
+                # Without sheets of its own there was nothing to recolour.
+                info = fe8_tileset.load_info(directory)
+                if not any((directory / f"{s}.png").is_file() for s in fe8_tileset.SHEETS):
+                    info["colors"] = self._bank_colors(slug, tileset_id, bank)
+                    fe8_tileset.save_info(directory, info)
+            self._touch(self.path(slug))
+            return self.get_tileset_graphics(slug, tileset_id)
+
+    def clone_tileset(self, slug, tileset_id, data):
+        """Copy a tileset as the project has it (graphics, palette, config) to a new id."""
+        body = require_object(data)
+        with self.lock:
+            entry = self._tileset(slug, tileset_id)
+            rom, project = rom_assets.load().data, self.path(slug)
+            vanilla = rom_assets.tilesets()
+            source = entry.get("sourceTilesetId", tileset_id)
+            new_id = max([len(vanilla), *fe8_tileset.tileset_dirs(project)]) + 1
+            if new_id > fe8_tileset.MAX_CUSTOM_ID:
+                raise ProjectError("no free tileset id")
+            current, _ = self._tileset_info(slug, tileset_id)
+            stored = read_json(self._tileset_doc_path(slug, tileset_id), {})
+            name = _clean_name(body.get("name"), f"Tileset {new_id}")
+            bank = current["previewBank"]
+            palette = list(self._tileset_palette160(slug, tileset_id)
+                           or rom_assets.tileset_palette_bgr555(source))
+            colors = palette[bank * 16:bank * 16 + 16]
+            try:
+                sheets = {s: fe8_tileset.sheet_gfx(rom, project, tileset_id, s) for s in fe8_tileset.SHEETS}
+            except fe8_tileset.TilesetError as error:
+                raise ProjectError(str(error))
+            sheets = {s: blob for s, blob in sheets.items() if blob is not None}
+            directory = project / "custom_tilesets" / str(new_id)
+            directory.mkdir(parents=True)
+            for sheet, blob in sheets.items():
+                fe8_tileset.write_png(directory / f"{sheet}.png", blob, colors)
+            fe8_tileset.save_info(directory, {
+                "format": 1, "id": new_id, "name": name, "sourceTilesetId": source,
+                "assets": fe8_tileset.virtual_assets(new_id, bool(entry["obj2"])),
+                "previewBank": bank, "colors": colors,
+                "sheets": {s: len(blob) // 32 for s, blob in sheets.items()},
+                "palette": palette, "terrain": stored.get("terrain", {}),
+                "brushes": stored.get("brushes", [])})
+            self._touch(project)
+            return self.get_tileset_graphics(slug, new_id)
+
+    def delete_tileset_graphics(self, slug, tileset_id):
+        """Delete a cloned tileset, or give a vanilla one its own graphics back."""
+        with self.lock:
+            entry = self._tileset(slug, tileset_id)
+            rom, project = rom_assets.load().data, self.path(slug)
+            if entry.get("custom"):
+                used = []
+                for path in sorted((project / "maps").glob("*.json")):
+                    ids = read_json(path).get("tileset") or {}
+                    if ids.get("obj1") == entry["obj1"]:
+                        used.append(path.stem)
+                if used:
+                    raise ProjectError(f"tileset {tileset_id} is used by map(s) {', '.join(used)}")
+                shutil.rmtree(project / "custom_tilesets" / str(tileset_id))
+            else:
+                for sheet in fe8_tileset.SHEETS:
+                    while entry[sheet]:
+                        try:
+                            owner = fe8_tileset.sheet_owner(rom, project, tileset_id, sheet)
+                        except fe8_tileset.TilesetError as error:
+                            raise ProjectError(str(error))
+                        if owner is None:
+                            break
+                        (owner[0] / f"{sheet}.png").unlink()
+                        owner[1]["sheets"].pop(sheet, None)
+                        fe8_tileset.save_info(owner[0], owner[1])
+            self._touch(project)
+            return {"deleted": tileset_id}
 
     def open_asset_file(self, slug, data):
         """Open an exported project asset PNG in Aseprite (or default image editor)."""

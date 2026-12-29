@@ -331,18 +331,26 @@ def build(rom, project):
     return manifest, (pending, slots)
 
 
-def finalize(rom, pending, repoint_table):
-    """Append the assigned animations to a relocated asset table and patch the chapters."""
+def finalize(rom, pending, repoint_table, extra=()):
+    """Append new assets to a relocated asset table and patch the animated chapters.
+
+    `extra` are addresses that already own the ids from ASSET_COUNT on (custom tilesets);
+    the assigned animations follow them.
+    """
     entries, slots = pending
-    if not entries:
+    if not entries and not extra:
         return
-    _require(ASSET_COUNT + len(entries) <= MAX_ASSET_ID + 1,
-             f"only {MAX_ASSET_ID + 1 - ASSET_COUNT} tileset/chapter tile animations fit")
+    first = ASSET_COUNT + len(extra)
+    _require(first + len(entries) <= MAX_ASSET_ID + 1,
+             f"only {MAX_ASSET_ID + 1 - ASSET_COUNT} custom tileset assets and "
+             "tileset/chapter tile animations fit")
     table = bytearray(rom.data[ASSET_TABLE:ASSET_TABLE + 4 * ASSET_COUNT])
+    table += b"".join(struct.pack("<I", address) for address in extra)
     for number, (entry, address) in enumerate(entries):
-        entry["assetId"] = ASSET_COUNT + number
+        entry["assetId"] = first + number
         table += struct.pack("<I", address)
     new_table = rom.alloc(bytes(table))
     repoint_table(rom, ASSET_TABLE, new_table, "gChapterDataAssetTable")
+    rom.asset_table = new_table - GBA  # later table writes must go to the live copy
     for chapter, entry in sorted(slots.items()):
         rom.data[CHAPTER_TABLE + chapter * CHAPTER_SIZE + OBJ_ANIM_FIELD] = entry["assetId"]

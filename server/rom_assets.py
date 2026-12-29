@@ -485,7 +485,7 @@ def tileset_palette_bgr555(tileset_id):
     return [rom.u16(offset + 2 * i) for i in range(160)]
 
 
-def _render_tileset_png(tileset_id, custom_bgr555=None):
+def _render_tileset_png(tileset_id, custom_bgr555=None, custom_gfx=None):
     entry = next((t for t in tilesets() if t["id"] == tileset_id), None)
     if entry is None:
         raise AssetNotFound(f"no tileset {tileset_id}")
@@ -494,12 +494,9 @@ def _render_tileset_png(tileset_id, custom_bgr555=None):
     def asset(index):
         return rom.pointer(ASSET_TABLE + 4 * index)
 
-    gfx = bytearray(rom.graphics(asset(entry["obj1"])))
-    if entry["obj2"] and asset(entry["obj2"]) is not None:
-        gfx = gfx.ljust(0x4000, b"\0")[:0x4000] + rom.graphics(asset(entry["obj2"]))
+    gfx = custom_gfx if custom_gfx is not None else fe8_tileanim.tileset_gfx(rom.data, entry)
     if custom_bgr555 is not None:
-        colours = [((c & 0x1F) * 255 // 31, ((c >> 5) & 0x1F) * 255 // 31, ((c >> 10) & 0x1F) * 255 // 31, 255)
-                   for c in custom_bgr555]
+        colours = _colour_list(custom_bgr555)
     else:
         colours = rom.palette(asset(entry["palette"]), 160)
     config = rom.graphics(asset(entry["config"]))
@@ -513,6 +510,12 @@ def _render_tileset_png(tileset_id, custom_bgr555=None):
                         colours[bank * 16:bank * 16 + 16],
                         hflip=bool(cell & 0x400), vflip=bool(cell & 0x800), opaque=True)
     return canvas.png()
+
+
+@lru_cache(maxsize=32)
+def tileset_png_custom(tileset_id, bgr555, gfx):
+    """The sheet of a vanilla tileset's metatiles with a project's colours (or None) and graphics."""
+    return _render_tileset_png(tileset_id, custom_bgr555=bgr555, custom_gfx=gfx)
 
 
 def _colour_list(palette160):
@@ -530,7 +533,7 @@ def tile_strip_png(gfx, colors_bgr555):
 
 
 @lru_cache(maxsize=64)
-def tile_anim_overlay(tileset_id, frames, custom_bgr555=None):
+def tile_anim_overlay(tileset_id, frames, custom_bgr555=None, custom_gfx=None):
     """The metatiles that use animated tiles, rendered once per frame.
 
     `frames` is a tuple of 4bpp strips. Returns (metatile numbers, [512x512 PNG laid
@@ -540,7 +543,7 @@ def tile_anim_overlay(tileset_id, frames, custom_bgr555=None):
     if entry is None:
         raise AssetNotFound(f"no tileset {tileset_id}")
     rom = load()
-    base = fe8_tileanim.tileset_gfx(rom.data, entry)
+    base = custom_gfx if custom_gfx is not None else fe8_tileanim.tileset_gfx(rom.data, entry)
     config = rom.graphics(rom.pointer(ASSET_TABLE + 4 * entry["config"]))
     colours = (_colour_list(custom_bgr555) if custom_bgr555 is not None
                else rom.palette(rom.pointer(ASSET_TABLE + 4 * entry["palette"]), 160))

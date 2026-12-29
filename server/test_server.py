@@ -1425,6 +1425,90 @@ assert.equal(grown.tiles[21], 80);
         self.assertEqual(self.ok("GET", api)["anims"], [])
         self.assertIsNone(self.ok("GET", f"{api}/preview?tileset=1")["source"])
 
+    def test_custom_tileset_pipeline(self):
+        slug = self.ok("POST", "/api/projects", {"name": "Tiles", "template": "starter"}, 201)["slug"]
+        api = f"/api/projects/{slug}/tilesets"
+        vanilla = self.ok("GET", "/api/tilesets")
+        sheet = self.assert_png("/api/tilesets/1.png", (512, 512))
+
+        clone = self.ok("POST", f"{api}/1/clone", {"name": "Lava"}, 201)
+        number = len(vanilla) + 1
+        self.assertEqual((clone["id"], clone["name"], clone["custom"], clone["sourceTilesetId"]),
+                         (number, "Lava", True, 1))
+        self.assertEqual(clone["files"], {"obj1": f"custom_tilesets/{number}/obj1.png"})
+        listed = self.ok("GET", api)
+        self.assertEqual([t["id"] for t in listed], list(range(1, number + 1)))
+        entry = listed[-1]
+        self.assertNotIn(entry["obj1"], [t["obj1"] for t in vanilla])
+        self.assertEqual(self.assert_png(f"{api}/{number}.png", (512, 512)),
+                         self.assert_png(f"{api}/1.png", (512, 512)))
+        self.assertTrue(self.ok("GET", f"{api}/{number}/brushes"))
+        self.assertIsNotNone(self.ok("GET", f"/api/projects/{slug}/tile-anims/preview?tileset={number}"))
+
+        # Editing the clone's sheet changes only the clone.
+        path = self.dir / slug / clone["files"]["obj1"]
+        width, height, pixels, colours = fe8_banim._indexed_pixels(path.read_bytes())
+        pixels = bytearray((p + 1) % 16 for p in pixels)
+        path.write_bytes(fe8_banim.encode_indexed_png(width, height, pixels, colours))
+        edited = self.assert_png(f"{api}/{number}.png", (512, 512))
+        self.assertNotEqual(edited, sheet)
+        self.assertEqual(self.assert_png(f"/api/tilesets/{number}.png?project={slug}", (512, 512)), edited)
+        self.assertEqual(self.assert_png(f"{api}/1.png", (512, 512)), sheet)
+
+        # Preview bank recolours the sheet and keeps its indices; rename; palette of its own.
+        changed = self.ok("PUT", f"{api}/{number}/graphics", {"previewBank": 4, "name": "Magma"})
+        self.assertEqual((changed["previewBank"], changed["name"]), (4, "Magma"))
+        self.assertEqual(fe8_banim._indexed_pixels(path.read_bytes())[2], pixels)
+        self.assertEqual(self.assert_png(f"{api}/{number}.png", (512, 512)), edited)
+        palette = self.ok("GET", f"/api/projects/{slug}/tileset-palettes/{number}")
+        self.ok("PUT", f"/api/projects/{slug}/tileset-palettes/{number}", {"colors": ["#ff0000", "#00ff00", "#0000ff", "#ffff00"] * 40})
+        self.assertNotEqual(self.assert_png(f"{api}/{number}.png", (512, 512)), edited)
+        self.assertEqual(self.assert_png(f"{api}/1.png", (512, 512)), sheet)
+        self.ok("PUT", f"/api/projects/{slug}/tileset-palettes/{number}", {"colors": palette["vanilla"]})
+
+        # A map on the clone builds; it cannot be deleted while used.
+        game_map = self.ok("GET", f"/api/projects/{slug}/maps/ch01")
+        own = game_map["tileset"]
+        game_map["tileset"] = {k: entry[k] for k in ("obj1", "obj2", "palette", "config")}
+        self.ok("PUT", f"/api/projects/{slug}/maps/ch01", game_map)
+        self.ok("POST", f"/api/projects/{slug}/build", {})
+        hooks = json.loads((self.dir / slug / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual([(t["id"], t["chapters"]) for t in hooks["custom_tilesets"]], [(number, ["ch01"])])
+        status, data = self.request("DELETE", f"{api}/{number}/graphics")
+        self.assertEqual(status, 400)
+        self.assertIn("ch01", data["error"])
+        game_map["tileset"] = own
+        self.ok("PUT", f"/api/projects/{slug}/maps/ch01", game_map)
+        self.ok("DELETE", f"{api}/{number}/graphics")
+        self.assertEqual(len(self.ok("GET", api)), len(vanilla))
+
+        # In place: the export of a shared sheet is one file, and reset restores vanilla.
+        self.assertEqual(self.request("POST", f"{api}/1/export", {"sheet": "obj2"})[0], 400)
+        exported = self.ok("POST", f"{api}/1/export", {"sheet": "obj1"})
+        with mock.patch("assets._open_file_in_aseprite", return_value={"opened": True}):
+            self.ok("POST", f"/api/projects/{slug}/assets/open", {"file": exported["file"]})
+        shared = self.ok("GET", f"{api}/1/graphics")["shared"]["obj1"]
+        self.assertEqual(self.ok("POST", f"{api}/{shared[0]}/export", {"sheet": "obj1"})["file"],
+                         exported["file"])
+        # Changing the bank from a tileset that shares the sheet recolours that sheet.
+        path = self.dir / slug / exported["file"]
+        before = fe8_banim._indexed_pixels(path.read_bytes())
+        bank = (self.ok("GET", f"{api}/{shared[0]}/graphics")["previewBank"] + 1) % 5
+        changed = self.ok("PUT", f"{api}/{shared[0]}/graphics", {"previewBank": bank})
+        self.assertEqual(changed["previewBank"], bank)
+        self.assertEqual(self.ok("GET", f"{api}/1/graphics")["previewBank"], bank)
+        after = fe8_banim._indexed_pixels(path.read_bytes())
+        self.assertEqual(after[2], before[2])
+        self.assertNotEqual(after[3], before[3])
+        for url, cache in ((f"/api/tilesets/1.png?project={slug}", "no-store"),
+                           ("/api/tilesets/1.png", "max-age=3600")):
+            connection = http.client.HTTPConnection(*self.server.server_address, timeout=60)
+            self.addCleanup(connection.close)
+            connection.request("GET", url)
+            self.assertEqual(connection.getresponse().getheader("Cache-Control"), cache)
+        self.ok("DELETE", f"{api}/{shared[0]}/graphics")
+        self.assertIsNone(self.ok("GET", f"{api}/1/graphics")["files"]["obj1"])
+
     def test_effect_pipeline(self):
         self.ok("POST", "/api/projects", {"name": "Fx", "template": "starter"}, 201)
         api = "/api/projects/fx/effects"

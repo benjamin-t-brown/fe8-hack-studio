@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "server"))
 import build_rom  # noqa: E402
+import fe8_tileset  # noqa: E402
 import rom_assets  # noqa: E402
 from assets import AssetsMixin  # noqa: E402
 from campaign import CampaignMixin  # noqa: E402
@@ -388,10 +389,13 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
             stored[str(number)] = entry
         with self.lock:
             directory = self.path(slug)
-            for path in sorted((directory / "tilesets").glob("*.json")):
+            paths = [(path.stem, path) for path in sorted((directory / "tilesets").glob("*.json"))]
+            paths += [(str(i), folder / "tileset.json")
+                      for i, folder in fe8_tileset.tileset_dirs(directory).items()]
+            for name, path in paths:
                 for terrain in read_json(path).get("terrain", {}).values():
                     if terrain >= len(vanilla) and str(terrain) not in stored:
-                        raise ProjectError(f"terrain {terrain:#04x} is still used by tileset {path.stem}")
+                        raise ProjectError(f"terrain {terrain:#04x} is still used by tileset {name}")
             write_json(directory / "terrains.json", {"format": 1, "terrains": stored})
             self._touch(directory)
         return self.get_terrains(slug)
@@ -410,16 +414,38 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
     # ---------- Tileset configs ----------
 
     @staticmethod
-    def _tileset(tileset_id):
+    def _custom_entry(tileset_id, info):
+        """A cloned tileset shaped like a rom_assets.tilesets() entry."""
+        source = next((t for t in rom_assets.tilesets() if t["id"] == info["sourceTilesetId"]), None)
+        if source is None:
+            raise ProjectError(f"tileset {tileset_id}: unknown source tileset")
+        return {**source, **fe8_tileset.virtual_assets(tileset_id, bool(source["obj2"])),
+                "id": tileset_id, "chapters": [], "custom": True,
+                "name": info.get("name") or f"Tileset {tileset_id}", "sourceTilesetId": source["id"]}
+
+    def _tileset(self, slug, tileset_id):
         entry = next((t for t in rom_assets.tilesets() if t["id"] == tileset_id), None)
-        if entry is None:
-            raise NotFound(f"no tileset {tileset_id}")
-        return entry
+        if entry is not None:
+            return entry
+        with self.lock:
+            folder = fe8_tileset.tileset_dirs(self.path(slug)).get(tileset_id)
+            if folder is None:
+                raise NotFound(f"no tileset {tileset_id}")
+            try:
+                return self._custom_entry(tileset_id, fe8_tileset.load_info(folder))
+            except fe8_tileset.TilesetError as error:
+                raise ProjectError(str(error))
+
+    def _tileset_doc_path(self, slug, tileset_id):
+        """Where a tileset's terrain, brush and palette overrides live."""
+        if any(t["id"] == tileset_id for t in rom_assets.tilesets()):
+            return self.path(slug) / "tilesets" / f"{tileset_id}.json"
+        return self.path(slug) / "custom_tilesets" / str(tileset_id) / "tileset.json"
 
     def get_tileset_config(self, slug, tileset_id):
-        entry = self._tileset(tileset_id)
+        entry = self._tileset(slug, tileset_id)
         with self.lock:
-            stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+            stored = read_json(self._tileset_doc_path(slug, tileset_id), {})
         return {"format": 1, "tileset": tileset_id, "config": entry["config"],
                 "shared": [t["id"] for t in rom_assets.tilesets()
                            if t["config"] == entry["config"] and t["id"] != tileset_id],
@@ -432,7 +458,7 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
         assignments are written to each of them.
         """
         require_object(data)
-        entry = self._tileset(tileset_id)
+        entry = self._tileset(slug, tileset_id)
         current = self.get_tileset_config(slug, tileset_id)
         terrain = data.get("terrain", current["terrain"])
         brushes = data.get("brushes", current["brushes"])
@@ -447,6 +473,9 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
             terrain = {k: v for k, v in sorted(terrain.items(), key=lambda p: int(p[0]))
                        if v != vanilla[int(k)]}
             check_brushes(brushes)
+            if entry.get("custom"):
+                path = self._tileset_doc_path(slug, tileset_id)
+                write_json(path, {**read_json(path), "terrain": terrain, "brushes": brushes})
             for other in rom_assets.tilesets():
                 if other["config"] != entry["config"]:
                     continue
@@ -479,10 +508,10 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
         return (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)
 
     def get_tileset_palette(self, slug, tileset_id):
-        entry = self._tileset(tileset_id)
-        vanilla = rom_assets.tileset_palette_bgr555(tileset_id)
+        entry = self._tileset(slug, tileset_id)
+        vanilla = rom_assets.tileset_palette_bgr555(entry.get("sourceTilesetId", tileset_id))
         with self.lock:
-            stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+            stored = read_json(self._tileset_doc_path(slug, tileset_id), {})
         custom = stored.get("palette")
         active = custom if isinstance(custom, list) and len(custom) == 160 else vanilla
         return {
@@ -497,8 +526,8 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
 
     def put_tileset_palette(self, slug, tileset_id, data):
         require_object(data)
-        entry = self._tileset(tileset_id)
-        vanilla = rom_assets.tileset_palette_bgr555(tileset_id)
+        entry = self._tileset(slug, tileset_id)
+        vanilla = rom_assets.tileset_palette_bgr555(entry.get("sourceTilesetId", tileset_id))
         raw_colors = data.get("colors")
         if raw_colors is None:
             bgr = None
@@ -510,6 +539,9 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
                 bgr = None
         with self.lock:
             directory = self.path(slug)
+            if entry.get("custom"):
+                path = self._tileset_doc_path(slug, tileset_id)
+                write_json(path, {**read_json(path), "palette": bgr or vanilla})
             for other in rom_assets.tilesets():
                 if other["palette"] != entry["palette"]:
                     continue
@@ -526,22 +558,37 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
                     write_json(path, doc)
                 else:
                     path.unlink(missing_ok=True)
+            self._recolor_sheets(slug, tileset_id)
             self._touch(directory)
         return self.get_tileset_palette(slug, tileset_id)
 
     def project_tileset_png(self, slug, tileset_id):
-        self._tileset(tileset_id)
+        entry = self._tileset(slug, tileset_id)
+        source = entry.get("sourceTilesetId", tileset_id)
         with self.lock:
-            stored = read_json(self.path(slug) / "tilesets" / f"{tileset_id}.json", {})
+            stored = read_json(self._tileset_doc_path(slug, tileset_id), {})
+            gfx = self._edited_gfx(slug, tileset_id)
         custom = stored.get("palette")
-        if isinstance(custom, list) and len(custom) == 160:
-            return rom_assets.tileset_png_with_palette(tileset_id, custom)
-        return rom_assets.tileset_png(tileset_id)
+        custom = tuple(custom) if isinstance(custom, list) and len(custom) == 160 else None
+        if custom is not None and list(custom) == rom_assets.tileset_palette_bgr555(source):
+            custom = None  # a clone's untouched copy renders exactly like the vanilla sheet
+        if custom is None and gfx is None:
+            return rom_assets.tileset_png(source)
+        return rom_assets.tileset_png_custom(source, custom, gfx)
 
     def tilesets(self, slug):
-        """Vanilla tilesets with the project's terrain assignments applied."""
+        """Vanilla and cloned tilesets with the project's terrain assignments applied."""
+        entries = list(rom_assets.tilesets())
+        with self.lock:
+            for tileset_id, folder in fe8_tileset.tileset_dirs(self.path(slug)).items():
+                if tileset_id <= len(rom_assets.tilesets()):
+                    continue
+                try:
+                    entries.append(self._custom_entry(tileset_id, fe8_tileset.load_info(folder)))
+                except (ProjectError, fe8_tileset.TilesetError):
+                    continue  # the build reports it
         result = []
-        for entry in rom_assets.tilesets():
+        for entry in entries:
             terrain = list(entry["terrain"])
             for metatile, number in self.get_tileset_config(slug, entry["id"])["terrain"].items():
                 terrain[int(metatile)] = number
@@ -552,8 +599,9 @@ class ProjectStore(CampaignMixin, CharactersMixin, ClassesMixin, ScriptMixin, As
         """Custom brushes first (they win terrain ownership), then the other vanilla ones."""
         custom = self.get_tileset_config(slug, tileset_id)["brushes"]
         replaced = {b["id"] for b in custom}
+        source = self._tileset(slug, tileset_id).get("sourceTilesetId", tileset_id)
         return ([{**b, "source": "project"} for b in custom]
-                + [{**b, "source": "base"} for b in rom_assets.autotile_brushes(tileset_id)
+                + [{**b, "source": "base"} for b in rom_assets.autotile_brushes(source)
                    if b["id"] not in replaced])
 
     # ---------- Build ----------

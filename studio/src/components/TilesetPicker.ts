@@ -7,7 +7,7 @@ import { loadImage } from "./MapCanvas";
 import { el, feBadge } from "../ui/components";
 
 /** Render a crisp cropped sample (10x5 metatiles = 160x80) of a tileset PNG. */
-export function feTilesetPreview(tilesetId: number, width = 160, height = 80): HTMLCanvasElement {
+export function feTilesetPreview(tilesetId: number, width = 160, height = 80, slug?: string | null): HTMLCanvasElement {
   const canvas = el("canvas", {
     class: "fe-tileset-thumb",
     width: String(width),
@@ -15,7 +15,7 @@ export function feTilesetPreview(tilesetId: number, width = 160, height = 80): H
   });
   const ctx = canvas.getContext("2d")!;
   ctx.imageSmoothingEnabled = false;
-  const img = loadImage(assetUrl.tileset(tilesetId));
+  const img = loadImage(assetUrl.tileset(tilesetId, slug));
   const draw = () => {
     ctx.clearRect(0, 0, width, height);
     ctx.imageSmoothingEnabled = false;
@@ -30,6 +30,8 @@ export function feTilesetPreview(tilesetId: number, width = 160, height = 80): H
 export function feTilesetPicker(opts: {
   tilesets: TilesetInfo[];
   selectedId: number;
+  /** Project whose tileset edits and clones the previews show. */
+  slug?: string | null;
   onSelect: (tileset: TilesetInfo) => void;
 }): HTMLElement {
   let selectedId = opts.selectedId;
@@ -51,14 +53,14 @@ export function feTilesetPicker(opts: {
               render();
             },
           },
-          feTilesetPreview(t.id, 160, 80),
+          feTilesetPreview(t.id, 160, 80, opts.slug),
           el(
             "div",
             { class: "fe-tileset-card__meta" },
-            el("strong", {}, `Tileset ${t.id}`),
-            feBadge(`PAL ${t.palette}`, isSel ? "gold" : "flag"),
+            el("strong", {}, t.name ?? `Tileset ${t.id}`),
+            t.custom ? feBadge("CUSTOM", "saphryn") : feBadge(`PAL ${t.palette}`, isSel ? "gold" : "flag"),
           ),
-          el("div", { class: "fe-tileset-card__sub" }, chList ? `Used in ${chList}` : `obj ${t.obj1} / cfg ${t.config}`),
+          el("div", { class: "fe-tileset-card__sub" }, t.custom ? `Tileset ${t.id}, cloned from ${t.sourceTilesetId}` : chList ? `Used in ${chList}` : `obj ${t.obj1} / cfg ${t.config}`),
         );
       }),
     );

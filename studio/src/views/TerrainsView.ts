@@ -2,7 +2,7 @@
  * Terrains & Tilesets: terrain stats and movement costs, metatile -> terrain
  * painting and custom auto-tile brushes. Every change is saved immediately.
  */
-import { api, assetUrl, TerrainOverride, TileAnimDoc, TileAnimFrames, TileAnimList, TerrainsData, TerrainStats, TilesetConfig, TilesetInfo, TilesetPalette } from "../api";
+import { api, assetUrl, TerrainOverride, TileAnimDoc, TileAnimFrames, TileAnimList, TerrainsData, TerrainStats, TilesetConfig, TilesetGraphics, TilesetInfo, TilesetPalette, TilesetSheet } from "../api";
 import { Brush, EAST, neighbourMask, NORTH, SOUTH, WEST } from "../autotile";
 import { drawMetatile, dropImages, loadImage, terrainColour } from "../components/MapCanvas";
 import { feTilesetPicker } from "../components/TilesetPicker";
@@ -15,6 +15,7 @@ interface TilesetData {
   id: number;
   config: TilesetConfig;
   brushes: Brush[];
+  graphics: TilesetGraphics;
 }
 
 /** UI state that survives switching tabs. */
@@ -290,8 +291,12 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
 
   const loadTileset = async () => {
     const { id } = tileset();
-    const [config, brushes] = await Promise.all([api.getTilesetConfig(slug, id), api.getBrushes(slug, id)]);
-    current = { id, config, brushes };
+    const [config, brushes, graphics] = await Promise.all([
+      api.getTilesetConfig(slug, id),
+      api.getBrushes(slug, id),
+      api.getTilesetGraphics(slug, id),
+    ]);
+    current = { id, config, brushes, graphics };
   };
 
   /**
@@ -560,9 +565,125 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
     ];
   };
 
+  // ---------- Tileset graphics (Aseprite) ----------
+
+  const tilesetName = (t: Tileset) => t.name ?? `Tileset ${t.id}`;
+
+  /** Re-read tileset images and data, then show tileset `id`. */
+  const reloadTileset = async (id: number) => {
+    tilesets = await api.getProjectTilesets(slug);
+    paletteRev = Date.now();
+    dropImages(`/api/projects/${encodeURIComponent(slug)}/tilesets/`);
+    ui.tileset = id;
+    current = null;
+    animList = null;
+  };
+
+  /** Run a graphics change after the pending saves, then reload. `work` returns the tileset to show. */
+  const graphicsTask = (work: () => Promise<number>) =>
+    queue(async () => {
+      let id = tileset().id;
+      try {
+        id = await work();
+      } finally {
+        await reloadTileset(id);
+      }
+    });
+
+  const editSheet = (sheet: TilesetSheet) => {
+    const { id } = tileset();
+    graphicsTask(async () => {
+      const { file } = await api.exportTilesetSheet(slug, id, sheet);
+      const opened = await api.openAssetInAseprite(slug, file);
+      showToast(
+        opened.editor === "default"
+          ? `Opened ${file} in default editor (set ASEPRITE_EXE for Aseprite)`
+          : `Opened ${file} in ${opened.editor} — save it, then Reload Tileset`,
+        "success",
+      );
+      return id;
+    });
+  };
+
+  const cloneModal = () => {
+    const source = tileset();
+    const name = el("input", { class: "fe-input" });
+    name.value = `${tilesetName(source)} Copy`;
+    showConfirmModal("Clone to New Tileset", [field("Name", name)], {
+      onOkay: () =>
+        graphicsTask(async () => {
+          const made = await api.cloneTileset(slug, source.id, name.value);
+          ui.brush = "";
+          slot = null;
+          showToast(`Created ${made.name} (tileset ${made.id})`, "success");
+          return made.id;
+        }),
+    });
+  };
+
+  const renameModal = (graphics: TilesetGraphics) => {
+    const name = el("input", { class: "fe-input" });
+    name.value = graphics.name;
+    showConfirmModal("Rename Tileset", [field("Name", name)], {
+      onOkay: () =>
+        graphicsTask(async () => {
+          await api.putTilesetGraphics(slug, graphics.id, { name: name.value });
+          return graphics.id;
+        }),
+    });
+  };
+
+  const graphicsPanel = (graphics: TilesetGraphics): HTMLElement => {
+    const { id, custom, files } = graphics;
+    const edited = Object.values(files).some(Boolean);
+    const shared = graphics.shared.obj1 ?? [];
+    return feWindow("Tileset Graphics", [
+      row(
+        feButton("+ Clone to New Tileset", { variant: "success", onClick: cloneModal }),
+        feButton("Edit obj1 in Aseprite", { variant: "primary", onClick: () => editSheet("obj1") }),
+        "obj2" in files ? feButton("Edit obj2 in Aseprite", { variant: "primary", onClick: () => editSheet("obj2") }) : null,
+        el("span", { class: "fe-label" }, "Preview Bank"),
+        select(
+          Array.from({ length: 10 }, (_, i): [string, string] => [String(i), String(i)]),
+          String(graphics.previewBank),
+          (v) =>
+            graphicsTask(async () => {
+              await api.putTilesetGraphics(slug, id, { previewBank: Number(v) });
+              return id;
+            }),
+        ),
+        feButton("Reload Tileset", { onClick: () => graphicsTask(async () => id) }),
+        custom ? feButton("Rename", { onClick: () => renameModal(graphics) }) : null,
+        feButton(custom ? "Delete" : "Reset Graphics", {
+          variant: "danger",
+          disabled: !custom && !edited,
+          onClick: () =>
+            showConfirmModal(
+              custom ? "Delete Custom Tileset?" : "Reset Tileset Graphics?",
+              [el("p", {}, custom ? `Delete ${graphics.name} and its sheets?` : `Restore the vanilla graphics of tileset ${id}? Your PNG edits are removed.`)],
+              {
+                onOkay: () =>
+                  graphicsTask(async () => {
+                    await api.deleteTilesetGraphics(slug, id);
+                    return custom ? graphics.sourceTilesetId : id;
+                  }),
+              },
+            ),
+        }),
+      ),
+      graphics.error ? el("span", { class: "fe-warning" }, graphics.error) : null,
+      custom
+        ? note(`A copy of tileset ${graphics.sourceTilesetId}: edits here never change vanilla chapters.`)
+        : shared.length
+          ? note(`Editing obj1 also changes tileset ${shared.join(", ")}. Clone first to keep them as they are.`)
+          : null,
+      note("Keep sheets 256×256 and indexed. Animated tiles (0x100–0x17F, rows 9–12) are overwritten in game by the tile animation."),
+    ]);
+  };
+
   const chooseTileset = () => {
     let chosen = tileset().id;
-    const picker = feTilesetPicker({ tilesets, selectedId: chosen, onSelect: (t) => (chosen = t.id) });
+    const picker = feTilesetPicker({ slug, tilesets, selectedId: chosen, onSelect: (t) => (chosen = t.id) });
     showConfirmModal("Choose Tileset", [picker], {
       size: "large",
       onOkay: () => {
@@ -592,7 +713,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
     const grid = el(
       "div",
       { class: "fe-terrains-grid fe-terrains-grid--tiles" },
-      feWindow(`Tileset ${current.id}`, [
+      feWindow(tilesetName(tileset()), [
         row(
           feButton("Change Tileset", { variant: "primary", onClick: chooseTileset }),
           ...[1, 2, 3].map((z) =>
@@ -622,7 +743,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       ]),
       feWindow("Auto-Tile Brushes", brushPanel()),
     );
-    return el("div", { class: "showcase-col", style: "gap: 10px;" }, grid, animPanel());
+    return el("div", { class: "showcase-col", style: "gap: 10px;" }, graphicsPanel(current.graphics), grid, animPanel());
   };
 
   // ---------- Animated tiles (Tilesets tab) ----------
@@ -837,7 +958,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
       const options: Array<[string, string]> = [
         ["", "Draft (not used in game)"],
         ...own.map((v): [string, string] => [`objAnimId:${v.objAnimId}`, `Replace vanilla animation ${v.objAnimId}`]),
-        [`tileset:${active.id}`, `All chapters of tileset ${active.id}`],
+        ...(active.custom ? [] : [[`tileset:${active.id}`, `All chapters of tileset ${active.id}`] as [string, string]]),
         ...active.chapters.map((c): [string, string] => [`chapter:${c}`, `ROM chapter slot ${c} only`]),
       ];
       const current = doc.target ? Object.entries(doc.target)[0].join(":") : "";
@@ -1025,7 +1146,7 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
                 let chosen = ui.tileset;
                 showConfirmModal(
                   "Choose Tileset",
-                  [feTilesetPicker({ tilesets, selectedId: chosen, onSelect: (t) => (chosen = t.id) })],
+                  [feTilesetPicker({ slug, tilesets, selectedId: chosen, onSelect: (t) => (chosen = t.id) })],
                   { size: "large", onOkay: () => loadPalette(chosen) },
                 );
               },
@@ -1124,6 +1245,8 @@ function mount(root: HTMLElement, slug: string, data: TerrainsData, tilesets: Ti
     saveViewState(slug, "terrains", { ...ui });
     if (!allIds().includes(ui.terrain)) ui.terrain = 1;
     if (!allIds().includes(ui.paint)) ui.paint = 1;
+    // A remembered tileset may be a clone that no longer exists.
+    if (!tilesets.some((t) => t.id === ui.tileset)) ui.tileset = tilesets[0].id;
     const go = (tab: typeof ui.tab) => () => {
       ui.tab = tab;
       slot = null;
