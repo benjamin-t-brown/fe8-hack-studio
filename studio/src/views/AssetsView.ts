@@ -7,11 +7,13 @@ import { api, assetUrl, EffectDoc, EffectList, IconAsset, IconList, PortraitAsse
 import { el, feBadge, feButton, feWindow, showConfirmModal, showModal, showToast } from "../ui/components";
 import { loadViewState, saveViewState } from "../ui/persist";
 
-const SIZE_LABELS = ["16×16", "16×32", "32×32"];
+const SIZE_LABELS = ["16×16", "16×32", "32×32", "48×48", "64×64"];
 const SPRITE_DIMS: readonly [number, number][] = [
   [16, 16],
   [16, 32],
   [32, 32],
+  [48, 48],
+  [64, 64],
 ];
 const SPRITE_SCALES = [1, 1.5, 2, 3, 4] as const;
 const FACTIONS = ["player", "enemy", "npc"] as const;
@@ -306,6 +308,13 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
           ),
           sprite.classIds.length > 1 ? classSelect : null,
         ),
+        ...(sprite.size >= 3
+          ? [el(
+              "div",
+              { class: "fe-script-note" },
+              "Giant standing sprite: drawn over the unit's whole footprint on the map. While selected or moving, the unit shows its class's 32×32 moving sprite; menus show a shrunk copy.",
+            )]
+          : []),
         el("strong", {}, "Standing (3 frames)"),
         row(
           labelled(
@@ -407,10 +416,12 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
       el("option", { value: "0" }, "16×16 (Standard)"),
       el("option", { value: "1" }, "16×32 (Tall / Mounted)"),
       el("option", { value: "2" }, "32×32 (Large / Monster)"),
+      el("option", { value: "3" }, "48×48 (Giant)"),
+      el("option", { value: "4" }, "64×64 (Giant)"),
     );
     if (override) sizeSelect.value = String(override.size);
     const fileInput = el("input", { type: "file", accept: "image/png" });
-    const previewBox = el("div", { class: "fe-asset-upload-preview" }, "Choose a PNG (16×16, 16×32, 32×32, or 3-frame vertical sheet)");
+    const previewBox = el("div", { class: "fe-asset-upload-preview" }, "Choose a PNG (16×16 up to 64×64, or a 3-frame vertical sheet)");
     let pngBase64 = "";
 
     fileInput.addEventListener("change", () => {
@@ -456,6 +467,37 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
             })
             .catch((err) => showToast(message(err), "danger"));
         },
+      },
+    );
+  };
+
+  const openNewGiantSpriteModal = () => {
+    const nameInput = el("input", { class: "fe-input", maxlength: "48", placeholder: "e.g. War Wagon" });
+    const sizeSelect = el(
+      "select",
+      { class: "fe-select" },
+      el("option", { value: "4" }, "64×64 (up to a 3×3 footprint)"),
+      el("option", { value: "3" }, "48×48 (2×2 footprint)"),
+    );
+    showConfirmModal(
+      "New Giant Sprite",
+      [
+        el("div", { class: "showcase-col", style: "gap: 10px;" },
+          el("label", { class: "fe-field" }, el("span", { class: "fe-label" }, "Name"), nameInput),
+          el("label", { class: "fe-field" }, el("span", { class: "fe-label" }, "Frame Size"), sizeSelect),
+          el("div", { class: "fe-script-note" }, "Creates a 3-frame placeholder sheet to edit in Aseprite. Assign it to a class in the Class Editor."),
+        ),
+      ],
+      {
+        onOkay: () =>
+          void api
+            .importSprite(slug, { name: nameInput.value.trim() || "Giant Sprite", size: Number(sizeSelect.value) })
+            .then(async (created) => {
+              showToast(`Created giant map sprite #${created.id}`, "success");
+              await reload(undefined, created.id);
+              openSpriteViewer(created.id);
+            })
+            .catch((err) => showToast(message(err), "danger")),
       },
     );
   };
@@ -652,8 +694,9 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
     });
 
     const spriteDims = (size: number): [number, number] => SPRITE_DIMS[size] ?? [16, 16];
-    const stagePx = Math.round(32 * spriteScale);
-    const cardMinWidth = Math.max(96, stagePx + 24);
+    // Stages are 32px (times the scale), larger only for giant sprites.
+    const stagePx = (size: number) => Math.round(Math.max(32, spriteDims(size)[0]) * spriteScale);
+    const cardMinWidth = Math.max(96, ...filtered.map((s) => stagePx(s.size) + 24));
 
     const toolbar = el(
       "div",
@@ -686,6 +729,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
       ),
       feBadge(`${filtered.length} / ${assets.sprites.length} SPRITES`, "flag"),
       feButton("+ Import New Sprite", { variant: "gold", onClick: () => openImportSpriteModal() }),
+      feButton("+ New Giant Sprite", { variant: "gold", onClick: openNewGiantSpriteModal }),
     );
 
     const renderInspector = (item: SpriteAsset | null) => {
@@ -713,7 +757,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
                   { class: "fe-asset-stage-box" },
                   el(
                     "div",
-                    { class: "fe-sprite-stage", style: `width: ${stagePx}px; height: ${stagePx}px;` },
+                    { class: "fe-sprite-stage", style: `width: ${stagePx(item.size)}px; height: ${stagePx(item.size)}px;` },
                     el("img", {
                       src: assetUrl.mapSprite(item.id, f, slug, rev),
                       alt: f,
@@ -784,7 +828,7 @@ function mount(root: HTMLElement, slug: string, initial: ProjectAssets): void {
           },
           el(
             "div",
-            { class: "fe-sprite-stage", style: `width: ${stagePx}px; height: ${stagePx}px;` },
+            { class: "fe-sprite-stage", style: `width: ${stagePx(s.size)}px; height: ${stagePx(s.size)}px;` },
             el("img", {
               src: assetUrl.mapSprite(s.id, faction, slug, rev),
               alt: s.name,

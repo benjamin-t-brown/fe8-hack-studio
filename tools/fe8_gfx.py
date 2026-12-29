@@ -14,7 +14,9 @@ FACE_PIECES = (
     (0, 48, 8, 16, 0x15), (72, 48, 8, 16, 0x16),
     (0, 64, 8, 8, 0x55), (72, 64, 8, 8, 0x56),
 )
-FRAME_SIZES = ((16, 16), (16, 32), (32, 32))
+FRAME_SIZES = ((16, 16), (16, 32), (32, 32), (48, 48), (64, 64))
+# Size codes 3 and 4 are Studio's giant sprites: FE8 itself only knows 0..2.
+GIANT_SIZES = (3, 4)
 # FE8 (US) ROM offsets of the 16-color map sprite (unit) palettes.
 MAP_PALETTE_OFFSETS = {"player": 0x59EE20, "enemy": 0x59EE40, "npc": 0x59EE60,
                        "grey": 0x59EE80, "link": 0x59EEA0}
@@ -471,6 +473,9 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None, alt_palettes
     Accepts 16x16, 16x32, 32x32 (single frame, duplicated to 3 frames) or
     16x48, 16x96, 32x96 (3 stacked standing frames). Other sizes are resized
     to the requested size_code (default 0 = 16x16, or 1 = 16x32 if taller).
+
+    Giant sprites are size 3 (48x48 or 48x144) and 4 (64x64 or 64x192). They
+    also get "giant_frames" (for the OAM hook) and a 32x32 "fallback_4bpp".
     """
     w, h, rgba = decode_png(png_bytes)
     native = None
@@ -486,14 +491,18 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None, alt_palettes
             size_code = 1
         elif (w, h) in ((32, 32), (32, 96)):
             size_code = 2
+        elif w == 48 and h in (48, 144):
+            size_code = 3
+        elif w == 64 and h in (64, 192):
+            size_code = 4
         elif w > 24:
             size_code = 2
         elif h > 24:
             size_code = 1
         else:
             size_code = 0
-    if size_code not in (0, 1, 2):
-        raise GfxError("sprite size must be 0 (16x16), 1 (16x32), or 2 (32x32)")
+    if size_code not in range(len(FRAME_SIZES)):
+        raise GfxError("sprite size must be 0 (16x16), 1 (16x32), 2 (32x32), 3 (48x48) or 4 (64x64)")
     fw, fh = FRAME_SIZES[size_code]
     if w == fw and h == fh * 3:
         sheet_rgba = rgba
@@ -507,16 +516,12 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None, alt_palettes
         indices, pal = bytearray(sheet_rgba[0::4]), list(palette_bgr555[:16])
     else:
         indices, pal, _ = quantize_16(sheet_rgba, fw, fh * 3, fixed_palette_bgr555=palette_bgr555)
-    tiles_x, tiles_y = fw // 8, (fh * 3) // 8
-    sheet_4bpp = bytearray(tiles_x * tiles_y * 32)
-    for ty in range(tiles_y):
-        for tx in range(tiles_x):
-            _write_tile_4bpp(sheet_4bpp, ty * tiles_x + tx, indices, fw, tx * 8, ty * 8)
+    sheet_4bpp = _tiles_4bpp(indices, fw, fh * 3)
 
     frame0_idx = indices[:fw * fh]
     preview_png = encode_indexed_png(fw, fh, frame0_idx, pal)
     sheet_png = encode_indexed_png(fw, fh * 3, indices, pal)
-    return {
+    packed = {
         "size_code": size_code,
         "width": fw,
         "height": fh,
@@ -526,6 +531,52 @@ def pack_map_sprite(png_bytes, size_code=None, palette_bgr555=None, alt_palettes
         "preview_png": preview_png,
         "sheet_png": sheet_png,
     }
+    if size_code in GIANT_SIZES:
+        frames = [bytes(indices[f * fw * fh:(f + 1) * fw * fh]) for f in range(3)]
+        packed["giant_frames"] = [_giant_frame_4bpp(frame, fw, fh) for frame in frames]
+        packed["fallback_4bpp"] = _tiles_4bpp(
+            b"".join(bytes(_resize_indices(frame, fw, fh, 32, 32)) for frame in frames), 32, 96)
+    return packed
+
+
+def _tiles_4bpp(indices, width, height):
+    tiles_x = width // 8
+    out = bytearray(tiles_x * (height // 8) * 32)
+    for ty in range(height // 8):
+        for tx in range(tiles_x):
+            _write_tile_4bpp(out, ty * tiles_x + tx, indices, width, tx * 8, ty * 8)
+    return bytes(out)
+
+
+def _giant_frame_4bpp(indices, width, height):
+    """One frame centred and bottom aligned in 64x64, as four 32x32 OBJs (TL, TR, BL, BR)."""
+    canvas = bytearray(64 * 64)
+    left, top = (64 - width) // 2, 64 - height
+    for y in range(height):
+        at = (top + y) * 64 + left
+        canvas[at:at + width] = indices[y * width:(y + 1) * width]
+    return b"".join(_tiles_4bpp(_crop_indices(canvas, 64, x, y, 32, 32), 32, 32)
+                    for y in (0, 32) for x in (0, 32))
+
+
+def giant_template_png(size_code, palette_bgr555):
+    """A 3-frame placeholder sheet to start a new giant sprite from."""
+    width, height = FRAME_SIZES[size_code]
+    luma = [sum(bgr555_to_rgb(c)) for c in palette_bgr555[:16]]
+    dark = min(range(1, 16), key=luma.__getitem__)
+    body = 9  # the faction color ramp starts around here
+    indices = bytearray(width * height * 3)
+    for frame in range(3):
+        bob = (0, 1, 2)[frame]
+        rx, ry = width * 0.34, height * 0.40 - bob / 2
+        cx, cy = (width - 1) / 2, height - 3 - ry
+        for y in range(height):
+            for x in range(width):
+                d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
+                if d <= 1:
+                    edge = ((abs(x - cx) + 1.2) / rx) ** 2 + ((abs(y - cy) + 1.2) / ry) ** 2 > 1
+                    indices[(frame * height + y) * width + x] = dark if edge else body
+    return encode_indexed_png(width, height * 3, indices, palette_bgr555)
 
 
 def pack_moving_map_sprite(png_bytes, palette_bgr555, alt_palettes=()):
@@ -566,7 +617,7 @@ def pack_moving_map_sprite(png_bytes, palette_bgr555, alt_palettes=()):
 def crop_sprite_frame_png(png_bytes, frame=0):
     """Extract frame `frame` (0..2) from a 3-frame vertical standing sprite strip, or return as-is."""
     w, h, rgba = decode_png(png_bytes)
-    if h in (48, 96) and (w == 16 or w == 32):
+    if (w, h) in ((16, 48), (16, 96), (32, 96), (48, 144), (64, 192)):
         fh = h // 3
         f = max(0, min(2, frame))
         return encode_png(w, fh, crop_rgba(rgba, w, 0, f * fh, w, fh))

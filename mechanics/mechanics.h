@@ -19,6 +19,9 @@
 #define MECH_MAX_FOOTPRINTS 32
 #define MECH_MAX_FOOTPRINT_SIZE 3
 #define MECH_NAME_SIZE 16
+#define MECH_MAX_GIANTS 8
+#define MECH_GIANT_FRAMES 3
+#define MECH_GIANT_PIECES 4          /* four 32x32 OBJs make one 64x64 frame */
 #define MECH_RANKLESS_TYPE 0x0D /* first FE8 item type with no vanilla item */
 #define MECH_COUNTER_ANY 0xFFFFFFFFu
 #define MECH_NO_CHAPTER 0xFF
@@ -36,6 +39,14 @@ struct MechIntercept { uint8_t chapter, x1, y1, x2, y2, flag; };
 /* A multi-tile unit kind. `character` 0 matches every unit of the class. */
 struct MechFootprint { uint8_t character, classId, width, height; };
 
+/* A giant standing map sprite (48x48 art is centred, bottom aligned, in 64x64).
+ * Each frame is LZ77 data of four 32x32 pieces (TL, TR, BL, BR), 16 tiles each. */
+struct MechGiant {
+    uint8_t sprite, size;  /* map sprite id; 3 = 48x48, 4 = 64x64 */
+    uint16_t pad;
+    uint32_t frames[MECH_GIANT_FRAMES];
+};
+
 /* Byte layout is shared with tools/build_rom.py (pack_mech_config). */
 struct MechConfig {
     uint32_t magic;
@@ -51,6 +62,8 @@ struct MechConfig {
     struct MechIntercept intercepts[MECH_MAX_INTERCEPTS];
     uint8_t footprintCount;
     struct MechFootprint footprints[MECH_MAX_FOOTPRINTS];
+    uint8_t giantCount;
+    struct MechGiant giants[MECH_MAX_GIANTS];
 };
 
 /* The tiles a unit covers; (x, y) is its top-left anchor. */
@@ -130,6 +143,13 @@ int Mech_FootprintDistance(const struct MechRect *a, const struct MechRect *b);
 void Mech_FootprintClosest(const struct MechRect *a, const struct MechRect *b, int *ax, int *ay,
                            int *bx, int *by);
 int Mech_HasTarget(const uint8_t *list, int stride, int count, int unitId, int extra);
+
+/* giant_sprite.c */
+const struct MechGiant *Mech_GiantSprite(const struct MechConfig *cfg, int sprite);
+int Mech_GiantFrame(int phase);
+void Mech_GiantOrigin(int footWidth, int footHeight, int *dx, int *dy);
+void Mech_ObjTiles(int shape, int size, int *width, int *height);
+int Mech_TilesOverlap(int a, int aWidth, int aHeight, int b, int bWidth, int bHeight);
 
 /* push_blocks.c */
 int Mech_BlockAt(const struct MechBlockState *blocks, int count, int x, int y);

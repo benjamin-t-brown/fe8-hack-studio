@@ -6,14 +6,21 @@
       "class": 2,
       "level": 1,
       "portrait": 2,
-      "items": ["rapier", "vulnerary"]
+      "items": [
+        "rapier",
+        "vulnerary"
+      ]
     },
     "seth": {
       "character": 2,
       "class": 7,
       "level": 1,
       "portrait": 4,
-      "items": ["silver_lance", "steel_sword", "vulnerary"]
+      "items": [
+        "silver_lance",
+        "steel_sword",
+        "vulnerary"
+      ]
     },
     "franz": {
       "character": 4,
@@ -21,87 +28,161 @@
       "level": 1,
       "portrait": 13,
       "faction": "player",
-      "items": ["iron_sword", "iron_lance", "vulnerary"]
+      "items": [
+        "iron_sword",
+        "iron_lance",
+        "vulnerary"
+      ]
     },
     "raider": {
       "character": 128,
       "class": 63,
       "level": 1,
-      "items": ["iron_axe"],
-      "ai": [0, 0, 0, 0]
+      "items": [
+        "iron_axe"
+      ],
+      "ai": [
+        0,
+        0,
+        0,
+        0
+      ]
     },
     "raider_drop": {
       "character": 128,
       "class": 63,
       "level": 2,
       "drop": true,
-      "items": ["iron_axe", "vulnerary"],
-      "ai": [0, 0, 0, 0]
+      "items": [
+        "iron_axe",
+        "vulnerary"
+      ],
+      "ai": [
+        0,
+        0,
+        0,
+        0
+      ]
     },
     "lancer": {
       "character": 131,
       "class": 78,
       "level": 2,
-      "items": ["iron_lance"],
-      "ai": [0, 0, 0, 0]
+      "items": [
+        "iron_lance"
+      ],
+      "ai": [
+        0,
+        0,
+        0,
+        0
+      ]
     },
     "boss": {
       "character": 72,
       "class": 63,
       "level": 4,
       "portrait": 50,
-      "items": ["steel_axe", "hand_axe"],
-      "ai": [3, 3, 9, 32]
+      "items": [
+        "steel_axe",
+        "hand_axe"
+      ],
+      "ai": [
+        3,
+        3,
+        9,
+        32
+      ]
     },
     "orion": {
       "character": 16,
       "class": 5,
       "level": 1,
-      "portrait": 22,
-      "items": ["iron_sword", "iron_lance"]
+      "portrait": 261,
+      "items": [
+        "iron_sword",
+        "iron_lance"
+      ]
     },
     "guard": {
       "character": 129,
       "class": 5,
       "level": 1,
       "portrait": 108,
-      "items": ["iron_lance"],
-      "ai": [0, 0, 0, 0]
+      "items": [
+        "iron_lance"
+      ],
+      "ai": [
+        0,
+        0,
+        0,
+        0
+      ]
     },
     "brynne": {
       "character": 1,
       "class": 2,
       "level": 1,
-      "portrait": 2,
-      "items": ["iron_sword", "vulnerary"]
+      "portrait": 257,
+      "items": [
+        "iron_sword",
+        "vulnerary"
+      ]
     },
     "gavin": {
       "character": 15,
       "class": 1,
       "level": 1,
-      "portrait": 20,
-      "items": ["iron_lance", "vulnerary"]
+      "portrait": 258,
+      "items": [
+        "iron_lance",
+        "vulnerary"
+      ]
     },
     "whelan": {
       "character": 9,
       "class": 13,
       "level": 1,
-      "portrait": 12,
-      "items": ["iron_sword", "vulnerary"]
+      "portrait": 259,
+      "items": [
+        "iron_sword",
+        "vulnerary"
+      ]
     },
     "sinead": {
       "character": 22,
       "class": 20,
       "level": 20,
-      "portrait": 30,
-      "items": ["iron_sword", "vulnerary"]
+      "portrait": 260,
+      "items": [
+        "iron_sword",
+        "vulnerary"
+      ]
     },
     "priest": {
       "character": 5,
       "class": 69,
       "level": 1,
       "portrait": 7,
-      "items": ["heal"]
+      "items": [
+        "heal"
+      ]
+    },
+    "yilla": {
+      "character": 73,
+      "class": 5,
+      "level": 5,
+      "portrait": 262,
+      "items": [
+        "steel_sword",
+        "steel_lance"
+      ],
+      "ai": [
+        0,
+        0,
+        0,
+        0
+      ]
     }
   }
 }

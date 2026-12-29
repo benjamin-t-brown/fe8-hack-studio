@@ -608,10 +608,13 @@ class AssetsMixin:
 
     def import_sprite(self, slug, data):
         body = require_object(data)
-        raw = _decode_png_b64(body.get("pngBase64"))
         req_size = body.get("size")
-        if req_size is not None and req_size not in (0, 1, 2):
-            raise ProjectError("sprite size must be 0 (16x16), 1 (16x32), or 2 (32x32)")
+        if req_size is not None and req_size not in range(len(fe8_gfx.FRAME_SIZES)):
+            raise ProjectError("sprite size must be 0 (16x16), 1 (16x32), 2 (32x32), 3 (48x48) or 4 (64x64)")
+        if body.get("pngBase64") is None and req_size in fe8_gfx.GIANT_SIZES:
+            raw = fe8_gfx.giant_template_png(req_size, _map_palettes()[0])  # "New Giant Sprite"
+        else:
+            raw = _decode_png_b64(body.get("pngBase64"))
         packed = _pack_standing(raw, req_size)
 
         vanilla_s = set(rom_assets.sprite_ids())

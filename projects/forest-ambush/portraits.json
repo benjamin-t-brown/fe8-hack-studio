@@ -5,6 +5,36 @@
       "name": "Portrait 18",
       "file": "portraits/p_18.png",
       "mini": "portraits/p_18_mini.png"
+    },
+    "257": {
+      "name": "Brynne",
+      "file": "portraits/p_257.png",
+      "mini": "portraits/p_257_mini.png"
+    },
+    "258": {
+      "name": "Gavin",
+      "file": "portraits/p_258.png",
+      "mini": "portraits/p_258_mini.png"
+    },
+    "259": {
+      "name": "Whelan",
+      "file": "portraits/p_259.png",
+      "mini": "portraits/p_259_mini.png"
+    },
+    "260": {
+      "name": "Sinead",
+      "file": "portraits/p_260.png",
+      "mini": "portraits/p_260_mini.png"
+    },
+    "261": {
+      "name": "Orion",
+      "file": "portraits/p_261.png",
+      "mini": "portraits/p_261_mini.png"
+    },
+    "262": {
+      "name": "Captain Yilla",
+      "file": "portraits/p_262.png",
+      "mini": "portraits/p_262_mini.png"
     }
   }
 }

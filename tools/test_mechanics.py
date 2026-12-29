@@ -200,6 +200,36 @@ static int TestFootprint(const struct MechConfig *cfg)
     return 0;
 }
 
+static int TestGiant(const struct MechConfig *cfg)
+{
+    const struct MechGiant *giant = Mech_GiantSprite(cfg, 107);
+    int dx, dy, w, h;
+
+    CHECK(giant && giant->size == 4 && giant->frames[0] == 0x08C00000u && giant->frames[2] == 0x08C00200u);
+    CHECK(Mech_GiantSprite(cfg, 10) && Mech_GiantSprite(cfg, 10)->size == 3);
+    CHECK(!Mech_GiantSprite(cfg, 11));
+    CHECK(Mech_GiantFrame(0) == 0 && Mech_GiantFrame(31) == 0 && Mech_GiantFrame(32) == 1);
+    CHECK(Mech_GiantFrame(36) == 2 && Mech_GiantFrame(67) == 2 && Mech_GiantFrame(68) == 1);
+    Mech_GiantOrigin(1, 1, &dx, &dy);
+    CHECK(dx == -24 && dy == -48);
+    Mech_GiantOrigin(2, 2, &dx, &dy);
+    CHECK(dx == -16 && dy == -32);
+    Mech_GiantOrigin(3, 3, &dx, &dy);
+    CHECK(dx == -8 && dy == -16);
+    Mech_ObjTiles(0, 2, &w, &h);
+    CHECK(w == 4 && h == 4);
+    Mech_ObjTiles(2, 2, &w, &h);
+    CHECK(w == 2 && h == 4);
+    Mech_ObjTiles(1, 3, &w, &h);
+    CHECK(w == 8 && h == 4);
+    CHECK(Mech_TilesOverlap(0x200, 4, 4, 0x200, 4, 4));
+    CHECK(Mech_TilesOverlap(0x200, 4, 4, 0x263, 1, 1));
+    CHECK(!Mech_TilesOverlap(0x200, 4, 4, 0x204, 4, 4));
+    CHECK(!Mech_TilesOverlap(0x200, 4, 4, 0x280, 4, 4));
+    CHECK(Mech_TilesOverlap(0x200, 4, 4, 0x1E2, 8, 4));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static struct MechConfig cfg;
@@ -218,6 +248,7 @@ int main(int argc, char **argv)
     CHECK(cfg.interceptCount == 2);
     CHECK(!TestIntercept(&cfg));
     CHECK(!TestFootprint(&cfg));
+    CHECK(!TestGiant(&cfg));
 
     /* inventory-gated retaliation: config allows swords and item 20 */
     CHECK(!Mech_CanCounter(&cfg, axe, 2, &db));
@@ -279,7 +310,9 @@ def test_host():
               "rankless_name": "Void", "teleporters": [(0, 1, 1, 4, 4), (0, 0, 4, 2, 3)],
               "blocks": [(0, 2, 1, 4, 8)], "plates": [(0, 2, 0, 9)],
               "intercepts": [(0, 4, 4, 6, 6, 9), (0, 3, 2, 4, 2, 10)],
-              "footprints": [(0, 10, 2, 2), (7, 10, 3, 3), (8, 10, 1, 1), (0, 11, 2, 1)]}
+              "footprints": [(0, 10, 2, 2), (7, 10, 3, 3), (8, 10, 1, 1), (0, 11, 2, 1)],
+              "giants": [(107, 4, (0x08C00000, 0x08C00100, 0x08C00200)),
+                         (10, 3, (0x08C00300, 0x08C00400, 0x08C00500))]}
     (WORK / "config.bin").write_bytes(build_rom.pack_mech_config(config))
     (WORK / "host_test.c").write_text(HOST_TEST, encoding="utf-8")
     exe = WORK / "host_test.exe"
@@ -288,10 +321,11 @@ def test_host():
         result = run([cc, standard, "-Wall", "-Wextra", "-Werror", "-pedantic", "-I", MECH, "-o", exe,
                       WORK / "host_test.c", *(MECH / name for name in build_rom.MECH_SOURCES)], 120)
         check(not result.stderr.strip(), f"host compiler warnings:\n{result.stderr}")
-    passed("host: all six mechanics compile as C99 and C11 with no warnings")
+    passed("host: all seven mechanics compile as C99 and C11 with no warnings")
     check("host ok" in run([exe, WORK / "config.bin"], 30).stdout, "host unit tests failed")
     passed("host: counter gating, rankless weapon, teleporter, push/plate, obstacle and intercept rules")
     passed("host: 2x1, 2x2 and 3x3 footprint stamping, passability, distance and target dedup")
+    passed("host: giant sprite lookup, animation, anchoring and OBJ tile overlap")
 
 
 def test_thumb():
@@ -303,7 +337,42 @@ def test_thumb():
         check(not result.stderr.strip(), f"{name}: ARM compiler warnings:\n{result.stderr}")
         attributes = run([prefix + "readelf", "-A", obj], 30).stdout
         check("Tag_CPU_arch: v4T" in attributes and "Thumb-1" in attributes, f"{name} is not ARMv4T Thumb")
-    passed("GBA: all six mechanics compile to ARM7TDMI Thumb with no warnings")
+    passed("GBA: all seven mechanics compile to ARM7TDMI Thumb with no warnings")
+
+
+def giant_sheet(size):
+    """An indexed 3-frame sheet with a different pattern in every frame and quadrant."""
+    width = build_rom.fe8_gfx.FRAME_SIZES[size][0]
+    indices = bytearray()
+    for frame in range(3):
+        for y in range(width):
+            for x in range(width):
+                inside = 4 <= x < width - 4 and 4 <= y < width - 2
+                quadrant = (x * 2 >= width) + 2 * (y * 2 >= width)
+                indices.append(1 + (quadrant * 3 + frame + (x // 4 + y // 4) % 2) % 15 if inside else 0)
+    return bytes(indices)
+
+
+def test_giant_assets(base_rom):
+    gfx = build_rom.fe8_gfx
+    rom = Path(base_rom).read_bytes()
+    player, *others = [[struct.unpack_from("<H", rom, offset + 2 * i)[0] for i in range(16)]
+                       for offset in gfx.MAP_PALETTE_OFFSETS.values()]
+    for size, width in ((3, 48), (4, 64)):
+        indices = giant_sheet(size)
+        for palette in (player, *others[:2]):
+            png = gfx.encode_indexed_png(width, width * 3, indices, palette)
+            packed = gfx.pack_map_sprite(png, palette_bgr555=player, alt_palettes=others)
+            check(packed["size_code"] == size and packed["sheet_indices"] == indices, f"{width}: indices changed")
+        again = gfx.pack_map_sprite(packed["sheet_png"], size, player, others)
+        check(again["sheet_png"] == packed["sheet_png"], f"{width}: PNG round trip differs")
+        check(gfx.read_gba_indices(packed["sheet_png"])[:3] == (width, width * 3, bytearray(indices)),
+              f"{width}: decoded sheet differs")
+        check([len(f) for f in packed["giant_frames"]] == [2048] * 3 and len(packed["fallback_4bpp"]) == 1536,
+              f"{width}: packed sizes")
+        template = gfx.pack_map_sprite(gfx.giant_template_png(size, player), size, player, others)
+        check(any(template["sheet_indices"]), "empty giant template")
+    passed("assets: 48x48 and 64x64 indexed standing sheets round trip in every faction palette")
 
 
 def make_project():
@@ -428,9 +497,12 @@ GIANT, WAGON = 0x81, 3  # character ids
 MOVEMENT_MAP, TARGET_LIST, TARGET_COUNT = 0x0202E4E0, 0x0203DDEC, 0x0203E0EC
 
 
-def test_footprint_build(base_rom):
-    """The demo project with a 2x2 enemy and a 2x1 player wagon."""
-    project = WORK / "footprint-project"
+def test_footprint_build(base_rom, name="footprint", sprite=False):
+    """The demo project with a 2x2 enemy and a 2x1 player wagon.
+
+    `sprite` gives the 2x2 enemy's class a new 64x64 map sprite.
+    """
+    project = WORK / f"{name}-project"
     shutil.rmtree(project, ignore_errors=True)
     shutil.copytree(ROOT / "project", project)
 
@@ -455,7 +527,17 @@ def test_footprint_build(base_rom):
         d["scripts"]["opening"] = [{"load": "player"}, {"load": "giants"}]
 
     edit("chapters/ch01.json", chapter)
-    out = WORK / "footprint-build"
+    if sprite:
+        rom = Path(base_rom).read_bytes()
+        palette = [struct.unpack_from("<H", rom, 0x59EE20 + 2 * i)[0] for i in range(16)]
+        (project / "sprites").mkdir(exist_ok=True)
+        (project / "sprites/s_107.png").write_bytes(
+            build_rom.fe8_gfx.encode_indexed_png(64, 192, giant_sheet(4), palette))
+        (project / "sprites.json").write_text(json.dumps(
+            {"format": 1, "sprites": {"107": {"name": "Colossus", "size": 4, "file": "sprites/s_107.png"}}}))
+        (project / "classes.json").write_text(json.dumps(
+            {"format": 1, "classes": {"63": {"spriteId": 107}}}))
+    out = WORK / f"{name}-build"
     run([sys.executable, ROOT / "tools/build_rom.py", "--base-rom", base_rom, "--project", project,
          "--out", out], 120)
     rom = (out / "MyHack.gba").read_bytes()
@@ -471,6 +553,120 @@ def test_footprint_build(base_rom):
     check(apply_bps_matches(base_rom, out), "BPS does not reproduce the footprint ROM")
     passed("ROM: footprints are packed and the unit map, movement, target and range hooks recorded")
     return out / "MyHack.gba"
+
+
+def boot_footprint(rom):
+    emu = Game(rom)
+    for i in range(300):
+        if emu.read(test_rom.MAP_SIZE, 2) == 15:
+            break
+        emu.tap(START if i < 6 else A, 60)
+    emu.advance_until(lambda: emu.cursor() == (2, 8), "the first player phase")
+    emu.wait(200)
+    return emu
+
+
+def screen(emu, name):
+    emu.shot(name)
+    data = (test_rom.TEST / f"{name}.ppm").read_bytes()
+    return data.split(b"\n", 3)[3]
+
+
+def test_giant_mgba(rom, control, base_rom):
+    """`control` is the same project without the giant sprite."""
+    built = json.loads((rom.parent / "hooks.json").read_text(encoding="utf-8"))
+    check([(g["sprite"], g["size"]) for g in built["mechanics"]["giants"]] == [(107, 4)], "giant table")
+    check([h["name"] for h in built["custom_hooks"] if h["kind"] == "giant"] == ["Hook_PutUnitSpritesOam"],
+          "no OAM hook")
+    plain = json.loads((control.parent / "hooks.json").read_text(encoding="utf-8"))
+    offset = build_rom.GIANT_HOOK[1]
+    check(plain["mechanics"]["giants"] == []
+          and control.read_bytes()[offset:offset + 8] == Path(base_rom).read_bytes()[offset:offset + 8],
+          "a project without giant sprites must keep the vanilla sprite routine")
+    check(apply_bps_matches(base_rom, rom.parent), "BPS does not reproduce the giant ROM")
+    gfx = build_rom.fe8_gfx
+    base = Path(base_rom).read_bytes()
+    palette = [struct.unpack_from("<H", base, 0x59EE20 + 2 * i)[0] for i in range(16)]
+    frames = gfx.pack_map_sprite(gfx.encode_indexed_png(64, 192, giant_sheet(4), palette), 4,
+                                 palette)["giant_frames"]
+    passed("ROM: the giant sprite table and OAM hook are only built when a sprite is giant")
+
+    def objects(emu):
+        found = []
+        for i in range(128):
+            a0, a1, a2 = (emu.read(0x07000000 + 8 * i + 2 * k, 2) for k in range(3))
+            if a0 & 0x300 != 0x200 and not 160 <= a0 & 0xFF < 192:
+                found.append((a0, a1, a2))
+        return found
+
+    def giant_objects(emu):
+        return [o for o in objects(emu) if o[2] & 0x3FF >= 0x180 and o[2] >> 12 == 0xD
+                and o[0] >> 14 == 0 and o[1] >> 14 == 2]
+
+    def verify(emu, when):
+        found = giant_objects(emu)
+        check(len(found) == 4, f"{when}: {len(found)} giant OAM entries")
+        camera_x, camera_y = emu.read(0x0202BCBC, 2), emu.read(0x0202BCBE, 2)
+        # Anchor (5, 6), 2x2 footprint: 64x64 centred on it, standing on its bottom edge.
+        left, top = 5 * 16 - camera_x - 16, 6 * 16 - camera_y - 32
+        pieces = {((a1 & 0x1FF) - left, (a0 & 0xFF) - top): a2 & 0x3FF for a0, a1, a2 in found}
+        check(set(pieces) == {(0, 0), (32, 0), (0, 32), (32, 32)}, f"{when}: offsets {sorted(pieces)}")
+        loaded = b""
+        for spot in ((0, 0), (32, 0), (0, 32), (32, 32)):
+            for row in range(4):
+                address = 0x06010000 + (pieces[spot] + 32 * row) * 32
+                loaded += b"".join(struct.pack("<I", emu.read(address + 4 * i, 4)) for i in range(32))
+        check(loaded in frames, f"{when}: OBJ VRAM does not hold a frame of the sprite")
+        return frames.index(loaded), sorted(pieces.values()), (left, top)
+
+    # One emulator at a time: each one rebuilds the probe.
+    other = boot_footprint(control)
+    try:
+        theirs = screen(other, "giant-control")
+    finally:
+        other.close()
+    emu = boot_footprint(rom)
+    try:
+        frame, tiles, (left, top) = verify(emu, "start")
+        seen = {frame}
+        # Nothing outside the boss changes: compare with the same moment of the control.
+        mine = screen(emu, "giant-start")
+        different = [(i % 240, i // 240) for i in range(240 * 160)
+                     if mine[3 * i:3 * i + 3] != theirs[3 * i:3 * i + 3]]
+        outside = [p for p in different if not (left <= p[0] < left + 64 and top <= p[1] < top + 64)]
+        check(different, "the giant sprite is not on screen")
+        check(not outside, f"{len(outside)} pixels changed outside the giant, e.g. {outside[:5]}")
+        passed("mGBA: a 64x64 sprite reaches OBJ VRAM and OAM over its 2x2 footprint, enemy palette, "
+               "with no other pixel changed")
+        for _ in range(12):
+            emu.wait(9)
+            seen.add(verify(emu, "animating")[0])
+        check(seen == {0, 1, 2}, f"animation frames seen: {seen}")
+        passed("mGBA: the giant sprite cycles through its three standing frames")
+
+        # Something else (an effect, a portrait) writes over one of its tiles.
+        _, tiles, _ = verify(emu, "before")
+        emu.command(f"write16 {0x06010000 + tiles[0] * 32} 30583")
+        emu.wait(8)
+        _, moved, _ = verify(emu, "after another writer")
+        check(tiles[0] not in moved and emu.read(0x06010000 + tiles[0] * 32, 2) == 30583,
+              "the giant overwrote tiles that someone else took")
+        emu.shot("giant-moved")
+        passed("mGBA: OBJ tiles taken by someone else are left alone and the sprite moves on")
+
+        # Scroll the map, open and close a menu, and come back.
+        emu.move_cursor(14, 9)
+        emu.wait(30)
+        emu.move_cursor(2, 8)
+        emu.wait(30)
+        emu.tap(A, 40)
+        emu.tap(B, 40)
+        emu.wait(30)
+        verify(emu, "after scrolling and a menu")
+        emu.shot("giant-end")
+        passed("mGBA: the giant sprite survives scrolling and menus")
+    finally:
+        emu.close()
 
 
 def test_footprint_mgba(rom):
@@ -811,6 +1007,7 @@ def main():
     base_rom = os.environ.get("FE8_US_ROM") or build_rom.DEFAULT_BASE_ROM
     WORK.mkdir(parents=True, exist_ok=True)
     try:
+        test_giant_assets(base_rom)
         test_host()
         test_thumb()
         rom = test_rom_build(base_rom)
@@ -818,6 +1015,8 @@ def main():
         test_mgba(rom)
         test_intercept_mgba(test_intercept_build(base_rom))
         test_footprint_mgba(test_footprint_build(base_rom))
+        test_giant_mgba(test_footprint_build(base_rom, "giant", sprite=True),
+                        test_footprint_build(base_rom, "giant-control"), base_rom)
     except (AssertionError, build_rom.BuildError, subprocess.TimeoutExpired) as error:
         print(f"FAIL  {error}", file=sys.stderr)
         return 1

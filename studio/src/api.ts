@@ -602,7 +602,8 @@ export const api = {
     request<{ path: string; files: string[] }>("POST", "/settings/install-aseprite-palettes", {}),
   importSprite: (
     slug: string,
-    body: { name: string; id?: number; size?: number; pngBase64: string },
+    // Without pngBase64 a giant size (3 = 48×48, 4 = 64×64) starts from a placeholder sheet.
+    body: { name: string; id?: number; size?: number; pngBase64?: string },
   ) => request<SpriteAsset>("POST", `${project(slug)}/sprites`, body),
   deleteSprite: (slug: string, id: number) => request<{ deleted: number }>("DELETE", `${project(slug)}/sprites/${id}`),
   exportStandingSprite: (slug: string, id: number) =>

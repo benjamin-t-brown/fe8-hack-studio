@@ -3,6 +3,21 @@ import blockSvg from "../ui/game-icons/block.svg?raw";
 import portalSvg from "../ui/game-icons/portal.svg?raw";
 import triggerSvg from "../ui/game-icons/trigger.svg?raw";
 
+/** Where a unit's standing sprite goes, in canvas pixels. Sprites up to 32px wide sit on
+ * the anchor tile; giant ones (48×48, 64×64) are centred over the whole footprint, as in game. */
+function spriteRect(
+  unit: { x: number; y: number; width?: number; height?: number },
+  image: HTMLImageElement,
+  size: number,
+) {
+  const giant = image.naturalWidth > 32;
+  const across = giant ? (unit.width ?? 1) : 1;
+  const down = giant ? (unit.height ?? 1) : 1;
+  const width = (image.naturalWidth * size) / 16;
+  const height = (image.naturalHeight * size) / 16;
+  return { x: (unit.x + across / 2) * size - width / 2, y: (unit.y + down) * size - height, width, height };
+}
+
 /** Canvas renderer for one map floor: real FE8 metatiles, unit sprites and overlays. */
 
 export interface Cell {
@@ -219,7 +234,7 @@ export class MapCanvas {
       }
     }
 
-    // Standing sprites are 16x16, 16x32 or 32x32, anchored to the tile's bottom centre.
+    // Standing sprites are anchored to the bottom centre of their tile or footprint.
     for (const unit of [...scene.units].sort((a, b) => a.y - b.y)) {
       // A multi-tile unit is outlined over every covered tile; (x, y) is its top-left anchor.
       const width = unit.width ?? 1;
@@ -247,11 +262,10 @@ export class MapCanvas {
       }
       const image = unit.sprite ? loadImage(unit.sprite) : null;
       if (image && ready(image)) {
-        const width = image.naturalWidth * zoom;
-        const height = image.naturalHeight * zoom;
+        const at = spriteRect(unit, image, size);
         context.save();
         if (unit.reinforcement) context.globalAlpha = 0.52;
-        context.drawImage(image, unit.x * size + (size - width) / 2, (unit.y + 1) * size - height, width, height);
+        context.drawImage(image, at.x, at.y, at.width, at.height);
         context.restore();
       } else {
         // Sprite still loading, or a template whose class is unknown.
@@ -308,11 +322,11 @@ export class MapCanvas {
       for (const unit of scene.units) {
         if (!unit.name) continue;
         const image = unit.sprite ? loadImage(unit.sprite) : null;
-        const spriteH = image && ready(image) ? image.naturalHeight * zoom : size;
+        const at = image && ready(image) ? spriteRect(unit, image, size) : null;
         const textW = context.measureText(unit.name).width;
         const pillW = Math.ceil(textW + padX * 2);
-        const cx = Math.max(pillW / 2 + 2, Math.min(canvas.width - pillW / 2 - 2, unit.x * size + size / 2));
-        const bottomY = Math.max(pillH + 2, (unit.y + 1) * size - spriteH - 2);
+        const cx = Math.max(pillW / 2 + 2, Math.min(canvas.width - pillW / 2 - 2, at ? at.x + at.width / 2 : unit.x * size + size / 2));
+        const bottomY = Math.max(pillH + 2, (at ? at.y : unit.y * size) - 2);
         const topY = bottomY - pillH;
         const border = unit.faction === "npc" ? "#4cd964" : unit.enemy ? "#ff6860" : "#60a4ff";
         context.fillStyle = "rgba(15, 23, 46, 0.9)";

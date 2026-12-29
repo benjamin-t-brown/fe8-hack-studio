@@ -914,6 +914,44 @@ assert.equal(grown.tiles[21], 80);
         self.ok("POST", f"{api}/icons", {"pngBase64": encoded}, status=400)
         self.ok("POST", f"{api}/icons/1/clone", {}, status=400)
 
+    def test_giant_map_sprites(self):
+        api = "/api/projects/giant-test"
+        self.ok("POST", "/api/projects", {"name": "Giant Test", "slug": "giant-test"}, status=201)
+        folder = self.dir / "giant-test"
+        player = rom_assets.map_sprite_palette_bgr555("player")
+        created = {}
+        for size, width in ((3, 48), (4, 64)):
+            # "New Giant Sprite": no PNG, a placeholder sheet to edit.
+            new = self.ok("POST", f"{api}/sprites", {"name": f"Giant {width}", "size": size}, status=201)
+            self.assertEqual((new["size"], new["status"]), (size, "new"))
+            exported = self.ok("POST", f"{api}/sprites/{new['id']}/export", {})
+            self.assert_indexed(folder / exported["file"], (width, width * 3))
+            # Import an edited indexed sheet drawn in another faction's palette.
+            indices = bytes((x + y // width) % 16 for y in range(width * 3) for x in range(width))
+            sheet = fe8_gfx.encode_indexed_png(
+                width, width * 3, indices, rom_assets.map_sprite_palette_bgr555("enemy"))
+            self.ok("POST", f"{api}/sprites", {"id": new["id"], "name": new["name"],
+                    "pngBase64": base64.b64encode(sheet).decode("ascii")}, status=201)
+            self.assertEqual((folder / exported["file"]).read_bytes(),
+                             fe8_gfx.encode_indexed_png(width, width * 3, indices, player))
+            for faction in ("player", "enemy", "npc"):
+                url = f"{api}/sprites/map/{new['id']}.png?faction={faction}"
+                self.assert_png(url, (width, width))
+                self.assert_png(f"{url}&strip=1", (width, width * 3))
+            created[new["id"]] = size
+        self.ok("POST", f"{api}/sprites", {"name": "no png", "size": 2}, status=400)
+        self.ok("POST", f"{api}/sprites", {"name": "too big", "size": 5}, status=400)
+        listed = {s["id"]: s["size"] for s in self.ok("GET", f"{api}/assets")["sprites"] if s["id"] in created}
+        self.assertEqual(listed, created)
+
+        # The ROM keeps a 32x32 stand-in in FE8's table and the giant frames beside it.
+        self.assertTrue(self.ok("POST", f"{api}/build", {})["romSha1"])
+        hooks = json.loads((folder / "build" / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual({g["sprite"]: g["size"] for g in hooks["mechanics"]["giants"]}, created)
+        self.assertEqual({s["id"]: s["size"] for s in hooks["custom_sprites"]}, created)
+        self.assertEqual([h["name"] for h in hooks["custom_hooks"] if h["kind"] == "giant"],
+                         ["Hook_PutUnitSpritesOam"])
+
     def test_sprite_clone_and_moving(self):
         api = "/api/projects/clone-s"
         self.ok("POST", "/api/projects", {"name": "Clone S", "template": "starter"}, status=201)

@@ -3572,10 +3572,98 @@
         "rationale": "64x64 GBA OBJ VRAM streaming & OAM hook, Aseprite sprite pipeline extension, and live libmgba verification."
       },
       "max_attempts": 2,
-      "status": "pending",
-      "attempts": 0,
+      "status": "done",
+      "attempts": 1,
       "blocked_reason": null,
-      "history": []
+      "history": [
+        {
+          "attempt": 1,
+          "started_at": "2026-12-29T06:06:48Z",
+          "finished_at": "2026-12-29T06:28:34Z",
+          "log_dir": "C:/progs/fe-hack-studio/.omcl/runs/HACK-18/attempt_1",
+          "implementor": {
+            "runner": "claude",
+            "model": "sonnet",
+            "tier": "competent",
+            "exit_code": 0,
+            "duration_sec": 997.22,
+            "status": "DONE",
+            "summary": "48x48 and 64x64 giant standing map sprites now work end to end: asset format, ROM packing, GBA OAM hook and Studio UI. All four required commands pass.\n\n**Assets and ROM**\n- Sprite sizes 3 (48x48) and 4 (64x64) are indexed 16-color PNGs, recolored per faction for previews.\n- POST /sprites with a giant size and no PNG creates a placeholder sheet (\"New Giant Sprite\").\n- FE8's standing sprite table keeps a shrunk 32x32 stand-in, so gSMSGfxBuffer is never overflowed.\n- The giant frames are stored LZ77-compressed with a table in MechConfig (at most 8 per project).\n\n**GBA hook (mechanics/giant_sprite.c)**\n- It replaces PutUnitSpritesOam, keeping the vanilla draw order, and is installed only when a project has a giant sprite.\n- Each frame is drawn as four 32x32 OBJs, centred on the unit's footprint and standing on its bottom edge.\n- OBJ tiles are claimed in the 0x200, 0x300 and 0x180 rows. If something else writes to a claimed block, the sprite moves to another block.\n- Its state sits at 0x0203FE00.\n\n**Studio**\n- Map Sprites has the 48×48 and 64×64 sizes and a New Giant Sprite button.\n- MapCanvas centres sprites wider than 32px over the footprint.\n\n**Limits**\n- While a unit is selected or moving, the game shows its class's normal 32x32 moving sprite. Menus show the shrunk stand-in.\n- The tile blocks allow about 6 different giant sprites on screen at once. Beyond that, or when blocks are taken, the stand-in is drawn.\n- Not tested in-game: dialogue portraits or map battle effects running over a giant sprite (the takeover test simulates another writer with a single VRAM write).\n- The Studio UI and MapCanvas changes type-check and build, but I did not view them in a browser.\n\n**Also changed:** tools/mgba_probe.c gained a `write16` command for the takeover test, because VRAM ignores byte writes.\n\n**Not mine:** projects/forest-ambush (portraits.json, units.json, new portraits, assets/ and palettes/) changed during this session. It looks like concurrent Studio use, so I left it untouched; keep it out of the HACK-18 commit unless it is intended. The .omcl changes were also left alone.",
+            "files_changed": [
+              "mechanics/giant_sprite.c",
+              "mechanics/mechanics.h",
+              "tools/fe8_gfx.py",
+              "tools/build_rom.py",
+              "tools/test_mechanics.py",
+              "tools/mgba_probe.c",
+              "server/assets.py",
+              "server/test_server.py",
+              "studio/src/api.ts",
+              "studio/src/views/AssetsView.ts",
+              "studio/src/components/MapCanvas.ts"
+            ],
+            "checks_run": [
+              {
+                "command": "python tools/build_rom.py",
+                "passed": true,
+                "notes": "Default project (no giant sprites) builds."
+              },
+              {
+                "command": "python tools/test_mechanics.py",
+                "passed": true,
+                "notes": "All tests pass, including PNG round trip, host C99/C11 and Thumb-1 compiles, and live libmgba with a 2x2 unit using a 64x64 sprite. Verified OBJ VRAM contents, OAM coordinates and enemy palette, all 3 frames, and no pixels changed outside the sprite compared with a control build."
+              },
+              {
+                "command": "python server/test_server.py",
+                "passed": true,
+                "notes": "36 tests OK, including the new test_giant_map_sprites."
+              },
+              {
+                "command": "npm.cmd --prefix studio run build",
+                "passed": true,
+                "notes": "tsc and vite build succeed."
+              }
+            ],
+            "blocked_reason": null,
+            "error": null
+          },
+          "reviewer": {
+            "runner": "agy",
+            "model": "gemini-4-neon-high",
+            "tier": "smart",
+            "exit_code": 0,
+            "duration_sec": 308.22,
+            "verdict": "APPROVE",
+            "summary": "Approved HACK-18. Giant 48x48 and 64x64 standing map sprites work cleanly end-to-end across indexed 16-color PNG encode/decode, Server API/Aseprite workflow, ROM LZ77 packing with 32x32 gSMSGfxBuffer-safe stand-in, ARM7TDMI Thumb-1 Hook_PutUnitSpritesOam (empty .data/.bss, safe upper OBJ VRAM claiming with takeover detection, inactive when unused), and Studio UI (AssetsView + MapCanvas). Disassembly verification against FE8 US ROM routines, visual inspection of live libmgba screenshots, and all four required verification commands passed with zero critical or major defects. Note: unrelated concurrent working-tree changes in projects/forest-ambush and .omcl were left untouched and should remain excluded from the HACK-18 commit.",
+            "acceptance_checks": [
+              {
+                "criterion": "48x48 and 64x64 3-frame standing map sprites export/import as indexed 16-color PNGs and preview cleanly in Portraits & Sprites.",
+                "evidence": "Code inspection of tools/fe8_gfx.py, server/assets.py, studio/src/views/AssetsView.ts, studio/src/components/MapCanvas.ts, and studio/src/api.ts confirms size codes 3 (48x48/48x144) and 4 (64x64/64x192) indexed PLTE+tRNS PNG support, faction palette recoloring, New Giant Sprite template creation, animated modal preview, and footprint-centered MapCanvas rendering. Verified by test_giant_assets in tools/test_mechanics.py (48x48 and 64x64 indexed round-trip across player/enemy/npc palettes), test_giant_map_sprites in server/test_server.py (36/36 OK), and clean npm.cmd --prefix studio run build.",
+                "passed": true
+              },
+              {
+                "criterion": "mechanics/giant_sprite.c compiles cleanly as host C99/C11 (-Wall -Wextra -Werror -pedantic) and ARM7TDMI Thumb-1 with empty .data/.bss.",
+                "evidence": "python tools/test_mechanics.py passed test_host (-std=c99 and -std=c11 with -Wall -Wextra -Werror -pedantic, zero warnings, TestGiant passed) and test_thumb (ARMv4T Thumb-1, zero warnings). arm-vita-eabi-objdump -h build/test/mechanics/giant_sprite.o confirmed .data = 0x00000000 and .bss = 0x00000000 (.text = 0x5c0, .rodata = 0x1e), and build_rom.compile_mechanics verified empty .bad (.data*/.bss*/COMMON) section on the linked ELF.",
+                "passed": true
+              },
+              {
+                "criterion": "Live libmgba test confirms a 64x64 giant map sprite renders cleanly in OBJ VRAM / OAM with the right faction palette and zero corruption of normal units or UI.",
+                "evidence": "python tools/test_mechanics.py passed test_giant_mgba: verified 4x 32x32 OAM entries anchored over the 2x2 footprint with enemy palette 0xD, exact OBJ VRAM 4bpp tile match for all 3 standing frames, 0 pixels changed outside the 64x64 sprite compared to control ROM, safe relocation when another writer modifies a claimed VRAM block (write16), survival across map scrolling and menus, and vanilla PutUnitSpritesOam (0x080273A4) untouched when no giant sprites exist. Visual inspection of giant-control, giant-start, giant-moved, and giant-end screenshots confirmed clean rendering with zero unit/UI corruption, and disassembly of FE8 US UseUnitSprite/PutUnitSpritesOam verified all hook addresses, gUnitSpriteSlots (0x80 + slot * 2) mapping, and OAM parameters.",
+                "passed": true
+              },
+              {
+                "criterion": "python tools/build_rom.py, python tools/test_mechanics.py, python server/test_server.py, and npm.cmd --prefix studio run build all pass.",
+                "evidence": "All four verification commands were run directly and exited 0: python tools/build_rom.py (built build/MyHack.gba, 10424 bytes new data, patch 10608 bytes), python tools/test_mechanics.py (all mechanics tests passed), python server/test_server.py (Ran 36 tests in 148.653s, OK), and npm.cmd --prefix studio run build (tsc --noEmit && vite build succeeded in 2.48s).",
+                "passed": true
+              }
+            ],
+            "issues": [],
+            "blocked_reason": null,
+            "error": null
+          }
+        }
+      ],
+      "total_duration_sec": 1305.74
     }
   ]
 }

@@ -313,7 +313,7 @@ def command(cmd, sub=0, arg=0, words=()):
 
 MECH_DIR = ROOT / "mechanics"
 MECH_SOURCES = ("counter_rule.c", "rankless_weapon.c", "teleporter.c", "push_blocks.c",
-                "intercept_trigger.c", "multi_tile.c")
+                "intercept_trigger.c", "multi_tile.c", "giant_sprite.c")
 MECH_CFLAGS = ("-std=gnu99", "-mcpu=arm7tdmi", "-mthumb", "-mthumb-interwork", "-mfloat-abi=soft",
                "-Os", "-ffreestanding", "-fno-builtin", "-fno-jump-tables", "-fno-common",
                "-fno-tree-loop-distribute-patterns", "-fomit-frame-pointer", "-Wall", "-Wextra", "-Werror")
@@ -321,6 +321,7 @@ MECH_MAX_TELEPORTERS = MECH_MAX_BLOCKS = MECH_MAX_PLATES = 32
 MECH_MAX_INTERCEPTS = 32
 MECH_MAX_FOOTPRINTS = 32
 MECH_MAX_FOOTPRINT_SIZE = 3
+MECH_MAX_GIANTS = 8
 MECH_NO_CHAPTER = 0xFF
 MECH_COUNTER_ANY = 0xFFFFFFFF
 RANKLESS_TYPE = 0x0D  # no vanilla item has it
@@ -360,6 +361,9 @@ FOOTPRINT_RANGE_SITES = (
     (0x2A164, "0a4c1022b25610203856111a002900da", 0x2A19A),
     (0x2A228, "84461022aa5610202056111a002900da", 0x2A260),
 )
+# Giant map sprites: (hook, vanilla function it replaces, vanilla bytes). Installed only
+# when sprites.json has a 48x48 or 64x64 sprite.
+GIANT_HOOK = ("Hook_PutUnitSpritesOam", 0x273A4, "70b51d48066800f0")
 UNIT_MENU_ITEMS, UNIT_MENU_DEF, MENU_ITEM_SIZE = 0x59CA34, 0x59D1F0, 0x24
 MENU_COMMANDS = (("Portal", "Mech_Warp"), ("Push N", "Mech_PushNorth"), ("Push E", "Mech_PushEast"),
                  ("Push S", "Mech_PushSouth"), ("Push W", "Mech_PushWest"))
@@ -506,7 +510,12 @@ def pack_mech_config(config):
             f"at most {MECH_MAX_FOOTPRINTS} multi-tile footprint entries")
     out += bytes([len(footprints)]) + b"".join(struct.pack("<4B", *entry) for entry in footprints)
     out += bytes(4 * (MECH_MAX_FOOTPRINTS - len(footprints)))
+    giants = config.get("giants", [])
+    require(len(giants) <= MECH_MAX_GIANTS, f"at most {MECH_MAX_GIANTS} giant map sprites")
+    out += bytes([len(giants)])
     out += bytes(-len(out) % 4)
+    out += b"".join(struct.pack("<BBH3I", sprite, size, 0, *frames) for sprite, size, frames in giants)
+    out += bytes(16 * (MECH_MAX_GIANTS - len(giants)))
     return bytes(out)
 
 
@@ -521,7 +530,7 @@ class Mechanics:
         self.size = len(code)
         self.config = {"counter_types": MECH_COUNTER_ANY, "counter_items": [], "rankless_type": RANKLESS_TYPE,
                        "rankless_name": "Arcane", "teleporters": [], "blocks": [], "plates": [],
-                       "intercepts": [], "footprints": []}
+                       "intercepts": [], "footprints": [], "giants": []}
         self.rankless_items = []
         self.footprints = []  # footprint_table(), known before the chapters are built
         self.destructibles = []
@@ -661,6 +670,21 @@ class Mechanics:
                                self.thumb("Hook_BattleRange"))
             patch("Hook_BattleRange", offset, vanilla, code)
 
+    def install_giants(self, giants):
+        """Draw 48x48 and 64x64 map sprites: replace the standing sprite OAM routine."""
+        if not giants:
+            return
+        require(len(giants) <= MECH_MAX_GIANTS, f"at most {MECH_MAX_GIANTS} giant map sprites")
+        self.config["giants"] = giants
+        name, offset, vanilla = GIANT_HOOK
+        expected = bytes.fromhex(vanilla)
+        require(self.rom.base[offset:offset + 8] == expected == self.rom.data[offset:offset + 8],
+                f"{name}: unexpected code at {offset:#x}")
+        target = self.thumb(name)
+        self.rom.data[offset:offset + 8] = struct.pack("<2HI", 0x4B00, 0x4718, target)
+        self.hooks.append({"name": name, "kind": "giant", "address": GBA + offset,
+                           "target": target, "original": vanilla})
+
     def remap_chapter(self, source, target):
         """quick_boot copied chapter slot `source` over `target`."""
         for name in ("teleporters", "blocks", "plates", "intercepts"):
@@ -690,6 +714,8 @@ class Mechanics:
                 "destructibles": self.destructibles,
                 "footprints": [dict(zip(("character", "class", "width", "height"), e))
                                for e in self.config["footprints"]],
+                "giants": [{"sprite": sprite, "size": size, "frames": list(frames)}
+                           for sprite, size, frames in self.config["giants"]],
                 "intercepts": [dict(zip(("rom_chapter", "x1", "y1", "x2", "y2", "flag"), e))
                                for e in self.config["intercepts"]]}
 
@@ -1938,10 +1964,17 @@ def build_sprites(rom, project):
 
     built = []
     for sid, packed in sorted(parsed.items()):
-        sheet_addr = rom.alloc(lz77(packed["sheet_4bpp"]))
+        size = packed["size_code"]
+        sheet, table_size, extra = packed["sheet_4bpp"], size, {}
+        if size in fe8_gfx.GIANT_SIZES:
+            # FE8's sheet buffer only holds 16x16..32x32: it keeps a small stand-in, and
+            # the giant frames are drawn from ROM by the OAM hook.
+            sheet, table_size = packed["fallback_4bpp"], 2
+            extra = {"frames": [rom.alloc(lz77(frame)) for frame in packed["giant_frames"]]}
+        sheet_addr = rom.alloc(lz77(sheet))
         entry_off = table_offset + sid * 8
-        struct.pack_into("<HHI", rom.data, entry_off, 0x0002, packed["size_code"], sheet_addr)
-        built.append({"id": sid, "size": packed["size_code"], "sheet": sheet_addr})
+        struct.pack_into("<HHI", rom.data, entry_off, 0x0002, table_size, sheet_addr)
+        built.append({"id": sid, "size": size, "sheet": sheet_addr, **extra})
     return built
 
 
@@ -2249,6 +2282,7 @@ def build(base_rom, project, out, chapter=None, native=False, playtest=False):
 
     mechanics.install_intercept()
     mechanics.install_footprints()
+    mechanics.install_giants([(s["id"], s["size"], s["frames"]) for s in custom_sprites if "frames" in s])
     enabled_features = build_features(rom, campaign)
     mechanics.write_config()
     # Last: it copies the asset table with everything the steps above repointed. The native

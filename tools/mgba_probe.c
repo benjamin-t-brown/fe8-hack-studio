@@ -3,6 +3,7 @@
  *   run KEYS FRAMES     hold the GBA key mask for FRAMES frames
  *   read WIDTH ADDR     bus read of 1, 2 or 4 bytes
  *   write ADDR VALUE    bus write of one byte
+ *   write16 ADDR VALUE  bus write of a halfword (VRAM ignores bytes)
  *   shot PATH           write the screen as a PPM
  *   save | load         snapshot / restore the emulator state (one slot)
  */
@@ -51,6 +52,9 @@ int main(int argc, char** argv)
             uint32_t value = a == 1 ? core->busRead8(core, b) :
                              a == 2 ? core->busRead16(core, b) : core->busRead32(core, b);
             printf("%u\n", value);
+        } else if (sscanf(line, "write16 %u %u", &a, &b) == 2) {
+            core->busWrite16(core, a, (uint16_t)b);
+            puts("ok");
         } else if (sscanf(line, "write %u %u", &a, &b) == 2) {
             core->busWrite8(core, a, (uint8_t)b);
             puts("ok");
